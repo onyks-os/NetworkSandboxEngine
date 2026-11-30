@@ -457,6 +457,7 @@ class _CaptureLoop(threading.Thread):
         packet.sniffed_on = self.iface
         raw = _raw_bytes(packet)
         self.observed += 1
+        packet.nse_index = self.observed - 1  # the frame's place, as BeaconSighting.index
         self.bytes += len(raw)
         if self.snaplen is not None and len(raw) >= self.snaplen:
             self.truncated += 1

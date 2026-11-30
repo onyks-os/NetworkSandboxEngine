@@ -153,6 +153,11 @@ class Beacon(BaseModel):
     clock: SenderClock | None = Field(
         default=None, description="The sender's clocks, for a clocked beacon; None otherwise."
     )
+    mac: str | None = Field(
+        default=None,
+        description="Source MAC the frame was sent from (aa:bb:...); None if the sender "
+        "did not say (an agent older than NSE 2.8.0).",
+    )
 
 
 class BeaconSighting(BaseModel):
@@ -164,6 +169,9 @@ class BeaconSighting(BaseModel):
     token: str
     seen_at: float = Field(description="Unix time the capture read it.")
     index: int = Field(description="How many frames the capture had read before it.")
+    mac: str | None = Field(
+        default=None, description="Source MAC of the frame as read (aa:bb:...)."
+    )
     clock: SenderClock | None = Field(
         default=None,
         description="The sender's clocks a clocked beacon carried (and its follow-up, "
@@ -322,6 +330,42 @@ class CaptureReport(BaseModel):
             path, required_bytes=required_bytes, expected_beacons=expected_beacons, keep=keep
         )
 
+    def between(
+        self, packets: Iterable[Any], start: Beacon | str, end: Beacon | str
+    ) -> list[Any] | None:
+        """The *packets* this capture read after beacon *start* and before beacon *end*.
+
+        Order is by frame, not timestamp: a packet is inside when its
+        ``nse_index`` (set on every packet ``from_pcap`` or a live capture
+        returns) falls strictly between the two beacons' ``index``. A packet
+        stamped with the same time as a beacon is placed by where it was read.
+        *start* and *end* are beacons or their tokens.
+
+        ``None``, never ``[]``, when either beacon was not seen, was seen more
+        than once, or *end* was not read after *start*: a missing landmark is
+        not an empty interval. This says where a packet that was read lies; it
+        does not say none were missed, which is :attr:`window_complete`'s job.
+        ``ValueError`` for a packet without ``nse_index``.
+        """
+        bounds = []
+        for beacon in (start, end):
+            token = beacon if isinstance(beacon, str) else beacon.token
+            seen = [sighting.index for sighting in self.beacons_seen if sighting.token == token]
+            if len(seen) != 1:
+                return None
+            bounds.append(seen[0])
+        first, last = bounds
+        if last <= first:
+            return None
+        inside = []
+        for packet in packets:
+            index = getattr(packet, "nse_index", None)
+            if index is None:
+                raise ValueError("a packet has no nse_index: it was not read by a capture report")
+            if first < index < last:
+                inside.append(packet)
+        return inside
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def beacons_missing(self) -> list[str]:
@@ -419,6 +463,11 @@ def record_sighting(
         )
     sightings.append(
         BeaconSighting(
-            label=frame.label, token=frame.token, seen_at=seen_at, index=index, clock=clock
+            label=frame.label,
+            token=frame.token,
+            seen_at=seen_at,
+            index=index,
+            clock=clock,
+            mac=frame.mac,
         )
     )

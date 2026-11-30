@@ -66,8 +66,12 @@ def test_a_beacon_is_sent_from_a_thread_that_enters_the_namespace(
         calls.append(("enter", name))
 
     monkeypatch.setattr(beacons, "enter_netns", enter)
-    monkeypatch.setattr(beacons, "_send_here", lambda iface, data: calls.append((iface, data)))
+    mac = bytes.fromhex("020000000009")
+    monkeypatch.setattr(
+        beacons, "_send_here", lambda iface, data: calls.append((iface, data)) or mac
+    )
     beacon = beacons.send_blocking("vrh-x", "nse_x", "start")
+    assert beacon.mac == "02:00:00:00:00:09"
     assert calls[0] == ("enter", "nse_x")
     assert calls[1][0] == "vrh-x"
     assert beacons.parse(calls[1][1]) == (beacon.token, "start")
@@ -77,7 +81,7 @@ def test_a_beacon_is_sent_from_a_thread_that_enters_the_namespace(
 
 def test_a_beacon_in_nses_own_namespace_enters_none(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(beacons, "enter_netns", lambda name: pytest.fail("entered"))
-    monkeypatch.setattr(beacons, "_send_here", lambda iface, data: b"")
+    monkeypatch.setattr(beacons, "_send_here", lambda iface, data: bytes(6))
     assert beacons.send_blocking("veth0", None, "here").netns is None
 
 
@@ -146,6 +150,6 @@ async def test_a_sandbox_beacon_leaves_from_its_own_end_of_the_link(
 
 @pytest.mark.asyncio
 async def test_send_runs_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(beacons, "_send_here", lambda iface, data: b"")
+    monkeypatch.setattr(beacons, "_send_here", lambda iface, data: bytes(6))
     beacon = await beacons.send("veth0", None, "async")
     assert beacon.label == "async"

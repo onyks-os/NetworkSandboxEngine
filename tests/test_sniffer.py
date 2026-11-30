@@ -1056,6 +1056,7 @@ async def test_marked_window_is_complete_and_beacons_stay_out_of_the_packets(
     assert [s.label for s in report.beacons_seen] == ["start", "end"]
     assert report.beacons_seen[0].token == first.token
     assert report.beacons_seen[0].index == 0
+    assert report.between(packets, first.token, report.beacons_seen[1].token) == packets
     assert report.beacons_missing == []
     assert report.packets_observed == 3
     assert report.packets_stored == 1

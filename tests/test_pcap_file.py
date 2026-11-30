@@ -411,3 +411,89 @@ def test_reading_a_large_file_with_keep_takes_little_memory(tmp_path: Path) -> N
     assert packets == []
     assert report.packets_observed == 3000
     assert report.bytes_observed == 3000 * len(frame)
+
+
+# --------------------------------------------------------------------------- between
+
+
+def _between(tmp_path: Path, records: list[tuple[float, bytes]]) -> tuple[CaptureReport, list[Any]]:
+    path = tmp_path / "x.pcap"
+    pcap.write(path, records)
+    return CaptureReport.from_pcap(path)
+
+
+def _at(time: float, frames: list[bytes]) -> list[tuple[float, bytes]]:
+    return [(time, frame) for frame in frames]
+
+
+def test_between_holds_the_packets_read_between_two_beacons(tmp_path: Path) -> None:
+    p1, p2 = _udp(b"p1"), _udp(b"p2")
+    report, packets = _between(
+        tmp_path,
+        [
+            *_at(1.0, _beacon("a", START, 1.0)),
+            (2.0, p1),
+            *_at(3.0, _beacon("b", END, 3.0)),
+            (4.0, p2),
+        ],
+    )
+    assert [packet.nse_index for packet in packets] == [2, 5]
+    inside = report.between(packets, START, report.beacons_seen[1].token)
+    assert inside is not None
+    assert [bytes(packet) for packet in inside] == [p1]
+    assert report.between(packets, _expected("a", START), _expected("b", END)) == inside
+
+
+def test_between_is_none_without_both_beacons_in_order(tmp_path: Path) -> None:
+    report, packets = _between(tmp_path, [*_at(1.0, _beacon("a", START, 1.0)), (2.0, _udp())])
+    assert report.between(packets, START, END) is None  # END never seen: not []
+    report, packets = _between(
+        tmp_path,
+        [*_at(1.0, _beacon("a", START, 1.0)), (2.0, _udp()), *_at(3.0, _beacon("b", END, 3.0))],
+    )
+    assert report.between(packets, END, START) is None
+    assert report.between(packets, START, START) is None
+
+
+def test_between_is_none_for_a_beacon_seen_twice(tmp_path: Path) -> None:
+    report, packets = _between(
+        tmp_path,
+        [
+            *_at(1.0, _beacon("a", START, 1.0)),
+            (2.0, _udp()),
+            *_at(3.0, _beacon("b", END, 3.0)),
+            *_at(4.0, _beacon("a", START, 4.0)),
+        ],
+    )
+    assert report.between(packets, START, END) is None
+
+
+def test_between_orders_by_frame_not_by_timestamp(tmp_path: Path) -> None:
+    before, after = _udp(b"before"), _udp(b"after")
+    report, packets = _between(
+        tmp_path,
+        [
+            (1.0, before),
+            *_at(1.0, _beacon("a", START, 1.0)),
+            (1.0, after),
+            *_at(1.0, _beacon("b", END, 1.0)),
+        ],
+    )
+    inside = report.between(packets, START, END)
+    assert inside is not None
+    assert [bytes(packet) for packet in inside] == [after]
+
+
+def test_between_refuses_a_packet_it_cannot_place(tmp_path: Path) -> None:
+    report, _ = _between(
+        tmp_path, [*_at(1.0, _beacon("a", START, 1.0)), *_at(3.0, _beacon("b", END, 3.0))]
+    )
+    with pytest.raises(ValueError, match="nse_index"):
+        report.between([Ether()], START, END)
+
+
+def test_a_sighting_carries_the_source_mac_of_its_frame(tmp_path: Path) -> None:
+    mac = bytes.fromhex("525400123456")
+    frame = beacon_format.clocked_frame("a", START, BOOT, 1, 2, source_mac=mac)
+    report, _ = _between(tmp_path, [(1.0, frame)])
+    assert report.beacons_seen[0].mac == "52:54:00:12:34:56"

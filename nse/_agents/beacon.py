@@ -5,7 +5,8 @@
 
 NSE runs this anywhere a capture should be marked from: a sandbox, or a VM
 over ssh. It must run as root (or with ``CAP_NET_RAW``). The argument is a
-JSON plan: ``{"iface": ..., "label": ..., "token": ...}``.
+JSON plan: ``{"iface": ..., "label": ..., "token": ...}``, where ``token`` (32 hex
+digits) may be left out and is then drawn here; any other key is an error.
 
 The beacon frame carries this machine's ``boot_id`` and its CLOCK_MONOTONIC and
 CLOCK_BOOTTIME read just before the frame was sent. The follow-up, with the same
@@ -22,6 +23,7 @@ Standard library only: this runs where NSE may not be installed.
 from __future__ import annotations
 
 import json
+import secrets
 import socket
 import struct
 import sys
@@ -64,8 +66,14 @@ def boot_id() -> str:
         return f.read().strip()
 
 
+PLAN_KEYS = {"iface", "label", "token"}
+
+
 def send(plan: dict[str, str]) -> dict[str, object]:
-    iface, label, token = plan["iface"], plan["label"], plan["token"]
+    if not isinstance(plan, dict) or not set(plan) <= PLAN_KEYS:
+        raise ValueError(f"a beacon plan is a JSON object with keys {sorted(PLAN_KEYS)}")
+    iface, label = plan["iface"], plan["label"]
+    token = plan.get("token") or secrets.token_hex(16)
     boot = boot_id()
     with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0) as sock:
         sock.bind((iface, 0))
@@ -80,6 +88,7 @@ def send(plan: dict[str, str]) -> dict[str, object]:
         "iface": iface,
         "label": label,
         "token": token,
+        "mac": mac.hex(":"),
         "boot_id": boot,
         "sent_at": sent_at,
         "monotonic_before": mono_before / 1e9,

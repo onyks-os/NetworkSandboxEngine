@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from scapy.layers.inet import UDP
+from scapy.layers.l2 import Ether
 
 from nse import CaptureReport, ClockMap, PCAPAsserter, StimulusStream, StreamLog, correlate, stimuli
 from nse.core import beacons
@@ -75,6 +77,13 @@ async def test_a_stream_run_elsewhere_is_placed_on_the_capture_clock(
     assert live == []  # file mode: the record is the file, read back here
     assert [s.token for s in report.beacons_seen] == [s.token for s in live_report.beacons_seen]
     assert all(s.clock is not None and s.clock.bracketed for s in report.beacons_seen)
+    assert start.mac is not None
+    assert [s.mac for s in report.beacons_seen] == [start.mac, end.mac]
+    phase_packets = report.between(packets, start, end)
+    assert phase_packets is not None
+    sent = [p for p in phase_packets if UDP in p and p[UDP].dport == 9999]
+    assert len(sent) == 15
+    assert {p[Ether].src for p in sent} == {start.mac}
 
     clock = ClockMap.from_beacons(report.beacons_seen)
     assert clock.problems == ()

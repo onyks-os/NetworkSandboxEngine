@@ -49,6 +49,7 @@ class BeaconFrame:
     boot_id: str | None = None
     monotonic: float | None = None  # seconds
     boottime: float | None = None  # seconds
+    mac: str | None = None  # the frame's source address, aa:bb:...
 
 
 def _encode_label(label: str) -> bytes:
@@ -118,7 +119,9 @@ def decode(raw: bytes) -> BeaconFrame | None:
         label = body[at + 1 + TOKEN_BYTES : at + 1 + TOKEN_BYTES + size]
         if len(label) != size:
             return None
-        return BeaconFrame(token=token.hex(), label=label.decode(errors="replace"))
+        return BeaconFrame(
+            token=token.hex(), label=label.decode(errors="replace"), mac=raw[6:12].hex(":")
+        )
     if version != CLOCKED_VERSION:
         return None
     fixed = 2 + TOKEN_BYTES + _BOOT_ID_BYTES + _CLOCKS.size
@@ -144,6 +147,7 @@ def decode(raw: bytes) -> BeaconFrame | None:
         boot_id=boot_id,
         monotonic=monotonic_ns / 1e9,
         boottime=boottime_ns / 1e9,
+        mac=raw[6:12].hex(":"),
     )
 
 

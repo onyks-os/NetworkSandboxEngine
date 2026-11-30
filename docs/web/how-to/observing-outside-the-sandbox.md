@@ -194,6 +194,41 @@ It is `False` when one of them fails. Without expected beacons it is `None`:
 nothing shows that the file covers the window. `correlate()` accepts an
 absence on the wire only when `window_complete` is `True`.
 
+**Which packets lie between two beacons.** Every packet `from_pcap` or a live
+capture returns carries `nse_index`, its frame's place in the capture (from
+0), the same count as a sighting's `index`.
+`report.between(packets, start, end)` returns the packets read after beacon
+*start* and before beacon *end*, given as beacons or tokens:
+
+```python
+phase = report.between(packets, opening, closing)
+if phase is None:
+    ...  # a beacon was not seen, was seen twice, or closing came first
+```
+
+The order is the capture's, not the timestamps': a packet stamped with the
+same microsecond as a beacon is placed by where it was read. `between()`
+returns `None`, never `[]`, when a landmark is missing, so a missing beacon is
+never mistaken for an empty phase. It says where a packet that was read lies;
+whether any were missed is what `window_complete` says. A packet without
+`nse_index` (built by hand, or copied) is a `ValueError`.
+
+**Only one machine's frames.** A beacon's `mac` (from `agent_report()`, or
+NSE's own `beacons.send()`) is the address it was sent from, and each
+sighting's `mac` is the source address of the frame as read. To keep only the
+frames that machine sent:
+
+```python
+from scapy.layers.l2 import Ether
+
+report, packets = CaptureReport.from_pcap(
+    path, expected_beacons=[start, end],
+    keep=lambda p: Ether in p and p[Ether].src == start.mac,
+)
+```
+
+A report from an agent older than NSE 2.8.0 has no `mac`; it is `None`.
+
 ---
 
 ## 3. Clocked beacons and the clock map
@@ -209,6 +244,43 @@ token carries them. The capture records the pair as one sighting, whose
 the beacon and its follow-up on *iface* and prints what it sent. It needs root,
 or `CAP_NET_RAW`. `beacons.agent_report(output)` turns that output into the
 `Beacon` to pass as `expected_beacons`.
+
+### Agents as files
+
+Where a command line cannot carry an agent's source (a `systemd-run` unit, an
+image built ahead of time), write the agents to files and copy them over:
+
+```python
+from nse.agents import write_agents
+
+paths = write_agents(directory)  # {"stimulus": .../stimulus-agent.py, "beacon": .../beacon-agent.py}
+```
+
+Each runs with its plan as its one argument, `python3 -I -S FILE PLAN`.
+`StimulusStream.agent_plan()` returns `(plan, stream_id)` for a new stream,
+and `beacons.agent_plan(iface, label)` returns `(plan, token)`; `command()`
+and `agent_command()` are built on them. A stream's plan is NSE's own and may
+change between versions: take it from `agent_plan()` each time, and run the
+agent file of the same NSE version.
+
+The beacon agent's plan is a stable contract, for senders without NSE:
+
+| Key | Value |
+| --- | --- |
+| `iface` | the interface to send on (required) |
+| `label` | at most 64 bytes of UTF-8 (required) |
+| `token` | 32 hex digits (optional: the agent draws one when it is absent) |
+
+Any other key is an error: the agent prints `{"event": "error", ...}` and
+exits 1. Its report names the token it used, so only `iface` and `label` need
+to be known:
+
+```sh
+systemd-run --wait --pipe --unit=nse-beacon \
+    python3 -I -S /usr/local/lib/nse/beacon-agent.py '{"iface": "eth0", "label": "phase-1"}'
+```
+
+Hand the line it prints to `beacons.agent_report()`.
 
 `ClockMap.from_beacons(report.beacons_seen)` works one boot at a time. Each
 bracketed beacon gives the offset from the sender's `CLOCK_BOOTTIME` to the
