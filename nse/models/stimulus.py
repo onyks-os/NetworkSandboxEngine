@@ -29,7 +29,7 @@ Outcome = Literal["sent", "answered", "no_reply", "refused", "could_not_run"]
 #: (starting the program, reading its report); the others are socket calls.
 Stage = Literal["launch", "socket", "bind", "connect", "send", "receive", "output"]
 
-Transport = Literal["udp", "tcp", "icmp"]
+Transport = Literal["udp", "tcp", "icmp", "ip"]
 
 StimulusKind = Literal[
     "udp",
@@ -40,6 +40,7 @@ StimulusKind = Literal[
     "dns_query",
     "quic_initial",
     "stun_binding",
+    "shape",
 ]
 
 #: The outcomes in which the packet left the socket.
@@ -72,6 +73,54 @@ class DnsAnswer(BaseModel):
     rcode_name: str = Field(description="NOERROR, SERVFAIL, NXDOMAIN, REFUSED, ...")
     qname: str | None = Field(description="The question's name, if the response echoed it.")
     addresses: tuple[str, ...] = Field(description="A and AAAA addresses in the answer section.")
+
+
+ShapeName = Literal["fragments", "extension_header", "tcp_flags", "ip_protocol"]
+ExtensionHeader = Literal["hop_by_hop", "routing", "destination_options"]
+
+
+class ShapeSpec(BaseModel):
+    """The packet shape a raw stimulus builds (see :func:`nse.stimuli.fragments` and its
+    siblings), and what :func:`nse.classify` must read it as."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: ShapeName
+    overlapping: bool = Field(
+        default=False, description="fragments: the second rewrites the end of the first."
+    )
+    only: Literal["first", "non_first"] | None = Field(
+        default=None, description="fragments: send only this one."
+    )
+    header: ExtensionHeader | None = Field(
+        default=None, description="extension_header: the IPv6 header before UDP."
+    )
+    flags: str | None = Field(
+        default=None, description="tcp_flags: the flags, as letters of FSRPAUEC."
+    )
+    ip_protocol: int | None = Field(
+        default=None, ge=0, le=255, description="ip_protocol: the IP protocol number."
+    )
+
+    @property
+    def protocol(self) -> int:
+        """The upper-layer protocol number the shape's packets carry."""
+        if self.name == "tcp_flags":
+            return 6
+        if self.name == "ip_protocol":
+            assert self.ip_protocol is not None
+            return self.ip_protocol
+        return 17
+
+    def describe(self) -> str:
+        if self.name == "fragments":
+            what = "overlapping fragments" if self.overlapping else "fragments"
+            return what + (f" ({self.only} only)" if self.only else "")
+        if self.name == "extension_header":
+            return f"{self.header} extension header"
+        if self.name == "tcp_flags":
+            return f"TCP flags {self.flags or '<none>'}"
+        return f"IP protocol {self.ip_protocol}"
 
 
 class StimulusResult(BaseModel):
@@ -118,6 +167,12 @@ class StimulusResult(BaseModel):
     ended_monotonic: float | None = None
     identity: EffectiveIdentity | None = Field(
         default=None, description="The identity the kernel reported for the sending process."
+    )
+    shape: ShapeSpec | None = Field(
+        default=None, description="For a shape stimulus: the shape it built."
+    )
+    packets_sent: int | None = Field(
+        default=None, description="For a shape stimulus: how many packets left the socket."
     )
 
     @property

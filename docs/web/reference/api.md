@@ -115,6 +115,18 @@ Non-IP frames that prove a capture was reading across a window. See
 
 ---
 
+## Packet Shapes and Classification
+
+Shape stimuli are in `nse.stimuli` above. See
+[packet shapes](../how-to/packet-shapes.md).
+
+::: nse.classifier
+    options:
+      show_root_heading: true
+      show_source: true
+
+---
+
 ## Clocks and External Captures
 
 Mapping a sender's clock onto a capture's, and reading pcap files NSE did not

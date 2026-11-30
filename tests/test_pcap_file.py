@@ -287,3 +287,111 @@ def test_correlate_accepts_an_absence_only_from_a_complete_file(tmp_path: Path) 
     blind = correlate(log, cut_packets, capture=cut)
     assert not blind.conclusive
     assert blind.fates[1].on_wire is None  # never "not sent"
+
+
+# --------------------------------------------------------------------------- bounded memory
+
+
+def test_keep_holds_only_what_it_accepts_and_the_report_counts_every_record(
+    tmp_path: Path,
+) -> None:
+    frames = [
+        *_beacon("start", START, 1.0),
+        _udp(b"drop"),
+        _udp(b"keep-1"),
+        _udp(b"drop"),
+        _udp(b"keep-2"),
+        *_beacon("end", END, 2.0),
+    ]
+    path = _write(tmp_path / "x.pcap", frames)
+    expected = [_expected("start", START), _expected("end", END)]
+    everything, all_packets = CaptureReport.from_pcap(path, expected_beacons=expected)
+    report, packets = CaptureReport.from_pcap(
+        path, expected_beacons=expected, keep=lambda p: b"keep" in bytes(p[Raw])
+    )
+    assert [bytes(p[Raw]) for p in packets] == [b"keep-1", b"keep-2"]
+    assert [p.time for p in packets] == pytest.approx([1000.03, 1000.05])
+    assert len(all_packets) == 4
+    assert report.packets_stored == 2
+    assert report.bytes_stored == len(frames[3]) + len(frames[5])
+    same = {
+        "packets_observed",
+        "bytes_observed",
+        "packets_written",
+        "bytes_written",
+        "started_at",
+        "stopped_at",
+        "beacons_seen",
+        "errors",
+        "window_complete",
+    }
+    assert {k: getattr(report, k) for k in same} == {k: getattr(everything, k) for k in same}
+    assert report.window_complete is True
+
+
+def test_keep_hides_no_damage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A record that cannot be decoded, or a cut file, is an error even if nothing is kept."""
+    path = tmp_path / "x.pcap"
+    _write(path, [_udp(b"a"), _udp(b"bad")])
+    path.write_bytes(path.read_bytes() + _record(60, 60)[:20])
+    report, packets = CaptureReport.from_pcap(path, keep=lambda p: False)
+    assert packets == []
+    assert report.packets_observed == 2
+    assert "record 3 frame cut short" in report.errors[0]
+    assert report.window_complete is False
+
+    from nse.models import _pcap_report
+
+    real = _pcap_report._decoder
+
+    def picky(link_type: int | None) -> Any:
+        decode = real(link_type)
+
+        def checked(data: bytes) -> Any:
+            if b"bad" in data:
+                raise ValueError("bad")
+            return decode(data)
+
+        return checked
+
+    monkeypatch.setattr(_pcap_report, "_decoder", picky)
+    report, packets = CaptureReport.from_pcap(path, keep=lambda p: False)
+    assert any("record 2 cannot be decoded" in e for e in report.errors)
+
+
+def test_the_scan_reads_one_record_at_a_time(tmp_path: Path) -> None:
+    path = _write(tmp_path / "x.pcap", [_udp(b"1"), _udp(b"2")])
+    with pcap.PcapScan(path) as scan:
+        assert scan.contents.link_type == 1
+        records = iter(scan)
+        assert next(records).index == 1
+        assert scan.contents.records == []  # nothing is held
+        assert next(records).index == 2
+        assert list(records) == []
+    assert scan.contents.error is None
+    missing = pcap.PcapScan(tmp_path / "none.pcap")
+    assert list(missing) == []
+    assert "cannot be read" in (missing.contents.error or "")
+    bad = tmp_path / "bad.pcap"
+    bad.write_bytes(_header(version=(2, 3)))
+    assert list(pcap.PcapScan(bad)) == []
+
+
+def test_reading_a_large_file_with_keep_takes_little_memory(tmp_path: Path) -> None:
+    import tracemalloc
+
+    frame = _udp(b"x" * 1400)
+    path = tmp_path / "big.pcap"
+    pcap.write(path, [(1000.0 + i * 1e-4, frame) for i in range(3000)])
+    size = path.stat().st_size
+    assert size > 4_000_000
+    tracemalloc.start()
+    try:
+        report, packets = CaptureReport.from_pcap(path, keep=lambda p: False)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert packets == []
+    assert report.packets_observed == 3000
+    assert report.bytes_observed == 3000 * len(frame)
+    assert peak < size / 4, f"peak {peak} bytes for a {size}-byte file"

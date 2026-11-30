@@ -55,6 +55,11 @@ class BootClock(BaseModel):
     beacons: int = Field(ge=1, description="Bracketed beacons this offset rests on.")
     first_boottime: float = Field(description="CLOCK_BOOTTIME just before the first beacon.")
     last_boottime: float = Field(description="CLOCK_BOOTTIME just after the last beacon.")
+    sent: tuple[tuple[float, float], ...] = Field(
+        default=(),
+        description="Each beacon's CLOCK_BOOTTIME just after it was sent, and the capture "
+        "time it was seen at, in sending order.",
+    )
 
     def covers(self, boottime: float) -> bool:
         """*boottime* lies between this boot's first and last beacon."""
@@ -115,6 +120,7 @@ class ClockMap(BaseModel):
                     beacons=len(beacons),
                     first_boottime=min(before for _, before, _ in beacons),
                     last_boottime=max(after for _, _, after in beacons),
+                    sent=tuple(sorted((after, seen) for seen, _, after in beacons)),
                 )
             )
         return cls(boots=tuple(boots), problems=tuple(problems))
@@ -125,6 +131,20 @@ class ClockMap(BaseModel):
             if boot.boot_id == boot_id:
                 return boot
         return None
+
+    def not_before(self, boot_id: str | None, boottime: float | None) -> float | None:
+        """The capture time before which nothing sent at *boottime* of boot *boot_id* was seen.
+
+        It is the capture time of the last beacon of that boot that was
+        certainly sent before *boottime* (its follow-up's clock is no later):
+        a packet sent after it cannot have been captured before it. None when
+        no such beacon is known.
+        """
+        boot = self.boot(boot_id)
+        if boot is None or boottime is None:
+            return None
+        seen = [at for after, at in boot.sent if after <= boottime]
+        return max(seen) if seen else None
 
     def to_capture(self, boot_id: str | None, boottime: float | None) -> MappedTime | None:
         """*boottime* of boot *boot_id* on the capture's clock; None if it cannot be placed."""

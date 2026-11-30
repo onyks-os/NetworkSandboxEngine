@@ -14,7 +14,7 @@ test, never by the report.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
@@ -296,6 +296,7 @@ class CaptureReport(BaseModel):
         *,
         required_bytes: int | None = None,
         expected_beacons: Iterable[Beacon] = (),
+        keep: Callable[[Any], bool] | None = None,
     ) -> tuple[CaptureReport, list[Any]]:
         """The report and the packets of a pcap file NSE did not capture.
 
@@ -308,11 +309,17 @@ class CaptureReport(BaseModel):
 
         Kernel drops are unknown (``kernel_drops`` is None). See
         :attr:`window_complete` for when such a window counts as complete.
+
+        The file is read one record at a time. *keep*, given each decoded
+        packet (its ``time`` set), says which to return: memory then grows with
+        the packets kept, not with the file. The report is computed over every
+        record whatever *keep* says, except ``packets_stored`` and
+        ``bytes_stored``, which count the packets returned.
         """
         from nse.models._pcap_report import report_from_pcap
 
         return report_from_pcap(
-            path, required_bytes=required_bytes, expected_beacons=expected_beacons
+            path, required_bytes=required_bytes, expected_beacons=expected_beacons, keep=keep
         )
 
     @computed_field  # type: ignore[prop-decorator]

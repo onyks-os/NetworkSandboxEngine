@@ -88,7 +88,14 @@ in `joined` but in neither slice, which is why the slices are taken at
 | `received` | The receiver logged it |
 
 The strongest evidence wins: a packet the capture saw is `on_wire` whatever the
-process reported. Each `Fate` also keeps the attempt's `StimulusResult` and the
+process reported. That holds even for an attempt missing from the log, such as
+one sent just before its machine shut down: a request packet or a receipt
+carrying its probe ID gives it a fate with `attempt=None`, listed in
+`joined.orphans`. If the log was complete, that is a contradiction. With no
+attempt logged at all, nothing says where the stream's packets went, so a
+packet carrying its ID counts whichever way it travelled, and `problems` says
+so. An orphan has no start time: `between()` keeps one that may have started
+in the slice, and is then inconclusive. Each `Fate` also keeps the attempt's `StimulusResult` and the
 two facts it rests on, `on_wire` and `received`. As in
 [`observe()`](observing-a-stimulus.md), each is `True`, `False` (a complete
 instrument did not see it) or `None` (it cannot say). `fate.conclusive` is
@@ -113,7 +120,10 @@ whenever an instrument cannot vouch for the window:
   with no attempt that could run tested nothing.
 - **The stream's log is incomplete.** Sequence numbers are missing, a line was
   cut or unreadable, the output limit was hit, or the stream did not report its
-  end. A log read while the stream is still running is not final either.
+  end. A log read while the stream is still running is not final either. A
+  stream its machine ended (rebooted, or powered off) can still be judged up
+  to its last attempt: see
+  [Observing Outside the Sandbox](observing-outside-the-sandbox.md#a-stream-its-machine-ended).
 - **The capture cannot vouch for an absence.** There was no capture, no
   report, or the report is not healthy and complete, for instance with a
   missing beacon or kernel drops. Packets that *were* seen still count.

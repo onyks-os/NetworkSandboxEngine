@@ -33,8 +33,13 @@ Every stimulus carries a probe ID (see :mod:`nse.core.probe_packets`).
 (:mod:`nse.receivers`), and keeps each fact separate: sent, seen on the wire,
 received, reply seen.
 
-Raw shapes need ``CAP_NET_RAW`` on the identity (``capabilities={"net_raw"}``):
-only :func:`icmp_echo` with ``socket="raw"`` (the default) uses one.
+Raw sockets need ``CAP_NET_RAW`` on the identity (``capabilities={"net_raw"}``):
+:func:`icmp_echo` with ``socket="raw"`` (the default) and the shape stimuli use
+one. The shapes (:func:`fragments`, :func:`ipv6_extension_header`,
+:func:`tcp_flags`, :func:`ip_protocol`, :func:`sctp`, :func:`gre`) build whole IP
+packets through a raw socket, so the output hook still sees the identity's UID.
+Check each shape's positive control with :func:`nse.classifier.check_shape`
+before claiming anything about its absence.
 """
 
 from __future__ import annotations
@@ -57,7 +62,9 @@ from nse.core.process import ProcessStartError
 from nse.models.process import ProcessIdentity, ProcessResult
 from nse.models.stimulus import (
     Endpoint,
+    ExtensionHeader,
     Outcome,
+    ShapeSpec,
     Stage,
     StimulusKind,
     StimulusResult,
@@ -77,14 +84,20 @@ __all__ = [
     "Window",
     "default_python",
     "dns_query",
+    "fragments",
+    "gre",
     "icmp_echo",
+    "ip_protocol",
+    "ipv6_extension_header",
     "observe",
     "observe_window",
     "quic_initial",
     "replies_in",
     "requests_in",
+    "sctp",
     "stun_binding",
     "tcp_connect",
+    "tcp_flags",
     "tcp_round_trip",
     "trace_matches",
     "trace_ready",
@@ -97,6 +110,19 @@ _STAGES: frozenset[str] = frozenset({"socket", "bind", "connect", "send", "recei
 _SETUP_FAILURES = {
     "socket": "the socket could not be created, so no packet was produced",
     "bind": "the socket could not be bound, so no packet was produced",
+}
+#: Protocol numbers :func:`ip_protocol` refuses: each has its own shape or
+#: stimulus, or is an IPv6 extension header that would be read as one.
+_DEDICATED_PROTOCOLS = {
+    0: "hop-by-hop options (use ipv6_extension_header)",
+    1: "ICMP (use icmp_echo)",
+    6: "TCP (use tcp_flags or tcp_connect)",
+    17: "UDP (use udp or fragments)",
+    43: "a routing header (use ipv6_extension_header)",
+    44: "a fragment header (use fragments)",
+    51: "an authentication header, read as an extension header",
+    58: "ICMPv6 (use icmp_echo)",
+    60: "destination options (use ipv6_extension_header)",
 }
 _STDERR_TAIL = 400
 _MARGIN = 10.0  # seconds a probe gets beyond its own timeouts, for interpreter start-up
@@ -145,6 +171,7 @@ class Stimulus:
     icmp_socket: Literal["raw", "dgram"] = "raw"
     dns_zone: str = "nse.test"
     dns_qtype: Literal["A", "AAAA"] = "A"
+    shape: ShapeSpec | None = None
     family: int = field(init=False)
 
     def __post_init__(self) -> None:
@@ -152,7 +179,7 @@ class Stimulus:
             object.__setattr__(self, "family", probe_packets.family_of(self.host))
         except ValueError:
             raise ValueError(f"{self.host!r} is not an IP address (no name is resolved)") from None
-        if not 0 <= self.port <= 65535 or (self.transport != "icmp" and self.port == 0):
+        if not 0 <= self.port <= 65535 or (self.transport not in ("icmp", "ip") and self.port == 0):
             raise ValueError(f"invalid port {self.port}")
         if self.source_port is not None and not 1024 <= self.source_port <= 65535:
             raise ValueError(f"source_port must be in 1024-65535, got {self.source_port}")
@@ -160,6 +187,10 @@ class Stimulus:
             value = getattr(self, name)
             if value is not None and value <= 0:
                 raise ValueError(f"{name} must be positive")
+        if (self.kind == "shape") != (self.shape is not None):
+            raise ValueError("a shape stimulus needs a shape, and only it has one")
+        if self.shape is not None and self.shape.name == "extension_header" and self.family != 6:
+            raise ValueError("extension headers are IPv6: give an IPv6 destination")
 
     # ----------------------------------------------------------------- the plan
 
@@ -180,12 +211,21 @@ class Stimulus:
             return probe_packets.stun_binding_request(probe_id)
         if self.kind == "tcp_connect":
             return b""  # a bare handshake: the bound source port identifies it
-        return probe_packets.marker(probe_id)
+        return probe_packets.marker(probe_id)  # shapes carry it in every packet
 
     def plan(self, probe_id: str) -> dict[str, Any]:
         """What the agent is told to do (see :mod:`nse._agents.stimulus`)."""
         source_port = self.source_port
         attempts = 1
+        if self.shape is not None:
+            return {
+                "family": self.family,
+                "host": self.host,
+                "port": self.port,
+                "payload": self.payload(probe_id).hex(),
+                "source_port": source_port or (_next_source_port() if self.port else 0),
+                "shape": self.shape.model_dump(),
+            }
         if self.transport == "tcp" and source_port is None:
             source_port, attempts = _next_source_port(), _PORT_ATTEMPTS
         return {
@@ -224,8 +264,8 @@ class Stimulus:
         """
         probe_id = probe_packets.new_probe_id()
         plan = self.plan(probe_id)
-        argv = [python or default_python(), "-I", "-S", "-c", _agents.source("stimulus")]
-        argv.append(json.dumps(plan))
+        agent = _agents.source("shape" if self.shape is not None else "stimulus")
+        argv = [python or default_python(), "-I", "-S", "-c", agent, json.dumps(plan)]
         try:
             process = await sandbox.run_process(
                 argv, identity=identity, timeout=timeout or self._budget()
@@ -245,6 +285,7 @@ class Stimulus:
             "probe_id": probe_id,
             "destination": Endpoint(address=self.host, port=self.port),
             "payload": self.payload(probe_id),
+            "shape": self.shape,
         }
 
     def _failed(
@@ -323,6 +364,7 @@ class Stimulus:
             sent_monotonic=report.get("sent_monotonic"),
             ended_monotonic=report.get("ended_monotonic"),
             identity=identity,
+            packets_sent=report.get("packets"),
         )
 
     def with_reply(self, timeout: float | None) -> Stimulus:
@@ -455,6 +497,79 @@ def stun_binding(host: str, port: int = 3478, *, timeout: float | None = 2.0) ->
     return Stimulus("stun_binding", host, port, "udp", reply_timeout=timeout)
 
 
+# --------------------------------------------------------------------------- shapes
+
+
+def _shape(host: str, port: int, transport: Transport, spec: ShapeSpec) -> Stimulus:
+    return Stimulus("shape", host, port, transport, shape=spec)
+
+
+def fragments(
+    host: str,
+    port: int,
+    *,
+    overlapping: bool = False,
+    only: Literal["first", "non_first"] | None = None,
+) -> Stimulus:
+    """A UDP datagram to *host*:*port* cut into two fragments (IPv4 fragment
+    offsets, or an IPv6 Fragment header), both carrying the probe ID.
+
+    With *overlapping*, the second fragment rewrites the last 16 bytes of the
+    first. *only* sends just the first or just the non-first fragment. Needs
+    ``CAP_NET_RAW``.
+    """
+    spec = ShapeSpec(name="fragments", overlapping=overlapping, only=only)
+    return _shape(host, port, "udp", spec)
+
+
+def ipv6_extension_header(host: str, port: int, header: ExtensionHeader) -> Stimulus:
+    """A UDP datagram to IPv6 *host*:*port* behind one extension header:
+    ``hop_by_hop``, ``destination_options`` (each with a PadN option) or
+    ``routing`` (type 0, no segments left). Needs ``CAP_NET_RAW``."""
+    return _shape(host, port, "udp", ShapeSpec(name="extension_header", header=header))
+
+
+def tcp_flags(host: str, port: int, flags: str) -> Stimulus:
+    """One TCP segment to *host*:*port* with exactly *flags* set, as letters of
+    ``FSRPAUEC`` (``""`` sets none, ``"FPU"`` is a "Christmas tree"), carrying
+    the probe ID as data. No connection is opened. Needs ``CAP_NET_RAW``."""
+    from nse._agents import shape as builder
+
+    builder.tcp_flags(flags)  # raises ValueError for an unknown letter
+    if len(set(flags)) != len(flags):
+        raise ValueError(f"flag letters repeat in {flags!r}")
+    return _shape(host, port, "tcp", ShapeSpec(name="tcp_flags", flags=flags))
+
+
+def ip_protocol(host: str, protocol: int, *, port: int = 0) -> Stimulus:
+    """One IP packet to *host* with protocol number *protocol*.
+
+    SCTP (132) gets a common header with *port* and a DATA chunk, GRE (47) a
+    bare GRE header; any other number carries just the probe ID. Numbers with
+    a shape or stimulus of their own (TCP, UDP, ICMP, IPv6 extension headers)
+    are refused. Needs ``CAP_NET_RAW``.
+    """
+    if not 0 <= protocol <= 255:
+        raise ValueError(f"an IP protocol number is 0-255, got {protocol}")
+    if protocol in _DEDICATED_PROTOCOLS:
+        raise ValueError(f"protocol {protocol} is {_DEDICATED_PROTOCOLS[protocol]}")
+    if protocol == 132 and not port:
+        raise ValueError("an SCTP packet needs a destination port")
+    if protocol != 132 and port:
+        raise ValueError(f"protocol {protocol} has no ports")
+    return _shape(host, port, "ip", ShapeSpec(name="ip_protocol", ip_protocol=protocol))
+
+
+def sctp(host: str, port: int) -> Stimulus:
+    """An SCTP packet (protocol 132) to *host*:*port*: ``ip_protocol(host, 132, port=port)``."""
+    return ip_protocol(host, 132, port=port)
+
+
+def gre(host: str) -> Stimulus:
+    """A GRE packet (protocol 47) to *host*: ``ip_protocol(host, 47)``."""
+    return ip_protocol(host, 47)
+
+
 # --------------------------------------------------------------------------- observation
 
 
@@ -462,7 +577,9 @@ def requests_in(result: StimulusResult, packets: Iterable[Any], *, nat: bool = F
     """The packets in *packets* that are *result*'s request.
 
     A packet matches by the probe ID it carries, or, for a bare SYN, by the
-    source port the probe bound, on its way to the stimulus's destination. Use
+    source port the probe bound, on its way to the stimulus's destination. A
+    packet that carries another probe ID never matches by its port: ports are
+    reused, by later probes and by earlier streams in the same capture. Use
     it when one capture holds several stimuli, for instance a probe and a later
     control in the same window.
 
@@ -477,7 +594,9 @@ def requests_in(result: StimulusResult, packets: Iterable[Any], *, nat: bool = F
 def replies_in(result: StimulusResult, packets: Iterable[Any], *, nat: bool = False) -> list[Any]:
     """The packets in *packets* that answer *result*'s request (ICMP errors excluded).
 
-    With *nat*, a reply counts from whatever source answered.
+    A reply matches by the probe ID it echoes, or, carrying none, by the
+    probe's source port; one that carries another probe ID never matches by
+    its port. With *nat*, a reply counts from whatever source answered.
     """
     return probe_packets.reply_packets(result, packets, nat=nat)
 
@@ -793,16 +912,22 @@ def trace_matches(stimulus: Stimulus) -> Callable[[TraceEvent], bool]:
     """
     host = ipaddress.ip_address(stimulus.host)
     protocol = stimulus.transport
+    # A fragment past the first holds no port, and the trace prints none for it.
+    ports = stimulus.transport in ("udp", "tcp") and not (
+        stimulus.shape is not None and stimulus.shape.name == "fragments"
+    )
 
     def matches(event: TraceEvent) -> bool:
-        if event.packet_dst_ip is None or event.packet_protocol != protocol:
+        if event.packet_dst_ip is None:
+            return False
+        if protocol != "ip" and event.packet_protocol != protocol:
             return False
         try:
             if ipaddress.ip_address(event.packet_dst_ip) != host:
                 return False
         except ValueError:
             return False
-        return protocol == "icmp" or event.packet_dst_port == stimulus.port
+        return not ports or event.packet_dst_port == stimulus.port
 
     return matches
 
