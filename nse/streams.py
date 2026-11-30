@@ -137,10 +137,18 @@ class StimulusStream:
         ``StreamLog.parse(output, stream_id, final=..., stream=self)``. It stops
         on SIGTERM, or by itself with *count* or *duration*.
         """
+        plan, stream_id = self.agent_plan()
+        return [python, "-I", "-S", "-c", _agents.source("stimulus"), plan], stream_id
+
+    def agent_plan(self) -> tuple[str, str]:
+        """The agent's plan (its one argument, JSON) for a new stream, and that stream's ID.
+
+        For running the agent from a file (:func:`nse.agents.write_agents`):
+        ``python3 -I -S stimulus-agent.py PLAN``. The plan's content is NSE's
+        own and may change between versions; take it from here every time.
+        """
         stream_id = probe_packets.new_probe_id()[:16]
-        argv = [python, "-I", "-S", "-c", _agents.source("stimulus")]
-        argv.append(json.dumps(self.plan(stream_id)))
-        return argv, stream_id
+        return json.dumps(self.plan(stream_id)), stream_id
 
     async def start(
         self,

@@ -113,6 +113,11 @@ Non-IP frames that prove a capture was reading across a window. See
       show_root_heading: true
       show_source: true
 
+::: nse.agents
+    options:
+      show_root_heading: true
+      show_source: true
+
 ---
 
 ## Packet Shapes and Classification

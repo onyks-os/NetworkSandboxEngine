@@ -53,6 +53,7 @@ __all__ = [
     "VERSION",
     "BeaconFrame",
     "agent_command",
+    "agent_plan",
     "agent_report",
     "clocked_frame",
     "decode",
@@ -77,6 +78,7 @@ def send_blocking(iface: str, netns: str | None, label: str) -> Beacon:
     token = secrets.token_hex(_TOKEN_BYTES)
     data = frame(label, token)  # validates the label before any thread is started
     times: list[float] = []
+    macs: list[bytes] = []
     errors: list[BaseException] = []
 
     def run() -> None:
@@ -84,7 +86,7 @@ def send_blocking(iface: str, netns: str | None, label: str) -> Beacon:
             if netns is not None:
                 enter_netns(netns)
             sent_at, sent_monotonic = time.time(), time.monotonic()
-            _send_here(iface, data)
+            macs.append(_send_here(iface, data))
             times.extend((sent_at, sent_monotonic))
         except BaseException as exc:  # handed to the caller below
             errors.append(exc)
@@ -102,12 +104,26 @@ def send_blocking(iface: str, netns: str | None, label: str) -> Beacon:
         netns=netns,
         sent_at=sent_at,
         sent_monotonic=sent_monotonic,
+        mac=macs[0].hex(":"),
     )
 
 
 async def send(iface: str, netns: str | None, label: str) -> Beacon:
     """Send one beacon without blocking the event loop."""
     return await run_blocking(send_blocking, iface, netns, label)
+
+
+def agent_plan(iface: str, label: str) -> tuple[str, str]:
+    """The beacon agent's plan (its one argument, JSON) and the token its beacon will carry.
+
+    The plan is a stable contract: ``{"iface": ..., "label": ..., "token": ...}``,
+    where ``token`` (32 hex digits) may be left out and the agent draws one.
+    Any other key is an error. Run the agent from a file written by
+    :func:`nse.agents.write_agents` when a command line cannot carry its source.
+    """
+    frame(label, "0" * 32)  # validates the label here rather than on the far side
+    token = secrets.token_hex(_TOKEN_BYTES)
+    return json.dumps({"iface": iface, "label": label, "token": token}), token
 
 
 def agent_command(iface: str, label: str, *, python: str = "python3") -> tuple[list[str], str]:
@@ -117,9 +133,7 @@ def agent_command(iface: str, label: str, *, python: str = "python3") -> tuple[l
     clocked beacon and its follow-up, and prints what it sent. Hand that output
     to :func:`agent_report` to get the :class:`Beacon` a capture should expect.
     """
-    frame(label, "0" * 32)  # validates the label here rather than on the far side
-    token = secrets.token_hex(_TOKEN_BYTES)
-    plan = json.dumps({"iface": iface, "label": label, "token": token})
+    plan, token = agent_plan(iface, label)
     return [python, "-I", "-S", "-c", _agents.source("beacon"), plan], token
 
 
@@ -142,6 +156,7 @@ def agent_report(output: bytes | str) -> Beacon:
             netns=None,
             sent_at=float(event["sent_at"]),
             sent_monotonic=float(event["monotonic_before"]),
+            mac=None if event.get("mac") is None else str(event["mac"]),
             clock=SenderClock(
                 boot_id=str(event["boot_id"]),
                 monotonic_before=float(event["monotonic_before"]),

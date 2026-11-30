@@ -9,6 +9,7 @@ across a phase edge) is reached on purpose and comes out inconclusive.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -24,11 +25,13 @@ from nse import (
     SenderClock,
     StimulusStream,
     StreamLog,
+    _agents,
     correlate,
     stimuli,
 )
 from nse._agents import beacon as agent
 from nse._agents import stimulus as stream_agent
+from nse.agents import write_agents
 from nse.core import beacons, probe_packets
 from nse.formats import beacon as beacon_format
 from nse.models.stream import Fate
@@ -48,7 +51,13 @@ def test_a_clocked_beacon_and_its_follow_up_round_trip() -> None:
     raw = beacon_format.clocked_frame("phase", TOKEN, BOOT, 1_500_000_000, 2_500_000_000)
     decoded = beacon_format.decode(raw)
     assert decoded == beacon_format.BeaconFrame(
-        token=TOKEN, label="phase", follow_up=False, boot_id=BOOT, monotonic=1.5, boottime=2.5
+        token=TOKEN,
+        label="phase",
+        follow_up=False,
+        boot_id=BOOT,
+        monotonic=1.5,
+        boottime=2.5,
+        mac="00:00:00:00:00:00",
     )
     assert beacon_format.parse(raw) == (TOKEN, "phase")
     follow = beacon_format.clocked_frame("ignored", TOKEN, BOOT, 3, 4, follow_up=True)
@@ -141,15 +150,54 @@ def test_the_agent_sends_a_beacon_then_its_follow_up(
     beacon = beacons.agent_report(capsys.readouterr().out)
     assert beacon.token == TOKEN
     assert beacon.iface == "eth0"
+    assert beacon.mac == first.mac == "02:00:00:00:00:02"
     assert beacon.clock is not None
     assert beacon.clock.bracketed
     assert beacon.clock.boottime_before == pytest.approx(first.boottime, abs=1e-6)
 
 
-def test_an_agent_that_cannot_send_says_so(capsys: pytest.CaptureFixture[str]) -> None:
-    assert agent.main(["x", "{not json"]) == 1
+def test_a_plan_without_a_token_gets_one_from_the_agent(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent.socket, "socket", _FakeSocket)
+    monkeypatch.setattr(agent, "boot_id", lambda: BOOT)
+    assert agent.main(["x", json.dumps({"iface": "eth0", "label": "go"})]) == 0
+    beacon = beacons.agent_report(capsys.readouterr().out)
+    assert re.fullmatch("[0-9a-f]{32}", beacon.token)
+    assert beacon_format.parse(_FakeSocket.sent[0]) == (beacon.token, "go")
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        "{not json",
+        json.dumps({"iface": "eth0"}),
+        json.dumps({"iface": "eth0", "label": "go", "colour": "red"}),
+        json.dumps(["eth0", "go"]),
+    ],
+)
+def test_an_agent_that_cannot_send_says_so(capsys: pytest.CaptureFixture[str], plan: str) -> None:
+    assert agent.main(["x", plan]) == 1
+    assert json.loads(capsys.readouterr().out)["event"] == "error"
+    assert agent.main(["x", plan]) == 1
     with pytest.raises(ValueError, match="could not send"):
         beacons.agent_report(capsys.readouterr().out.encode())
+
+
+def test_a_report_from_an_agent_older_than_the_mac_still_reads() -> None:
+    report = {
+        "event": "beacon",
+        "iface": "eth0",
+        "label": "go",
+        "token": TOKEN,
+        "boot_id": BOOT,
+        "sent_at": 1.0,
+        "monotonic_before": 2.0,
+        "boottime_before": 3.0,
+        "monotonic_after": 2.1,
+        "boottime_after": 3.1,
+    }
+    assert beacons.agent_report(json.dumps(report)).mac is None
 
 
 def test_the_agent_reads_this_machines_boot_id() -> None:
@@ -177,6 +225,9 @@ def test_agent_command_and_report() -> None:
     assert len(token) == 32
     with pytest.raises(ValueError, match="64 bytes"):
         beacons.agent_command("eth0", "x" * 65)
+    plan, other = beacons.agent_plan("eth0", "phase")
+    assert json.loads(plan) == {"iface": "eth0", "label": "phase", "token": other}
+    assert other != token
     for output, message in (
         ("", "printed nothing"),
         ('{"event": "attempt"}\n', "not a beacon agent report"),
@@ -339,6 +390,36 @@ def test_command_runs_the_agent_anywhere_and_parse_reads_it() -> None:
     assert log.boot_id == Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     assert all(a.started_boottime is not None for a in log.attempts)
     assert [a.result.probe_id[:16] for a in log.attempts] == [stream_id] * 3
+
+
+def test_agent_plan_is_the_plan_command_passes() -> None:
+    stream = StimulusStream(stimuli.udp("127.0.0.1", 9), period=0.01, count=3)
+    plan, stream_id = stream.agent_plan()
+    argv, other_id = stream.command()
+    assert stream_id != other_id
+    mine, theirs = json.loads(plan), json.loads(argv[5])
+    assert mine.keys() == theirs.keys()
+    assert mine["stream"]["prefix"] == stream_id
+    for ids in ("prefix", "template_id"):
+        del mine["stream"][ids], theirs["stream"][ids]
+    assert mine["stream"] == theirs["stream"]
+
+
+def test_the_agents_run_from_the_files_write_agents_writes(tmp_path: Path) -> None:
+    paths = write_agents(tmp_path)
+    assert paths == {
+        "stimulus": tmp_path / "stimulus-agent.py",
+        "beacon": tmp_path / "beacon-agent.py",
+    }
+    for name, path in paths.items():
+        assert path.read_bytes() == _agents.source(name).encode()
+    stream = StimulusStream(stimuli.udp("127.0.0.1", 9), period=0.01, count=2)
+    plan, stream_id = stream.agent_plan()
+    argv = [sys.executable, "-I", "-S", str(paths["stimulus"]), plan]
+    output = subprocess.run(argv, capture_output=True, check=True, timeout=30).stdout
+    log = StreamLog.parse(output, stream_id, final=True, stream=stream)
+    assert log.complete, log.problems
+    assert len(log.attempts) == 2
 
 
 # --------------------------------------------------------------------------- suspend

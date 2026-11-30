@@ -10,6 +10,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
+## [2.8.0] - 2026-11-30
+
+### Added
+
+For observers of a VM, a container or a remote host where NSE is not
+installed. All of it is opt-in, and existing APIs keep their behaviour. See
+*Observing Outside the Sandbox*.
+
+- **`CaptureReport.between(packets, start, end)`**: the packets read after
+  beacon *start* and before beacon *end* (beacons or tokens), ordered by
+  frame, not timestamp. It is `None`, never `[]`, when either beacon was not
+  seen, was seen twice, or *end* was not read after *start*. Every packet
+  `from_pcap()` or a live capture returns carries `nse_index`, its frame's
+  place in the capture, counted as `BeaconSighting.index` is.
+- **Agents as files.** `nse.agents.write_agents(directory)` writes
+  `stimulus-agent.py` and `beacon-agent.py`. `StimulusStream.agent_plan()`
+  returns `(plan, stream_id)` and `beacons.agent_plan(iface, label)` returns
+  `(plan, token)`; `command()` and `agent_command()` are built on them.
+- **The beacon agent's plan is a stable contract**: `iface`, `label`, and an
+  optional `token`, which the agent draws when it is absent. Any other key is
+  an error.
+- **The sender's MAC.** The beacon agent reports `mac`; `Beacon.mac` is filled
+  by `agent_report()` and by NSE's own `beacons.send()`, and
+  `BeaconSighting.mac` is the source address of the frame as read.
+  `BeaconFrame.mac` carries it from the decoder. A report from an older agent
+  reads with `mac=None`.
+
 ## [2.7.0] - 2026-11-30
 
 ### Added

@@ -8,7 +8,8 @@ Used by :meth:`CaptureReport.from_pcap`. The file is read one record at a
 time and checked structurally by :class:`nse.formats.pcap.PcapScan`. Every
 record is decoded with Scapy according to the file's link type, and beacon
 frames (and their follow-ups) become sightings instead of packets, as in a
-live capture. Only the packets *keep* accepts are held: memory grows with
+live capture. Each packet gets ``nse_index``, its record's place in the file
+(from 0, as ``BeaconSighting.index``). Only the packets *keep* accepts are held: memory grows with
 them, not with the file, and the report still counts every record.
 """
 
@@ -91,6 +92,7 @@ def report_from_pcap(
                 )
                 continue
             packet.time = record.timestamp
+            packet.nse_index = position
             if keep is not None and not keep(packet):
                 continue
             packets.append(packet)
