@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
-## [2.7.0] - 2026-11-27
+## [2.7.0] - 2026-11-30
 
 ### Added
 
