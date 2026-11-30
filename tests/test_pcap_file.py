@@ -377,21 +377,37 @@ def test_the_scan_reads_one_record_at_a_time(tmp_path: Path) -> None:
     assert list(pcap.PcapScan(bad)) == []
 
 
-def test_reading_a_large_file_with_keep_takes_little_memory(tmp_path: Path) -> None:
+def _peak(path: Path, keep: Any) -> int:
     import tracemalloc
 
-    frame = _udp(b"x" * 1400)
-    path = tmp_path / "big.pcap"
-    pcap.write(path, [(1000.0 + i * 1e-4, frame) for i in range(3000)])
-    size = path.stat().st_size
-    assert size > 4_000_000
     tracemalloc.start()
     try:
-        report, packets = CaptureReport.from_pcap(path, keep=lambda p: False)
-        _, peak = tracemalloc.get_traced_memory()
+        CaptureReport.from_pcap(path, keep=keep)
+        return tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
+
+
+def test_reading_a_large_file_with_keep_takes_little_memory(tmp_path: Path) -> None:
+    """The peak grows with the packets kept, not with the file.
+
+    A fixed cost (interpreter caches, Scapy's first decodes) varies between
+    Python versions, so what is measured is how the peak grows from a small
+    file to one ten times larger.
+    """
+    frame = _udp(b"x" * 1400)
+    small, large = tmp_path / "small.pcap", tmp_path / "large.pcap"
+    pcap.write(small, [(1000.0 + i * 1e-4, frame) for i in range(300)])
+    pcap.write(large, [(1000.0 + i * 1e-4, frame) for i in range(3000)])
+    growth = large.stat().st_size - small.stat().st_size
+    assert growth > 3_500_000
+    CaptureReport.from_pcap(small, keep=lambda p: False)  # warm up
+    dropped = _peak(large, lambda p: False) - _peak(small, lambda p: False)
+    assert dropped < growth / 10, f"the peak grew {dropped} bytes for {growth} more bytes of file"
+    # The control: keeping every packet does grow with the file.
+    kept = _peak(large, None) - _peak(small, None)
+    assert kept > growth
+    report, packets = CaptureReport.from_pcap(large, keep=lambda p: False)
     assert packets == []
     assert report.packets_observed == 3000
     assert report.bytes_observed == 3000 * len(frame)
-    assert peak < size / 4, f"peak {peak} bytes for a {size}-byte file"
