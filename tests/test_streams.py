@@ -655,3 +655,135 @@ async def test_a_stream_that_cannot_find_setpriv_does_not_start(
             )
     finally:
         paths.clear_cache()
+
+
+# --------------------------------------------------------------------------- orphans
+
+
+def _cut_log(*attempts: StreamAttempt, complete: bool = True) -> StreamLog:
+    return _log(*attempts, complete=complete).model_copy(
+        update={"ended": None, "cut": "the stream's machine is gone: judged up to seq 3"}
+    )
+
+
+def test_a_packet_of_an_attempt_the_log_lacks_is_reported_on_the_wire() -> None:
+    log = _cut_log(*_even(3))
+    reply = (
+        IP(src=DEST, dst="10.9.9.1")
+        / UDP(sport=PORT, dport=40000)
+        / Raw(probe_packets.marker(_probe(6)))
+    )
+    joined = correlate(log, [_packet(1), _packet(5), reply], capture=_capture())
+    assert [f.seq for f in joined.fates] == [1, 2, 3, 5]  # the reply to seq 6 is no request
+    orphan = joined.fates[-1]
+    assert (orphan.status, orphan.attempt, orphan.on_wire, orphan.received) == (
+        "on_wire",
+        None,
+        True,
+        None,
+    )
+    assert orphan.orphan
+    assert not orphan.conclusive
+    assert joined.orphans == [orphan]
+    assert joined.conclusive, joined.describe()  # the log was judged up to its cut
+    assert joined.cut == log.cut
+
+
+def test_a_hole_in_the_log_seen_on_the_wire_is_an_orphan() -> None:
+    log = _log(_attempt(1, 1.0), _attempt(3, 1.2), complete=False, problems=("hole",))
+    joined = correlate(log, [_packet(2)], capture=_capture())
+    assert [f.status for f in joined.fates] == ["sent_not_seen", "on_wire", "sent_not_seen"]
+    assert joined.orphans[0].seq == 2
+
+
+def test_an_orphan_of_a_complete_log_is_a_contradiction() -> None:
+    joined = correlate(_log(*_even(3)), [_packet(4)], capture=_capture())
+    assert not joined.conclusive
+    assert joined.contradictions == (
+        "seq 4: the capture saw it, but the stream's complete log has no such attempt",
+    )
+
+
+def test_an_orphan_only_the_receiver_logged() -> None:
+    receipts = ReceiptLog(receipts=(_receipt(1, _probe(5)),), complete=True)
+    blind = correlate(_cut_log(*_even(3)), [], receipts, capture=_capture())
+    orphan = blind.orphans[0]
+    assert (orphan.seq, orphan.status, orphan.on_wire, orphan.received) == (
+        5,
+        "received",
+        False,
+        True,
+    )
+    assert blind.contradictions == (
+        "seq 5: the receiver logged it but the capture did not see it: "
+        "the capture is blind to this path",
+    )
+    unknown = correlate(_cut_log(*_even(3)), None, receipts)
+    assert unknown.orphans[0].on_wire is None
+    assert unknown.contradictions == ()
+    complete = correlate(_log(*_even(3)), None, receipts)
+    assert "the receiver logged it, but the stream's complete log" in complete.contradictions[0]
+
+
+def test_with_no_attempt_logged_a_packet_carrying_the_id_counts_either_way() -> None:
+    reply = (
+        IP(src=DEST, dst="10.9.9.1")
+        / UDP(sport=PORT, dport=40000)
+        / Raw(probe_packets.marker(_probe(1)))
+    )
+    other = _packet(2).copy()
+    other[Raw].load = probe_packets.marker("f" * 24)
+    joined = correlate(_cut_log(), [reply, other], capture=_capture())
+    assert [(f.seq, f.status) for f in joined.fates] == [(1, "on_wire")]
+    assert any("whichever way they travelled" in p for p in joined.problems)
+    assert any("nothing was tested" in p for p in joined.problems)
+    quiet = correlate(_cut_log(), [other], capture=_capture())
+    assert not any("whichever way" in p for p in quiet.problems)
+
+
+def test_an_interval_that_may_hold_an_orphan_is_inconclusive() -> None:
+    joined = correlate(_cut_log(*_even(3)), [_packet(5)], capture=_capture())  # starts 100.1-100.3
+    after = joined.between(100.25, 101.0)
+    assert [f.seq for f in after.fates] == [3, 5]
+    assert any("seq 5 was seen with no logged attempt" in p for p in after.problems)
+    assert not after.conclusive
+    before = joined.between(100.0, 100.25)
+    assert [f.seq for f in before.fates] == [1, 2]
+    assert before.problems == ()
+
+
+def test_stream_probe_ids_are_found_by_prefix_and_anywhere() -> None:
+    class Unbuildable:
+        def __bytes__(self) -> bytes:
+            raise ValueError("no")
+
+    packets = [_packet(1), _packet(2), Unbuildable()]
+    index = probe_packets.RequestIndex(_even(1)[0].result, packets[:2])
+    assert index.probe_ids(PREFIX) == [_probe(1), _probe(2)]
+    assert index.probe_ids("f" * 16) == []
+    found = probe_packets.probe_ids_anywhere(packets)
+    assert sorted(found) == [_probe(1), _probe(2)]
+
+
+# --------------------------------------------------------------------------- reused ports
+
+
+def test_a_packet_carrying_another_probe_id_never_matches_by_port() -> None:
+    """An earlier stream in the same capture reused the ephemeral port: no false on_wire."""
+    attempt = _attempt(1, 100.0, source_port=40000)
+    earlier = IP(dst=DEST) / UDP(sport=40000, dport=PORT) / Raw(probe_packets.marker("f" * 24))
+    joined = correlate(_log(attempt), [earlier], capture=_capture())
+    assert joined.fates[0].status == "sent_not_seen", joined.describe()
+    assert stimuli.requests_in(attempt.result, [earlier]) == []
+    # A packet with no probe ID (a bare SYN, say) still matches by its port.
+    bare = IP(dst=DEST) / UDP(sport=40000, dport=PORT)
+    assert stimuli.requests_in(attempt.result, [bare]) == [bare]
+    assert correlate(_log(attempt), [bare], capture=_capture()).fates[0].status == "on_wire"
+
+
+def test_a_reply_carrying_another_probe_id_never_matches_by_port() -> None:
+    attempt = _attempt(1, 100.0, source_port=40000)
+    reply = IP(src=DEST, dst="10.9.9.1") / UDP(sport=PORT, dport=40000)
+    other = reply / Raw(probe_packets.marker("f" * 24))
+    assert stimuli.replies_in(attempt.result, [other]) == []
+    assert stimuli.replies_in(attempt.result, [reply]) == [reply]

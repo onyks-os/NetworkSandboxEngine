@@ -115,6 +115,12 @@ IPv6) follows from it.
   ping socket instead, which works without the capability only for groups in
   `net.ipv4.ping_group_range`.
 
+### Packet shapes
+
+Fragments, IPv6 extension headers, odd TCP flags and other IP protocols are
+built whole and sent through a raw socket, as the same identity: see
+[Packet Shapes](packet-shapes.md).
+
 ### Probe IDs and the 5-tuple
 
 Every run gets a new probe ID (24 hex digits) carried in the packet itself: in
@@ -124,6 +130,11 @@ connection ID for QUIC. A bare SYN has no payload, so it binds a distinct
 source port from its own counter, and that port identifies it. The result
 records the source address and port (`source`) the kernel chose, for every
 kind that has one.
+
+The port only identifies a packet that carries no probe ID. A packet that
+carries another probe's ID never matches by its port, since ephemeral ports
+are reused: by later probes, or by an earlier stream in the same capture.
+Receipts follow the same rule.
 
 This is what lets a capture or a receiver say "this packet is that probe"
 rather than "a packet like it went by".

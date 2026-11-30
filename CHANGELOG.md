@@ -10,6 +10,85 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
+## [2.7.0] - 2026-11-27
+
+### Added
+
+Packet shapes, and a classifier that says when it cannot tell; streams that
+survive their machine's reboot, and pcap files read in bounded memory. All of
+it is opt-in, and existing APIs keep their behaviour. See *Packet Shapes and
+Classification* and *Observing Outside the Sandbox*.
+
+- **Shape stimuli** in `nse.stimuli`, built whole and sent through a raw
+  socket by a process running as the identity under test. The output hook
+  sees its UID; the identity needs `CAP_NET_RAW`.
+  - `fragments(host, port, *, overlapping=False, only=None)`: a UDP datagram
+    in two fragments, for IPv4 or IPv6, optionally overlapping or with only
+    one of them sent.
+  - `ipv6_extension_header(host, port, header)`: hop-by-hop, destination
+    options or routing.
+  - `tcp_flags(host, port, flags)`: exact flag combinations.
+  - `ip_protocol(host, number)`, with `sctp()` and `gre()`.
+  - Every packet carries the probe ID, fragments included. `requests_in()`
+    finds them, and tells an echo back to the sender from a request.
+  - Without `CAP_NET_RAW` the result is `could_not_run` at `socket`.
+- **`nse.classify(packet, *, link_type=None) -> PacketClass`** reads a
+  captured frame's own bytes, not Scapy's dissection: the family, addresses,
+  protocol after extension headers, fragment, ports, TCP flags, ICMP type and
+  VLAN tags.
+  - It decodes Ethernet, raw IP and Linux cooked captures.
+  - A non-first fragment has no ports.
+  - Anything it cannot read is `kind="unparsed"` with a `reason`: a cut or
+    malformed header, a first fragment too short for its transport header, an
+    unknown EtherType or link type. Callers must treat it as inconclusive.
+  - `fragments_overlap()` checks the fragments of one datagram for overlap.
+- **Positive control and absence.**
+  - `check_shape(result, packets)` says whether a shape sent where nothing
+    blocks it was captured and classified as itself; `.require()` asserts it.
+  - `shape_absent(result, packets, control=, capture=)` is `True` only after a
+    classified control, from a healthy capture with a complete window in which
+    every packet could be classified. It is `False` when the shape is on the
+    wire, and `None` otherwise.
+- `StimulusResult.shape` and `packets_sent`, `ShapeSpec`, and the `"shape"`
+  stimulus kind and `"ip"` transport.
+- **Streams ended by their machine.**
+  - `StreamLog.parse(..., boot_id_after=..., machine_gone=...)`: a log that
+    a reboot (the boot ID changed) or a powered-off machine cut short is
+    judged up to its last logged attempt, and `StreamLog.cut` says so. Only
+    attempts that may still have been in flight, and a last line cut off, are
+    excused. A boot ID that did not change leaves the log incomplete.
+  - `correlate()` reports an attempt missing from the log when a request
+    packet or a receipt carries its probe ID: a fate `on_wire` or `received`
+    with no `attempt` (`Fate.orphan`, `Correlation.orphans`). In a complete
+    log that is a contradiction. On the capture's clock it sits at its
+    packet's time, and `between()` keeps one that may be in the slice and is
+    then inconclusive. `Correlation.cut` carries the log's cut.
+- **Bounded memory in `CaptureReport.from_pcap(..., keep=None)`.** The file
+  is read one record at a time (`nse.formats.pcap.PcapScan`), and `keep`
+  chooses the decoded packets returned. The report is still computed over
+  every record; `packets_stored` and `bytes_stored` count the packets kept.
+
+### Changed
+
+- A log's missing attempts are counted up to its highest sequence number, not
+  up to the number of attempts logged: a log holding seq 1, 2 and 5 now says
+  two are missing, not one.
+
+### Fixed
+
+- **A reused port no longer makes a false `on_wire`.** `requests_in()`,
+  `replies_in()` and `correlate()` matched a packet by the probe's source port
+  even when it carried another probe ID. In a capture holding an earlier
+  stream, a reused ephemeral port made that stream's packet count for an
+  unrelated attempt. A packet carrying a probe ID now matches only that
+  probe; the port identifies only a packet that carries none, such as a bare
+  SYN. Receipts already followed this rule.
+- **With `correlate(..., clock=)`, a packet captured before the beacon that
+  precedes an attempt is not matched to it** (`ClockMap.not_before()`,
+  `BootClock.sent`).
+
+---
+
 ## [2.6.0] - 2026-11-27
 
 ### Added

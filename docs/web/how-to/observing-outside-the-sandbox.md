@@ -89,6 +89,45 @@ A log is never `complete` when:
   the stream was killed or its machine shut down or rebooted, says so. So does
   a log whose last line was cut.
 
+### A stream its machine ended
+
+A guest that powers off or reboots never lets its stream report its end. Say
+so when you parse the log, with what you saw of the machine after the stream
+died:
+
+```python
+log = StreamLog.parse(output, stream_id, final=True, stream=stream,
+                      boot_id_after=guest_boot_id())   # the guest rebooted
+log = StreamLog.parse(output, stream_id, final=True, stream=stream,
+                      machine_gone=True)               # the guest is off
+```
+
+The log is then judged up to its last logged attempt, and `log.cut` says why
+it ends there. It can be `complete`, and `correlate()` can be conclusive over
+it. Its window ends at the last logged attempt: `between()` past it reports a
+gap.
+
+A cut excuses only what a machine going down explains:
+
+- **attempts in flight.** An attempt missing from the log is excused only if
+  it may still have been running when the machine went down. Attempts start
+  in sequence order, so it started no later than the next logged one, and that
+  one must have started within an attempt's longest duration (its timeouts
+  plus a margin) of the last logged attempt. Any older hole is a lost line,
+  and stays a problem. The cut names the excused attempts.
+- **a last line cut off** while the machine went down.
+
+A boot ID that did not change means the machine did not end the stream: it was
+killed, and the log stays incomplete. So does a log without a `boot_id`,
+since a reboot cannot be told from a killed stream. Everything else (more than
+one run, repeated or unreadable lines) stays a problem as before.
+
+**The attempts it never logged are still reported.** An attempt in flight at
+the cut, or any attempt whose line was lost, may have sent a packet. If the
+capture or the receiver has its probe ID, `correlate()` gives it a fate of its
+own, `on_wire` or `received`, with no `attempt`: see `Correlation.orphans`.
+On the capture's clock it sits at its packet's own time.
+
 **A suspend is a gap.** Between two attempts, the elapsed time is measured on
 `CLOCK_BOOTTIME`. A suspend therefore shows up as a `Gap`, with the time
 spent suspended in `Gap.suspended`, even though `CLOCK_MONOTONIC` shows almost
@@ -99,12 +138,30 @@ nothing.
 ## 2. A pcap file NSE did not capture
 
 ```python
-report, packets = CaptureReport.from_pcap(path, *, required_bytes=None, expected_beacons=())
+report, packets = CaptureReport.from_pcap(
+    path, *, required_bytes=None, expected_beacons=(), keep=None
+)
 ```
 
 `from_pcap` returns the report and the decoded packets, decoded according to
 the file's link type. Beacon frames go to `report.beacons_seen` and never into
 the packets.
+
+**Memory stays bounded with `keep`.** The file is read one record at a time.
+`keep`, given each decoded packet (with its `time`), says which ones to
+return, so a capture of a whole VM run costs the memory of the packets kept,
+not of the file:
+
+```python
+report, packets = CaptureReport.from_pcap(
+    path, expected_beacons=[start, end],
+    keep=lambda packet: b"nse-probe:" in bytes(packet),  # only packets carrying a probe ID
+)
+```
+
+The report is still computed over every record: its counts, times, beacons
+and errors, including a record that cannot be decoded. Only `packets_stored`
+and `bytes_stored` count the packets returned.
 
 **Damage is refused.** The file is checked record by record. It is refused if
 the file header is empty or cut, the magic is not a classic pcap's (pcapng
@@ -186,6 +243,13 @@ phase began and ended. An attempt is inside only if its whole uncertainty is.
 either side, and makes the slice inconclusive.** Gaps are computed with every
 attempt's uncertainty added, so an uncertainty never hides a gap.
 
+**A packet captured before the beacon that precedes an attempt is not that
+attempt's.** The attempt started after that beacon was sent, so none of its
+packets can have been captured earlier. `ClockMap.not_before(boot_id,
+boottime)` gives that capture time, and `correlate()` does not match an
+earlier packet to the attempt, whatever it carries. An attempt missing from
+the log started after the logged one before it, and gets that one's bound.
+
 The window is inconclusive when:
 
 - the stream's log has no `boot_id`;
@@ -203,6 +267,9 @@ NSE's own tests check that each of these comes out inconclusive, never clean:
 | A pcap file cut short | `report.errors`, `window_complete is False`, `correlate()` not conclusive |
 | The closing beacon missing from the file | `beacons_missing`, `window_complete is False` |
 | A reboot in the middle of the stream | `log.complete is False`; `problems` names the boots |
+| A cut claimed while the guest kept its boot ID | `log.complete is False`; `problems` says the machine did not end the stream |
+| A line lost long before the cut | `log.complete is False`: only attempts that may have been in flight are excused |
+| A complete log, and a packet of an attempt it lacks | a contradiction in `correlate()` |
 | A suspend: `CLOCK_MONOTONIC` stopped, `CLOCK_BOOTTIME` ran on | a `Gap` with `suspended` set |
 | A clock map from a single beacon | no attempt can be placed; the window is inconclusive |
 | An attempt whose uncertainty crosses a phase edge | `between()` is inconclusive and names the attempt |

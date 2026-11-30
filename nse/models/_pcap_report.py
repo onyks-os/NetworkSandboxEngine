@@ -4,10 +4,12 @@
 """
 A :class:`~nse.models.capture_report.CaptureReport` for a pcap file NSE did not capture.
 
-Used by :meth:`CaptureReport.from_pcap`. The file is checked structurally by
-:func:`nse.formats.pcap.read`, every record is decoded with Scapy according to
-the file's link type, and beacon frames (and their follow-ups) become
-sightings instead of packets, as in a live capture.
+Used by :meth:`CaptureReport.from_pcap`. The file is read one record at a
+time and checked structurally by :class:`nse.formats.pcap.PcapScan`. Every
+record is decoded with Scapy according to the file's link type, and beacon
+frames (and their follow-ups) become sightings instead of packets, as in a
+live capture. Only the packets *keep* accepts are held: memory grows with
+them, not with the file, and the report still counts every record.
 """
 
 from __future__ import annotations
@@ -56,38 +58,52 @@ def report_from_pcap(
     *,
     required_bytes: int | None = None,
     expected_beacons: Iterable[Beacon] = (),
+    keep: Callable[[Any], bool] | None = None,
 ) -> tuple[CaptureReport, list[Any]]:
-    contents = pcap.read(path)
-    errors = [contents.error] if contents.error else []
+    scan = pcap.PcapScan(path)
+    contents = scan.contents
     decode = _decoder(contents.link_type)
-    if contents.link_type is not None and decode is None:
-        errors.append(f"{contents.path}: link type {contents.link_type} cannot be decoded")
+    decode_errors: list[str] = []
     ethernet = contents.link_type == _LINKTYPE_ETHERNET
 
     packets: list[Any] = []
     sightings: list[BeaconSighting] = []
-    stored_bytes = observed_bytes = truncated = 0
-    for position, record in enumerate(contents.records):
-        observed_bytes += len(record.data)
-        truncated += record.truncated
-        frame = beacon_format.decode(record.data) if ethernet else None
-        if frame is not None:
-            record_sighting(sightings, frame, record.timestamp, position)
-            continue
-        if decode is None:
-            continue
-        try:
-            packet = decode(record.data)
-        except Exception as exc:
-            errors.append(f"{contents.path}: record {record.index} cannot be decoded ({exc!r})")
-            continue
-        packet.time = record.timestamp
-        packets.append(packet)
-        stored_bytes += len(record.data)
+    first = last = None
+    observed = stored_bytes = observed_bytes = truncated = 0
+    with scan:
+        for position, record in enumerate(scan):
+            observed += 1
+            observed_bytes += len(record.data)
+            truncated += record.truncated
+            first = record.timestamp if first is None else first
+            last = record.timestamp
+            frame = beacon_format.decode(record.data) if ethernet else None
+            if frame is not None:
+                record_sighting(sightings, frame, record.timestamp, position)
+                continue
+            if decode is None:
+                continue
+            try:
+                packet = decode(record.data)
+            except Exception as exc:
+                decode_errors.append(
+                    f"{contents.path}: record {record.index} cannot be decoded ({exc!r})"
+                )
+                continue
+            packet.time = record.timestamp
+            if keep is not None and not keep(packet):
+                continue
+            packets.append(packet)
+            stored_bytes += len(record.data)
 
+    # The structural error is known only once the scan has ended.
+    errors = [contents.error] if contents.error else []
+    if contents.link_type is not None and decode is None:
+        errors.append(f"{contents.path}: link type {contents.link_type} cannot be decoded")
+    errors += decode_errors
     readable = contents.link_type is not None
-    times = [record.timestamp for record in contents.records]
-    first = times[0] if times else _mtime(contents.path)
+    if first is None or last is None:
+        first = last = _mtime(contents.path)
     report = CaptureReport(
         source="pcap_file",
         iface=contents.path,
@@ -103,13 +119,13 @@ def report_from_pcap(
         errors=errors,
         start_requested_at=first,
         started_at=first if readable else None,
-        stop_requested_at=times[-1] if times else first,
-        stopped_at=times[-1] if times else first,
-        packets_observed=len(contents.records),
+        stop_requested_at=last,
+        stopped_at=last,
+        packets_observed=observed,
         bytes_observed=observed_bytes,
         packets_stored=len(packets),
         bytes_stored=stored_bytes,
-        packets_written=len(contents.records),
+        packets_written=observed,
         bytes_written=observed_bytes,
         artifacts=[contents.path],
         artifact_complete=not errors,

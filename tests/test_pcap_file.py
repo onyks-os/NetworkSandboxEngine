@@ -287,3 +287,127 @@ def test_correlate_accepts_an_absence_only_from_a_complete_file(tmp_path: Path) 
     blind = correlate(log, cut_packets, capture=cut)
     assert not blind.conclusive
     assert blind.fates[1].on_wire is None  # never "not sent"
+
+
+# --------------------------------------------------------------------------- bounded memory
+
+
+def test_keep_holds_only_what_it_accepts_and_the_report_counts_every_record(
+    tmp_path: Path,
+) -> None:
+    frames = [
+        *_beacon("start", START, 1.0),
+        _udp(b"drop"),
+        _udp(b"keep-1"),
+        _udp(b"drop"),
+        _udp(b"keep-2"),
+        *_beacon("end", END, 2.0),
+    ]
+    path = _write(tmp_path / "x.pcap", frames)
+    expected = [_expected("start", START), _expected("end", END)]
+    everything, all_packets = CaptureReport.from_pcap(path, expected_beacons=expected)
+    report, packets = CaptureReport.from_pcap(
+        path, expected_beacons=expected, keep=lambda p: b"keep" in bytes(p[Raw])
+    )
+    assert [bytes(p[Raw]) for p in packets] == [b"keep-1", b"keep-2"]
+    assert [p.time for p in packets] == pytest.approx([1000.03, 1000.05])
+    assert len(all_packets) == 4
+    assert report.packets_stored == 2
+    assert report.bytes_stored == len(frames[3]) + len(frames[5])
+    same = {
+        "packets_observed",
+        "bytes_observed",
+        "packets_written",
+        "bytes_written",
+        "started_at",
+        "stopped_at",
+        "beacons_seen",
+        "errors",
+        "window_complete",
+    }
+    assert {k: getattr(report, k) for k in same} == {k: getattr(everything, k) for k in same}
+    assert report.window_complete is True
+
+
+def test_keep_hides_no_damage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A record that cannot be decoded, or a cut file, is an error even if nothing is kept."""
+    path = tmp_path / "x.pcap"
+    _write(path, [_udp(b"a"), _udp(b"bad")])
+    path.write_bytes(path.read_bytes() + _record(60, 60)[:20])
+    report, packets = CaptureReport.from_pcap(path, keep=lambda p: False)
+    assert packets == []
+    assert report.packets_observed == 2
+    assert "record 3 frame cut short" in report.errors[0]
+    assert report.window_complete is False
+
+    from nse.models import _pcap_report
+
+    real = _pcap_report._decoder
+
+    def picky(link_type: int | None) -> Any:
+        decode = real(link_type)
+
+        def checked(data: bytes) -> Any:
+            if b"bad" in data:
+                raise ValueError("bad")
+            return decode(data)
+
+        return checked
+
+    monkeypatch.setattr(_pcap_report, "_decoder", picky)
+    report, packets = CaptureReport.from_pcap(path, keep=lambda p: False)
+    assert any("record 2 cannot be decoded" in e for e in report.errors)
+
+
+def test_the_scan_reads_one_record_at_a_time(tmp_path: Path) -> None:
+    path = _write(tmp_path / "x.pcap", [_udp(b"1"), _udp(b"2")])
+    with pcap.PcapScan(path) as scan:
+        assert scan.contents.link_type == 1
+        records = iter(scan)
+        assert next(records).index == 1
+        assert scan.contents.records == []  # nothing is held
+        assert next(records).index == 2
+        assert list(records) == []
+    assert scan.contents.error is None
+    missing = pcap.PcapScan(tmp_path / "none.pcap")
+    assert list(missing) == []
+    assert "cannot be read" in (missing.contents.error or "")
+    bad = tmp_path / "bad.pcap"
+    bad.write_bytes(_header(version=(2, 3)))
+    assert list(pcap.PcapScan(bad)) == []
+
+
+def _peak(path: Path, keep: Any) -> int:
+    import tracemalloc
+
+    tracemalloc.start()
+    try:
+        CaptureReport.from_pcap(path, keep=keep)
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+def test_reading_a_large_file_with_keep_takes_little_memory(tmp_path: Path) -> None:
+    """The peak grows with the packets kept, not with the file.
+
+    A fixed cost (interpreter caches, Scapy's first decodes) varies between
+    Python versions, so what is measured is how the peak grows from a small
+    file to one ten times larger.
+    """
+    frame = _udp(b"x" * 1400)
+    small, large = tmp_path / "small.pcap", tmp_path / "large.pcap"
+    pcap.write(small, [(1000.0 + i * 1e-4, frame) for i in range(300)])
+    pcap.write(large, [(1000.0 + i * 1e-4, frame) for i in range(3000)])
+    growth = large.stat().st_size - small.stat().st_size
+    assert growth > 3_500_000
+    CaptureReport.from_pcap(small, keep=lambda p: False)  # warm up
+    dropped = _peak(large, lambda p: False) - _peak(small, lambda p: False)
+    assert dropped < growth / 10, f"the peak grew {dropped} bytes for {growth} more bytes of file"
+    # The control: keeping every packet does grow with the file.
+    kept = _peak(large, None) - _peak(small, None)
+    assert kept > growth
+    report, packets = CaptureReport.from_pcap(large, keep=lambda p: False)
+    assert packets == []
+    assert report.packets_observed == 3000
+    assert report.bytes_observed == 3000 * len(frame)

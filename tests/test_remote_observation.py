@@ -468,3 +468,235 @@ def test_on_the_capture_clock_the_gaps_are_in_capture_time() -> None:
     assert gap.start == pytest.approx(1150.2 - 0.001)
     assert gap.end == pytest.approx(1150.8 + 0.001)
     assert gap.suspended == 0.0  # the capture clock ran through the suspend
+
+
+# --------------------------------------------------------------------------- a stream its machine ended
+
+
+def _cut(output: bytes, **machine: Any) -> StreamLog:
+    return StreamLog.parse(output, PREFIX, final=True, stream=STREAM, **machine)
+
+
+def _attempts_at(times: dict[int, float], boot_id: str | None = BOOT) -> bytes:
+    output = _line(event="started", monotonic=99.0, boottime=149.0, boot_id=boot_id)
+    for seq, mono in times.items():
+        output += _attempt_line(seq, mono, mono + 50)
+    return output
+
+
+def test_a_reboot_cuts_the_log_and_it_is_judged_up_to_its_last_attempt() -> None:
+    log = _cut(_run(end=False), boot_id_after=OTHER_BOOT)
+    assert log.complete, log.problems
+    assert log.problems == ()
+    assert log.cut == (
+        "the stream's machine rebooted (boot 6f1c2b3a to 00000000): "
+        "the log is judged up to seq 3, its last logged attempt"
+    )
+    assert log.ended is None
+
+
+def test_a_machine_that_is_gone_cuts_the_log() -> None:
+    log = _cut(_run(end=False), machine_gone=True)
+    assert log.complete, log.problems
+    assert log.cut is not None
+    assert log.cut.startswith("the stream's machine is gone: the log is judged up to seq 3")
+
+
+@pytest.mark.parametrize(
+    ("output", "problem"),
+    [
+        (_run(end=False), "still on boot 6f1c2b3a: it did not end the stream"),
+        (_run(boot_id=None, end=False), "the log has no boot_id"),  # type: ignore[arg-type]
+    ],
+)
+def test_a_boot_that_did_not_change_is_no_cut(output: bytes, problem: str) -> None:
+    """The broken claim: the machine did not reboot, so the stream was killed."""
+    log = _cut(output, boot_id_after=BOOT)
+    assert not log.complete
+    assert log.cut is None
+    assert any(problem in p for p in log.problems), log.problems
+    assert any("before the stream reported its end" in p for p in log.problems)
+
+
+def test_a_stream_that_reported_its_end_was_not_cut() -> None:
+    log = _cut(_run(), machine_gone=True)
+    assert log.complete
+    assert log.cut is None
+
+
+def test_a_log_that_never_started_is_not_judged() -> None:
+    log = _cut(b"", machine_gone=True)
+    assert not log.complete
+    assert log.cut is None
+    assert any("before the stream reported its end" in p for p in log.problems)
+
+
+def test_a_cut_before_any_attempt_tested_nothing() -> None:
+    log = _cut(_attempts_at({}), machine_gone=True)
+    assert log.complete
+    assert log.cut == "the stream's machine is gone: the stream logged no attempt before it"
+    joined = correlate(log, None)
+    assert any("nothing was tested" in p for p in joined.problems)
+
+
+def test_a_last_line_the_machine_cut_off_is_tolerated() -> None:
+    log = _cut(_run(end=False) + b'{"event": "attempt", "se', machine_gone=True)
+    assert log.complete, log.problems
+    assert log.cut is not None
+    assert log.cut.endswith("its last line was cut off")
+
+
+def test_only_attempts_that_may_have_been_in_flight_are_excused() -> None:
+    budget = STREAM.stimulus._budget()
+    late = 100.0 + 2 * budget
+    # seq 2 was missing long before the cut: a lost line. seq 5 started at most
+    # 0.2s before the last logged attempt: it may still have been in flight.
+    log = _cut(_attempts_at({1: 100.0, 3: 100.2, 4: late, 6: late + 0.2}), machine_gone=True)
+    assert not log.complete
+    assert "1 attempt(s) missing from the log, first seq 2" in log.problems
+    assert log.cut is not None
+    assert "1 attempt(s) that may have been in flight then were never logged, first seq 5" in (
+        log.cut
+    )
+    # seq 2 and 3 started no later than seq 4, which is recent: they may have
+    # started just before it, and still been in flight.
+    judged = _cut(_attempts_at({1: 100.0, 4: late, 6: late + 0.2}), machine_gone=True)
+    assert judged.complete, judged.problems
+    assert "3 attempt(s) that may have been in flight then were never logged, first seq 2" in (
+        judged.cut or ""
+    )
+
+
+def test_a_machine_end_needs_one_claim_and_the_final_log() -> None:
+    with pytest.raises(ValueError, match="not both"):
+        _cut(_run(end=False), boot_id_after=OTHER_BOOT, machine_gone=True)
+    with pytest.raises(ValueError, match="final=True"):
+        StreamLog.parse(_run(end=False), PREFIX, final=False, stream=STREAM, machine_gone=True)
+
+
+def test_a_cut_log_correlates_conclusively_with_its_orphan_on_the_wire() -> None:
+    """The packet of the attempt in flight at the reboot is reported, not lost."""
+    log = _cut(_run(end=False), boot_id_after=OTHER_BOOT)
+    capture = _complete_capture()
+    joined = correlate(log, [_packet(s) for s in (1, 2, 3, 4)], capture=capture)
+    assert joined.conclusive, joined.describe()
+    assert joined.cut == log.cut
+    (orphan,) = joined.orphans
+    assert (orphan.seq, orphan.status, orphan.attempt, orphan.on_wire) == (4, "on_wire", None, True)
+    assert "1 seen with no logged attempt (seq 4)" in joined.describe()
+    assert "cut: the stream's machine rebooted" in joined.describe()
+
+
+def _complete_capture() -> Any:
+    from nse import CaptureReport
+
+    return CaptureReport(
+        iface="veth0",
+        netns=None,
+        requested_filter=None,
+        effective_filter="x",
+        default_filter_replaced=False,
+        backend="scapy",
+        backend_version="2.6",
+        output_mode="memory",
+        termination="stopped",
+        start_requested_at=1.0,
+        started_at=1.0,
+        stopped_at=2.0,
+        packets_observed=0,
+        bytes_observed=0,
+        packets_stored=0,
+        kernel_packets=0,
+        kernel_drops=0,
+    )
+
+
+def test_an_orphan_is_placed_on_the_capture_clock_by_its_own_packet() -> None:
+    log = _cut(_attempts_at({s: 100.0 + 0.1 * s for s in range(1, 10)}), machine_gone=True)
+    orphan = _packet(10)
+    orphan.time = 1151.05
+    joined = correlate(log, [*(_packet(s) for s in range(1, 10)), orphan], clock=_two_beacon_map())
+    placed = joined.fates[-1]
+    assert (placed.seq, placed.capture_time, placed.capture_uncertainty) == (10, 1151.05, 0.0)
+    inside = joined.between(1151.0, 1151.1)
+    assert [f.seq for f in inside.fates] == [10]
+    assert inside.with_status("on_wire")[0].orphan
+
+
+def test_an_orphan_only_the_receiver_logged_cannot_be_placed_on_the_capture_clock() -> None:
+    from nse import Endpoint, Receipt, ReceiptLog
+
+    log = _cut(_attempts_at({s: 100.0 + 0.1 * s for s in range(1, 4)}), machine_gone=True)
+    receipt = Receipt(
+        seq=1,
+        transport="udp",
+        kind="datagram",
+        family=4,
+        source=Endpoint(address="10.0.1.2", port=40000),
+        destination=Endpoint(address=DEST, port=PORT),
+        monotonic=1.0,
+        wall=1.0,
+        size=10,
+        data=b"",
+        response="none",
+        probe_id=f"{PREFIX}{5:08x}",
+    )
+    joined = correlate(
+        log, None, ReceiptLog(receipts=(receipt,), complete=True), clock=_two_beacon_map()
+    )
+    assert joined.orphans[0].capture_time is None
+    assert any("seen only by the receiver), first seq 5" in p for p in joined.problems)
+
+
+def test_a_real_stream_killed_like_a_vanished_machine_is_judged_to_its_cut() -> None:
+    """The agent itself, killed without warning mid-stream: its output is what a dead guest leaves."""
+    stream = StimulusStream(stimuli.udp("127.0.0.1", 9), period=0.01)
+    argv, stream_id = stream.command(python=sys.executable)
+    process = subprocess.Popen(argv, stdout=subprocess.PIPE)
+    assert process.stdout is not None
+    output = b""
+    while output.count(b'"attempt"') < 5:
+        output += process.stdout.read1(65536)
+    process.kill()
+    output += process.stdout.read()
+    process.wait(timeout=10)
+    killed = StreamLog.parse(output, stream_id, final=True, stream=stream)
+    assert not killed.complete
+    log = StreamLog.parse(output, stream_id, final=True, stream=stream, machine_gone=True)
+    assert log.complete, log.problems
+    assert log.cut is not None
+    assert f"judged up to seq {log.attempts[-1].seq}" in log.cut
+    assert len(log.attempts) >= 5
+
+
+# --------------------------------------------------------------------------- the beacon before an attempt
+
+
+def test_not_before_is_the_last_beacon_sent_before_the_time() -> None:
+    clock = _two_beacon_map()  # beacons at boottime 150 and 151, seen 1000s later
+    assert clock.not_before(BOOT, 149.0) is None
+    assert clock.not_before(BOOT, 150.0) is None  # its follow-up came after
+    assert clock.not_before(BOOT, 150.5) == 1150.0005
+    assert clock.not_before(BOOT, 152.0) == 1151.0005
+    assert clock.not_before(OTHER_BOOT, 150.5) is None
+    assert clock.not_before(BOOT, None) is None
+
+
+def _at(packet: Any, time: float) -> Any:
+    packet.time = time
+    return packet
+
+
+def test_a_packet_captured_before_the_beacon_preceding_an_attempt_is_not_it() -> None:
+    """Attempts start after the beacon at boottime 150; a packet captured before it is older."""
+    log = _cut(_attempts_at({s: 100.0 + 0.1 * s for s in range(1, 4)}), machine_gone=True)
+    capture = _complete_capture()
+    stale = [_at(_packet(s), 1149.9) for s in (1, 2, 3, 4)]
+    joined = correlate(log, stale, capture=capture, clock=_two_beacon_map())
+    assert [f.status for f in joined.fates] == ["sent_not_seen"] * 3
+    assert joined.orphans == []
+    fresh = [_at(_packet(s), 1150.2) for s in (1, 2, 3, 4)]
+    joined = correlate(log, fresh, capture=capture, clock=_two_beacon_map())
+    assert [f.status for f in joined.fates] == ["on_wire"] * 4
+    # Without a clock map nothing bounds the time: the stale packets match.
+    assert correlate(log, stale, capture=capture).counts() == {"on_wire": 4}

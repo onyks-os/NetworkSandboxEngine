@@ -1,0 +1,352 @@
+# Copyright (c) 2026 onyks
+# Licensed under the MIT License.
+
+"""Reading a captured frame's IP shape from its bytes (see :mod:`nse.classifier`).
+
+Standard library only, and no Scapy dissection: Scapy decodes a cut or
+malformed header without saying so, and decodes a non-first fragment's data as
+if it were a transport header.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import itertools
+import struct
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from nse.formats import beacon as _beacon
+
+PacketKind = Literal[
+    "tcp",
+    "udp",
+    "icmp",
+    "icmpv6",
+    "sctp",
+    "gre",
+    "ip_protocol",
+    "arp",
+    "beacon",
+    "unparsed",
+]
+Fragment = Literal["first", "non_first"]
+
+LINKTYPE_ETHERNET, LINKTYPE_RAW, LINKTYPE_LINUX_SLL = 1, 101, 113
+LINKTYPE_IPV4, LINKTYPE_IPV6, LINKTYPE_LINUX_SLL2 = 228, 229, 276
+_ETHERTYPE_IPV4, _ETHERTYPE_IPV6, _ETHERTYPE_ARP = 0x0800, 0x86DD, 0x0806
+_VLAN_TAGS = (0x8100, 0x88A8, 0x9100)
+_MAX_VLAN_TAGS = 4
+
+_NAMES: dict[int, PacketKind] = {
+    1: "icmp",
+    6: "tcp",
+    17: "udp",
+    47: "gre",
+    58: "icmpv6",
+    132: "sctp",
+}
+_EXTENSIONS = {
+    0: "hop_by_hop",
+    43: "routing",
+    44: "fragment",
+    51: "authentication",
+    60: "destination_options",
+}
+#: Bytes of each transport header a classification needs: ports, TCP flags, ICMP type.
+_NEEDED = {6: 14, 17: 4, 132: 4, 1: 2, 58: 2, 47: 4}
+FLAG_LETTERS = "FSRPAUEC"
+_MAX_EXTENSIONS = 16
+
+
+@dataclass(frozen=True, slots=True)
+class PacketClass:
+    """What one captured frame is. Fields the frame does not hold are ``None``."""
+
+    kind: PacketKind
+    reason: str | None = None
+    family: int | None = None
+    source: str | None = None
+    destination: str | None = None
+    #: The upper-layer protocol number, after any IPv6 extension headers.
+    protocol: int | None = None
+    extension_headers: tuple[str, ...] = ()
+    fragment: Fragment | None = None
+    fragment_id: int | None = None
+    #: Where this fragment's data starts in the datagram, and how long it is (bytes).
+    fragment_offset: int | None = None
+    fragment_length: int | None = None
+    more_fragments: bool | None = None
+    source_port: int | None = None
+    destination_port: int | None = None
+    #: TCP flags as letters, in the order ``FSRPAUEC`` (``""`` for none set).
+    tcp_flags: str | None = None
+    icmp_type: int | None = None
+    #: The protocol a GRE header says it carries.
+    gre_protocol: int | None = None
+    vlan_ids: tuple[int, ...] = ()
+
+    @property
+    def unparsed(self) -> bool:
+        """True when this frame could not be read: treat it as inconclusive."""
+        return self.kind == "unparsed"
+
+    @property
+    def is_ip(self) -> bool:
+        return self.family is not None
+
+    def describe(self) -> str:
+        if self.unparsed:
+            where = f" ({self.source} -> {self.destination})" if self.destination else ""
+            return f"unparsed{where}: {self.reason}"
+        if not self.is_ip:
+            return self.kind
+        parts = [f"IPv{self.family} {self.kind}"]
+        if self.protocol is not None and self.kind == "ip_protocol":
+            parts.append(f"protocol {self.protocol}")
+        parts.append(f"{self.source} -> {self.destination}")
+        if self.destination_port is not None:
+            parts.append(f"port {self.source_port} -> {self.destination_port}")
+        if self.extension_headers:
+            parts.append("via " + ", ".join(self.extension_headers))
+        if self.fragment is not None:
+            parts.append(
+                f"{self.fragment} fragment id {self.fragment_id} at {self.fragment_offset}"
+                f" (+{self.fragment_length}{', more' if self.more_fragments else ''})"
+            )
+        if self.tcp_flags is not None:
+            parts.append(f"flags {self.tcp_flags or '<none>'}")
+        return " ".join(parts)
+
+
+# ------------------------------------------------------------------ classify
+
+
+def classify(packet: Any, *, link_type: int | None = None) -> PacketClass:
+    """Classify one captured frame: a Scapy packet, or its bytes.
+
+    *link_type* is the capture's (``CaptureReport.link_type``); by default it
+    comes from a Scapy packet's first layer, and is Ethernet for bytes. Ethernet
+    (with 802.1Q/802.1ad tags), raw IP and Linux cooked captures are decoded;
+    anything else is unparsed.
+    """
+    if isinstance(packet, (bytes, bytearray, memoryview)):
+        return _classify_bytes(bytes(packet), LINKTYPE_ETHERNET if link_type is None else link_type)
+    if link_type is None:
+        link_type = _link_type_of(packet)
+        if link_type is None:
+            return PacketClass(
+                "unparsed",
+                f"a {type(packet).__name__} packet: pass link_type= for its capture",
+            )
+    try:
+        data = bytes(packet)
+    except Exception as exc:
+        return PacketClass("unparsed", f"its bytes could not be read ({exc!r})")
+    return _classify_bytes(data, link_type)
+
+
+def _link_type_of(packet: Any) -> int | None:
+    return {
+        "Ether": LINKTYPE_ETHERNET,
+        "IP": LINKTYPE_RAW,
+        "IPv6": LINKTYPE_RAW,
+        "CookedLinux": LINKTYPE_LINUX_SLL,
+        "CookedLinuxV2": LINKTYPE_LINUX_SLL2,
+    }.get(type(packet).__name__)
+
+
+def _classify_bytes(data: bytes, link_type: int) -> PacketClass:
+    if link_type == LINKTYPE_ETHERNET:
+        return _ethernet(data)
+    if link_type in (LINKTYPE_RAW, LINKTYPE_IPV4, LINKTYPE_IPV6):
+        if not data:
+            return PacketClass("unparsed", "an empty raw IP frame")
+        version = data[0] >> 4
+        if version == 4:
+            return _ipv4(data, ())
+        if version == 6:
+            return _ipv6(data, ())
+        return PacketClass("unparsed", f"a raw IP frame of version {version}")
+    if link_type == LINKTYPE_LINUX_SLL:
+        if len(data) < 16:
+            return PacketClass(
+                "unparsed", f"a {len(data)}-byte frame has no complete cooked header"
+            )
+        return _ethertype(struct.unpack("!H", data[14:16])[0], data[16:], ())
+    if link_type == LINKTYPE_LINUX_SLL2:
+        if len(data) < 20:
+            return PacketClass(
+                "unparsed", f"a {len(data)}-byte frame has no complete cooked header"
+            )
+        return _ethertype(struct.unpack("!H", data[0:2])[0], data[20:], ())
+    return PacketClass("unparsed", f"link type {link_type} is not decoded")
+
+
+def _ethernet(data: bytes) -> PacketClass:
+    if len(data) < 14:
+        return PacketClass("unparsed", f"a {len(data)}-byte frame has no complete Ethernet header")
+    ethertype, offset = struct.unpack("!H", data[12:14])[0], 14
+    vlans: list[int] = []
+    while ethertype in _VLAN_TAGS:
+        if len(vlans) == _MAX_VLAN_TAGS:
+            return PacketClass("unparsed", f"more than {_MAX_VLAN_TAGS} VLAN tags")
+        if len(data) < offset + 4:
+            return PacketClass("unparsed", "a VLAN tag cut short", vlan_ids=tuple(vlans))
+        tci, ethertype = struct.unpack("!HH", data[offset : offset + 4])
+        vlans.append(tci & 0x0FFF)
+        offset += 4
+    return _ethertype(ethertype, data[offset:], tuple(vlans))
+
+
+def _ethertype(ethertype: int, payload: bytes, vlans: tuple[int, ...]) -> PacketClass:
+    if ethertype == _ETHERTYPE_IPV4:
+        return _ipv4(payload, vlans)
+    if ethertype == _ETHERTYPE_IPV6:
+        return _ipv6(payload, vlans)
+    if ethertype == _ETHERTYPE_ARP:
+        return PacketClass("arp", vlan_ids=vlans)
+    if ethertype == _beacon.ETHERTYPE and payload.startswith(_beacon.MAGIC):
+        return PacketClass("beacon", vlan_ids=vlans)
+    return PacketClass(
+        "unparsed",
+        f"EtherType {ethertype:#06x} is not decoded, and could carry IP",
+        vlan_ids=vlans,
+    )
+
+
+def _ipv4(ip: bytes, vlans: tuple[int, ...]) -> PacketClass:
+    if len(ip) < 20:
+        return PacketClass(
+            "unparsed",
+            f"an IPv4 header cut short ({len(ip)} of 20 bytes)",
+            family=4,
+            vlan_ids=vlans,
+        )
+    version, ihl = ip[0] >> 4, (ip[0] & 0x0F) * 4
+    source, destination = _address(ip[12:16]), _address(ip[16:20])
+    base: dict[str, Any] = {
+        "family": 4,
+        "source": source,
+        "destination": destination,
+        "vlan_ids": vlans,
+    }
+    total = struct.unpack("!H", ip[2:4])[0]
+    if version != 4 or ihl < 20 or total < ihl:
+        return PacketClass(
+            "unparsed",
+            f"a malformed IPv4 header (version {version}, header {ihl} bytes, total {total})",
+            **base,
+        )
+    if len(ip) < ihl:
+        return PacketClass("unparsed", f"IPv4 options cut short ({len(ip)} of {ihl} bytes)", **base)
+    protocol, flags = ip[9], struct.unpack("!H", ip[6:8])[0]
+    offset, more = (flags & 0x1FFF) * 8, bool(flags & 0x2000)
+    if offset or more:
+        base.update(
+            fragment="first" if offset == 0 else "non_first",
+            fragment_id=struct.unpack("!H", ip[4:6])[0],
+            fragment_offset=offset,
+            fragment_length=total - ihl,
+            more_fragments=more,
+        )
+    return _upper(protocol, ip[ihl:total], base)
+
+
+def _ipv6(ip: bytes, vlans: tuple[int, ...]) -> PacketClass:
+    if len(ip) < 40:
+        return PacketClass(
+            "unparsed",
+            f"an IPv6 header cut short ({len(ip)} of 40 bytes)",
+            family=6,
+            vlan_ids=vlans,
+        )
+    base: dict[str, Any] = {
+        "family": 6,
+        "source": _address(ip[8:24]),
+        "destination": _address(ip[24:40]),
+        "vlan_ids": vlans,
+    }
+    if ip[0] >> 4 != 6:
+        return PacketClass("unparsed", f"a malformed IPv6 header (version {ip[0] >> 4})", **base)
+    end = 40 + struct.unpack("!H", ip[4:6])[0]
+    protocol, offset = ip[6], 40
+    chain: list[str] = []
+    while protocol in _EXTENSIONS:
+        if len(chain) == _MAX_EXTENSIONS:
+            return PacketClass("unparsed", f"more than {_MAX_EXTENSIONS} extension headers", **base)
+        chain.append(_EXTENSIONS[protocol])
+        base["extension_headers"] = tuple(chain)
+        if len(ip) < offset + 8:
+            return PacketClass("unparsed", f"the {chain[-1]} header is cut short", **base)
+        header = ip[offset : offset + 8]
+        if protocol == 44:
+            raw = struct.unpack("!H", header[2:4])[0]
+            at = raw & 0xFFF8
+            if "fragment" in chain[:-1]:
+                return PacketClass("unparsed", "two fragment headers", **base)
+            base.update(
+                fragment="first" if at == 0 else "non_first",
+                fragment_id=struct.unpack("!I", header[4:8])[0],
+                fragment_offset=at,
+                fragment_length=end - offset - 8,
+                more_fragments=bool(raw & 1),
+            )
+            length = 8
+        elif protocol == 51:
+            length = (header[1] + 2) * 4
+        else:
+            length = (header[1] + 1) * 8
+        protocol, offset = header[0], offset + length
+        if base.get("fragment") == "non_first":
+            break  # what follows is data, not headers
+    if end < offset:
+        return PacketClass("unparsed", "the payload length ends inside the headers", **base)
+    return _upper(protocol, ip[offset:end], base)
+
+
+def _upper(protocol: int, payload: bytes, base: dict[str, Any]) -> PacketClass:
+    kind = _NAMES.get(protocol, "ip_protocol")
+    base["protocol"] = protocol
+    if base.get("fragment") == "non_first":
+        return PacketClass(kind, **base)  # no transport header here, only data
+    needed = _NEEDED.get(protocol, 0)
+    if len(payload) < needed:
+        what = "a first fragment too short" if base.get("fragment") else "cut short"
+        return PacketClass(
+            "unparsed",
+            f"the {kind} header is {what} ({len(payload)} of the {needed} bytes needed)",
+            **base,
+        )
+    if protocol in (6, 17, 132):
+        base["source_port"], base["destination_port"] = struct.unpack("!HH", payload[:4])
+    if protocol == 6:
+        bits = payload[13]
+        base["tcp_flags"] = "".join(c for i, c in enumerate(FLAG_LETTERS) if bits & (1 << i))
+    elif protocol in (1, 58):
+        base["icmp_type"] = payload[0]
+    elif protocol == 47:
+        base["gre_protocol"] = struct.unpack("!H", payload[2:4])[0]
+    return PacketClass(kind, **base)
+
+
+def _address(raw: bytes) -> str:
+    return str(ipaddress.ip_address(raw))
+
+
+def fragments_overlap(classes: Iterable[PacketClass]) -> bool:
+    """True if two of these fragments of one datagram cover the same bytes."""
+    groups: dict[tuple[Any, ...], list[tuple[int, int]]] = {}
+    for shape in classes:
+        if shape.fragment is None or shape.fragment_offset is None or shape.fragment_length is None:
+            continue
+        key = (shape.family, shape.source, shape.destination, shape.protocol, shape.fragment_id)
+        groups.setdefault(key, []).append(
+            (shape.fragment_offset, shape.fragment_offset + shape.fragment_length)
+        )
+    for spans in groups.values():
+        spans.sort()
+        if any(start < previous_end for (_, previous_end), (start, _) in itertools.pairwise(spans)):
+            return True
+    return False

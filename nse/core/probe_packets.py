@@ -25,6 +25,7 @@ import secrets
 from collections.abc import Iterable
 from typing import Any
 
+from nse.formats import ip as ip_format
 from nse.models.stimulus import DnsAnswer, Endpoint, StimulusResult
 
 MARKER = b"nse-probe:"
@@ -72,6 +73,25 @@ def extract_probe_id(data: bytes) -> str | None:
     if found:
         return found.group(1).decode("ascii")
     return None
+
+
+def probe_ids_anywhere(packets: Iterable[Any]) -> dict[str, list[Any]]:
+    """The packets carrying each probe ID anywhere in their bytes, whichever way they went.
+
+    For when no stimulus says where its packets went: a reply that echoes a
+    probe ID is found as well as the request.
+    """
+    found: dict[str, list[Any]] = {}
+    for packet in packets:
+        try:
+            data = bytes(packet)
+        except Exception:  # a packet that cannot be built carries nothing readable
+            continue
+        ids = {m.group(1).decode("ascii") for m in _MARKER_RE.finditer(data)}
+        ids |= {m.group(1).decode("ascii") for m in _DNS_LABEL_RE.finditer(data)}
+        for probe_id in sorted(ids):
+            found.setdefault(probe_id, []).append(packet)
+    return found
 
 
 # --------------------------------------------------------------------------- ICMP
@@ -251,11 +271,29 @@ def _transport_matches(result: StimulusResult, upper: Any) -> bool:
     return bool(upper.name.startswith("ICMPv6"))
 
 
-def _carries_probe(result: StimulusResult, upper: Any) -> bool:
+def _carried_probe(result: StimulusResult, upper: Any) -> str | None:
     # Scapy keeps an ICMPv6 echo's data in a field, not a payload layer, so for
     # ICMP the whole message is searched (the type is checked by the caller).
     data = bytes(upper) if result.transport == "icmp" else bytes(upper.payload)
-    return extract_probe_id(data) == result.probe_id
+    return extract_probe_id(data)
+
+
+def _carries_probe(result: StimulusResult, upper: Any) -> bool:
+    return _carried_probe(result, upper) == result.probe_id
+
+
+def _is_probes(result: StimulusResult, upper: Any, port: int) -> bool:
+    """*upper* is *result*'s: it carries its probe ID, or it carries none and
+    *port* (the packet's port on the probe's side) is the one the probe bound.
+
+    A packet that carries another probe's ID is never matched by its port: an
+    ephemeral port is reused, by a later probe or by an earlier stream in the
+    same capture.
+    """
+    carried = _carried_probe(result, upper)
+    if carried is not None:
+        return carried == result.probe_id
+    return result.source is not None and port == result.source.port
 
 
 def request_packets(
@@ -265,7 +303,8 @@ def request_packets(
 
     A packet counts when it goes to the destination's address (and port) and
     carries the probe ID, or, for TCP without a payload, leaves from the source
-    port the probe bound.
+    port the probe bound. A packet that carries another probe ID never counts
+    by its port: the port may have been reused.
 
     With *nat*, the destination is not compared: a packet counts wherever it
     goes, as long as it leaves from the probe's source (when known) and
@@ -273,6 +312,8 @@ def request_packets(
     rewrote its destination; the packets' own addresses say where it went. A
     NAT that rewrites the *source* port of a bare SYN still hides it.
     """
+    if result.shape is not None:
+        return [p for p in shape_packets(result, packets) if not _toward_source(result, p)]
     found = []
     for packet in packets:
         layers = _layers(packet)
@@ -296,11 +337,36 @@ def request_packets(
                 continue
         elif upper.dport != result.destination.port:
             continue
-        if _carries_probe(result, upper) or (
-            result.source is not None and upper.sport == result.source.port
-        ):
+        if _is_probes(result, upper, upper.sport):
             found.append(packet)
     return found
+
+
+def shape_packets(result: StimulusResult, packets: Iterable[Any]) -> list[Any]:
+    """The packets carrying *result*'s probe ID anywhere in their bytes, either way.
+
+    Every packet of a shape stimulus carries it, fragments included, so this
+    finds them wherever they went and however they are cut. A reply that echoes
+    the probe carries it too: :func:`request_packets` and :func:`reply_packets`
+    tell them apart by direction.
+    """
+    marker = result.payload
+    found = []
+    for packet in packets:
+        try:
+            data = packet if isinstance(packet, bytes) else bytes(packet)
+        except Exception:
+            continue
+        if marker in data:
+            found.append(packet)
+    return found
+
+
+def _toward_source(result: StimulusResult, packet: Any) -> bool:
+    """*packet* travels back to *result*'s own address (an echo), as far as it can be read."""
+    if result.source is None:
+        return False
+    return ip_format.classify(packet).destination == result.source.address
 
 
 def _from_endpoint(address: str, port: int, endpoint: Endpoint) -> bool:
@@ -341,6 +407,10 @@ class RequestIndex:
             if template.transport != "icmp":
                 self.by_port.setdefault(int(upper.sport), []).append(packet)
 
+    def probe_ids(self, prefix: str) -> list[str]:
+        """The probe IDs starting with *prefix* (a stream's ID) that indexed packets carry."""
+        return sorted(probe_id for probe_id in self.by_probe if probe_id.startswith(prefix))
+
     def requests(self, result: StimulusResult) -> list[Any]:
         candidates = list(self.by_probe.get(result.probe_id, ()))
         if result.source is not None:
@@ -362,6 +432,8 @@ def reply_packets(
     not compared; when the probe's own source is known, the reply must be
     addressed to it.
     """
+    if result.shape is not None:
+        return [p for p in shape_packets(result, packets) if _toward_source(result, p)]
     found = []
     for packet in packets:
         layers = _layers(packet)
@@ -384,8 +456,6 @@ def reply_packets(
                 continue
         elif upper.sport != result.destination.port:
             continue
-        if (result.source is not None and upper.dport == result.source.port) or _carries_probe(
-            result, upper
-        ):
+        if _is_probes(result, upper, upper.dport):
             found.append(packet)
     return found

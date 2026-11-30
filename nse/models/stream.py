@@ -27,11 +27,15 @@ from nse.models.stimulus import StimulusResult
 #: How far one attempt of a stream got, from least to most evidence of travel.
 #:
 #: - ``not_sent``: no packet can have been produced (``could_not_run``), or
-#:   the attempt's record is missing from the stream's log;
+#:   the attempt's record is missing from the stream's log and nothing saw it;
 #: - ``refused``: a socket call failed, and the packet was not seen on the wire;
 #: - ``sent_not_seen``: it left the socket and the capture does not have it;
 #: - ``on_wire``: the capture has it, the receiver does not;
 #: - ``received``: the receiver logged it.
+#:
+#: The last two hold even for an attempt missing from the stream's log (an
+#: *orphan*, such as one sent just before its machine shut down): a packet or
+#: a receipt carrying its probe ID is evidence of its own.
 FateStatus = Literal["not_sent", "refused", "sent_not_seen", "on_wire", "received"]
 
 EndReason = Literal["stopped", "count", "duration"]
@@ -48,6 +52,8 @@ class _Stimulus(Protocol):
     def _from_report(
         self, probe_id: str, report: dict[str, Any], identity: Any
     ) -> StimulusResult: ...
+
+    def _budget(self) -> float: ...
 
 
 class StreamSource(Protocol):
@@ -103,7 +109,15 @@ class StreamLog(BaseModel):
     )
     complete: bool = Field(
         description="Every attempt started is in the log: sequence numbers from 1 with no "
-        "gap, the stream said how many it started, and nothing was dropped."
+        "gap, the stream said how many it started, and nothing was dropped. For a log its "
+        "machine cut short (see cut), every attempt up to the last one logged, except those "
+        "that may still have been in flight when the machine went down."
+    )
+    cut: str | None = Field(
+        default=None,
+        description="Why the log ends early when its machine ended the stream (it rebooted, or "
+        "is gone), and what the log is judged up to; None otherwise. A cut is not a problem: "
+        "the log vouches for the attempts before it.",
     )
     problems: tuple[str, ...] = ()
 
@@ -122,6 +136,8 @@ class StreamLog(BaseModel):
         final: bool,
         stream: StreamSource,
         identity: Any = None,
+        boot_id_after: str | None = None,
+        machine_gone: bool = False,
     ) -> StreamLog:
         """The log in a stream agent's *output*, wherever it ran.
 
@@ -132,7 +148,22 @@ class StreamLog(BaseModel):
         A log that ends without the stream's end event (the stream was killed,
         or its machine shut down or rebooted), or that holds more than one run
         of the stream, is never complete.
+
+        Unless its machine ended it: pass the machine's boot ID read after the
+        stream died as *boot_id_after*, or ``machine_gone=True`` once the
+        machine is off. If the boot ID changed (or the machine is gone), a log
+        without its end is judged up to its last logged attempt, and
+        :attr:`cut` says so. Attempts missing from it are tolerated only if
+        they may still have been in flight when the machine went down: the
+        next logged attempt started within one attempt's longest duration of
+        the last one. A last line cut off by the machine is tolerated too. A
+        boot ID that did not change, or a log without one, leaves the log
+        incomplete, with the reason in :attr:`problems`.
         """
+        if boot_id_after is not None and machine_gone:
+            raise ValueError("pass boot_id_after or machine_gone, not both")
+        if (boot_id_after is not None or machine_gone) and not final:
+            raise ValueError("a machine's end is judged on the final log: pass final=True")
         return parse_log(
             output,
             stream_id,
@@ -141,6 +172,8 @@ class StreamLog(BaseModel):
             identity=identity,
             missing_end="the log ends before the stream reported its end: it was killed, "
             "or its machine shut down or rebooted",
+            boot_id_after=boot_id_after,
+            machine_gone=machine_gone,
         )
 
 
@@ -153,6 +186,8 @@ def parse_log(
     identity: Any,
     missing_end: str,
     extra_problems: Iterable[str] = (),
+    boot_id_after: str | None = None,
+    machine_gone: bool = False,
 ) -> StreamLog:
     """:meth:`StreamLog.parse`, with what a caller that ran the stream knows added."""
     problems: list[str] = []
@@ -162,10 +197,11 @@ def parse_log(
     repeated: set[int] = set()
     text = output.decode(errors="replace")
     lines = text.split("\n")
+    unfinished = False
     if not text.endswith("\n"):
-        cut = lines.pop()  # unfinished: only a problem once nothing more will come
-        if final and cut.strip():
-            problems.append("the stream's last line was cut off")
+        # Unfinished: only a problem once nothing more will come, unless the
+        # machine went down while the line was written (judged below).
+        unfinished = bool(lines.pop().strip()) and final
     for line in lines:
         if not line.strip():
             continue
@@ -208,11 +244,32 @@ def parse_log(
     if repeated:
         problems.append(f"{len(repeated)} sequence number(s) appear more than once")
     problems.extend(extra_problems)
-    expected = len(attempts) if end is None else int(end.get("attempts", -1))
+    expected = max(attempts, default=0) if end is None else int(end.get("attempts", -1))
     missing = sorted(set(range(1, expected + 1)) - set(attempts))
+    cut: str | None = None
+    if final and end is None and (boot_id_after is not None or machine_gone):
+        cut = _machine_end(runs, boot_id_after, problems)
+    if cut is not None:
+        in_flight = _in_flight(missing, attempts, stream.stimulus._budget())
+        missing = [seq for seq in missing if seq not in in_flight]
+        last = max(attempts, default=0)
+        cut += (
+            f": the log is judged up to seq {last}, its last logged attempt"
+            if last
+            else ": the stream logged no attempt before it"
+        )
+        if in_flight:
+            cut += (
+                f"; {len(in_flight)} attempt(s) that may have been in flight then were never "
+                f"logged, first seq {min(in_flight)}"
+            )
+        if unfinished:
+            cut += "; its last line was cut off"
+    elif unfinished:
+        problems.append("the stream's last line was cut off")
     if missing:
         problems.append(f"{len(missing)} attempt(s) missing from the log, first seq {missing[0]}")
-    if final and end is None:
+    if final and end is None and cut is None:
         problems.append(missing_end)
     first = runs[0] if runs else {}
     return StreamLog(
@@ -224,8 +281,51 @@ def parse_log(
         attempts=tuple(attempts[seq] for seq in sorted(attempts)),
         ended=None if end is None else end.get("reason"),
         complete=final and not problems,
+        cut=cut,
         problems=tuple(problems),
     )
+
+
+def _machine_end(
+    runs: list[dict[str, Any]], boot_id_after: str | None, problems: list[str]
+) -> str | None:
+    """Why the machine ended the stream, or None (and a problem) if that is not shown."""
+    if not runs:
+        return None  # the stream never said it started: the missing end stays a problem
+    boot = runs[-1]["boot_id"]
+    if boot_id_after is None:
+        return "the stream's machine is gone"
+    if boot is None:
+        problems.append(
+            "the log has no boot_id: a reboot of its machine cannot be told from a killed stream"
+        )
+        return None
+    if boot_id_after == boot:
+        problems.append(
+            f"the stream's machine is still on boot {str(boot)[:8]}: it did not end the stream"
+        )
+        return None
+    return f"the stream's machine rebooted (boot {str(boot)[:8]} to {boot_id_after[:8]})"
+
+
+def _in_flight(missing: list[int], attempts: dict[int, StreamAttempt], budget: float) -> set[int]:
+    """The *missing* sequence numbers that may still have been running when the log was cut.
+
+    Attempts start in sequence order, so a missing one started no later than
+    the next logged one. The cut came after the last logged attempt started;
+    an attempt that started more than *budget* (its longest duration) before
+    that had ended, and its line should be in the log.
+    """
+    if not attempts:
+        return set()
+    last_start = max(attempt.started_monotonic for attempt in attempts.values())
+    logged = sorted(attempts)
+    flight: set[int] = set()
+    for seq in missing:
+        later = next((s for s in logged if s > seq), None)
+        if later is None or attempts[later].started_monotonic > last_start - budget:
+            flight.add(seq)
+    return flight
 
 
 def _optional_float(value: Any) -> float | None:
@@ -264,7 +364,10 @@ class Fate(BaseModel):
 
     seq: int
     status: FateStatus
-    attempt: StreamAttempt | None = Field(description="None when the log lacks this attempt.")
+    attempt: StreamAttempt | None = Field(
+        description="None when the log lacks this attempt; it may still be on_wire or "
+        "received (an orphan) when a packet or a receipt carries its probe ID."
+    )
     on_wire: bool | None = Field(
         description="The capture has it (True), a complete capture does not (False), "
         "or the capture cannot say (None)."
@@ -295,6 +398,11 @@ class Fate(BaseModel):
     @property
     def started_monotonic(self) -> float | None:
         return None if self.attempt is None else self.attempt.started_monotonic
+
+    @property
+    def orphan(self) -> bool:
+        """Seen on the wire or by the receiver, with no attempt in the stream's log."""
+        return self.attempt is None and bool(self.on_wire or self.received)
 
     @property
     def covers(self) -> bool:
@@ -333,10 +441,20 @@ class Correlation(BaseModel):
         default=(), description="Why the window is inconclusive, apart from the gaps."
     )
     contradictions: tuple[str, ...] = ()
+    cut: str | None = Field(
+        default=None,
+        description="The stream log's cut (StreamLog.cut): its machine ended the stream, and "
+        "the window ends at the last logged attempt.",
+    )
 
     @property
     def conclusive(self) -> bool:
         return not self.gaps and not self.problems and not self.contradictions
+
+    @property
+    def orphans(self) -> list[Fate]:
+        """Attempts missing from the stream's log that a packet or a receipt shows were sent."""
+        return [fate for fate in self.fates if fate.orphan]
 
     def counts(self) -> dict[str, int]:
         """How many sequence numbers ended in each status."""
@@ -366,10 +484,12 @@ class Correlation(BaseModel):
         if self.clock == "capture":
             return self._between_capture(start, end)
         limit = self.max_gap_periods * self.period
+        problems = list(self.problems)
         fates = tuple(
             fate
             for fate in self.fates
-            if fate.started_monotonic is not None and start <= fate.started_monotonic <= end
+            if (fate.started_monotonic is not None and start <= fate.started_monotonic <= end)
+            or (fate.orphan and self._orphan_may_be_in(fate, start, end, problems))
         )
         times = covered_times(fates)
         gaps: list[Gap] = []
@@ -391,8 +511,30 @@ class Correlation(BaseModel):
                 "gaps": tuple(gaps),
                 "window_start": start,
                 "window_end": end,
+                "problems": tuple(problems),
             }
         )
+
+    def _orphan_may_be_in(
+        self, orphan: Fate, start: float, end: float, problems: list[str]
+    ) -> bool:
+        """Whether *orphan*, which has no start time, may have started in [start, end].
+
+        Attempts start in sequence order, so it started between the logged
+        attempts around it. If that span meets the interval, it is kept, and
+        the interval is inconclusive: the orphan cannot be placed on either side.
+        """
+        before = [f.started_monotonic for f in self.fates if f.seq < orphan.seq]
+        after = [f.started_monotonic for f in self.fates if f.seq > orphan.seq]
+        low = max((t for t in before if t is not None), default=float("-inf"))
+        high = min((t for t in after if t is not None), default=float("inf"))
+        if high < start or low > end:
+            return False
+        problems.append(
+            f"seq {orphan.seq} was seen with no logged attempt, so no start time: it may "
+            "have started in this interval"
+        )
+        return True
 
     def _between_capture(self, start: float, end: float) -> Correlation:
         limit = self.max_gap_periods * self.period
@@ -439,6 +581,16 @@ class Correlation(BaseModel):
     def describe(self) -> str:
         parts = [f"{len(self.fates)} attempt(s)"]
         parts += [f"{status}: {n}" for status, n in sorted(self.counts().items())]
+        orphans = self.orphans
+        if orphans:
+            parts.append(
+                f"{len(orphans)} seen with no logged attempt (seq "
+                + ", ".join(str(f.seq) for f in orphans[:5])
+                + (", ..." if len(orphans) > 5 else "")
+                + ")"
+            )
+        if self.cut:
+            parts.append(f"cut: {self.cut}")
         if self.gaps:
             parts.append(
                 "gaps: "

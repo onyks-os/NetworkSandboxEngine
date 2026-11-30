@@ -112,6 +112,8 @@ class StimulusStream:
             raise ValueError("duration must be positive")
         if self.max_in_flight < 1:
             raise ValueError("max_in_flight must be at least 1")
+        if self.stimulus.shape is not None:
+            raise ValueError("a shape stimulus is sent once, not streamed")
 
     def plan(self, stream_id: str) -> dict[str, Any]:
         """What the agent is told to do: the stimulus's plan plus the schedule."""
@@ -261,10 +263,22 @@ def correlate(
     *nat* recognises attempts whose destination a NAT rewrote, as
     :func:`nse.stimuli.requests_in` does.
 
+    An attempt missing from the stream's log (one sent just before its machine
+    shut down, say) is still reported when a request packet or a receipt
+    carries its probe ID: its fate is ``on_wire`` or ``received`` with no
+    ``attempt`` (:attr:`Correlation.orphans`). With no attempt logged at all,
+    nothing says where the stream's packets went, so a packet carrying its ID
+    counts whichever way it travelled. If the log was complete and not cut by
+    its machine, such a packet is a contradiction.
+
     *clock* places every attempt on the capture's clock (:attr:`Fate.capture_time`),
     from the stream's ``boot_id`` and each attempt's ``CLOCK_BOOTTIME``. The
     window and :meth:`Correlation.between` are then on the capture's clock, and
-    an attempt the map cannot place makes the window inconclusive.
+    an attempt the map cannot place makes the window inconclusive. A packet
+    captured before the beacon that precedes an attempt
+    (:meth:`~nse.models.clock.ClockMap.not_before`) cannot be that attempt's,
+    and is not matched to it; for an attempt missing from the log, the beacon
+    that precedes the logged attempt before it.
 
     The window is inconclusive (:attr:`Correlation.conclusive` is ``False``)
     when the stream's log is incomplete, when no attempt started for longer
@@ -307,18 +321,26 @@ def correlate(
 
     fates: list[Fate] = []
     contradictions: list[str] = []
-    expected = max((attempt.seq for attempt in stream.attempts), default=0)
-    for seq in range(1, expected + 1):
+    floors = _floors(stream, clock)
+    seen = _unlogged_packets(stream, packets, index, problems, floors)
+    receipted = {
+        seq
+        for probe_id in by_probe
+        if (seq := _stream_seq(stream.stream_id, probe_id)) is not None
+        and stream.attempt(seq) is None
+    }
+    last_logged = max((attempt.seq for attempt in stream.attempts), default=0)
+    for seq in sorted(set(range(1, last_logged + 1)) | set(seen) | receipted):
         attempt = stream.attempt(seq)
         if attempt is None:
             fates.append(
-                Fate(seq=seq, status="not_sent", attempt=None, on_wire=None, received=None)
+                _unlogged(stream, seq, seen.get(seq), by_probe, capture_conclusive, contradictions)
             )
             continue
         result = attempt.result
         if index is None:
             on_wire: bool | None = None
-        elif index.requests(result):
+        elif _after(index.requests(result), floors.get(seq)):
             on_wire = True
         else:
             on_wire = False if capture_conclusive else None
@@ -358,7 +380,7 @@ def correlate(
         (times[0][1], times[-1][1]) if times else (None, None)
     )
     if clock is not None:
-        fates, window = _on_capture_clock(stream, fates, clock, problems)
+        fates, window = _on_capture_clock(stream, fates, clock, problems, seen)
         gaps = capture_gaps_between(capture_spans(fates), max_gap_periods * stream.period)
     return Correlation(
         period=stream.period,
@@ -370,11 +392,110 @@ def correlate(
         window_end=window[1],
         problems=tuple(problems),
         contradictions=tuple(contradictions),
+        cut=stream.cut,
     )
 
 
+def _stream_seq(stream_id: str, probe_id: str) -> int | None:
+    """The sequence number of *probe_id* if it is an attempt of the stream *stream_id*."""
+    if len(probe_id) != len(stream_id) + 8 or not probe_id.startswith(stream_id):
+        return None
+    seq = int(probe_id[len(stream_id) :], 16)
+    return seq or None
+
+
+def _floors(stream: StreamLog, clock: ClockMap | None) -> dict[int, float]:
+    """Per logged sequence number, the capture time its packets cannot precede."""
+    if clock is None:
+        return {}
+    floors = {}
+    for attempt in stream.attempts:
+        floor = clock.not_before(stream.boot_id, attempt.started_boottime)
+        if floor is not None:
+            floors[attempt.seq] = floor
+    return floors
+
+
+def _after(packets: list[Any], floor: float | None) -> list[Any]:
+    """*packets* not captured before *floor*; one without a time cannot be judged and is kept."""
+    if floor is None:
+        return packets
+    return [p for p in packets if not hasattr(p, "time") or float(p.time) >= floor]
+
+
+def _unlogged_packets(
+    stream: StreamLog,
+    packets: Iterable[Any] | None,
+    index: probe_packets.RequestIndex | None,
+    problems: list[str],
+    floors: dict[int, float],
+) -> dict[int, list[Any]]:
+    """The captured packets of attempts the log lacks, per sequence number.
+
+    An unlogged attempt started after the logged one before it, so it cannot
+    have been captured before that one's floor.
+    """
+    if packets is None:
+        return {}
+    found: dict[int, list[Any]] = {}
+    if index is not None:
+        template = stream.attempts[0].result
+        for probe_id in index.probe_ids(stream.stream_id):
+            seq = _stream_seq(stream.stream_id, probe_id)
+            if seq is None or stream.attempt(seq) is not None:
+                continue
+            below = [floor for logged, floor in floors.items() if logged < seq]
+            requests = _after(
+                index.requests(template.model_copy(update={"probe_id": probe_id, "source": None})),
+                max(below, default=None),
+            )
+            if requests:
+                found[seq] = requests
+        return found
+    for probe_id, carrying in probe_packets.probe_ids_anywhere(packets).items():
+        seq = _stream_seq(stream.stream_id, probe_id)
+        if seq is not None:
+            found[seq] = carrying
+    if found:
+        problems.append(
+            "no attempt is logged, so nothing says where the stream's packets went: "
+            "packets carrying its ID count whichever way they travelled"
+        )
+    return found
+
+
+def _unlogged(
+    stream: StreamLog,
+    seq: int,
+    seen: list[Any] | None,
+    by_probe: dict[str, int],
+    capture_conclusive: bool,
+    contradictions: list[str],
+) -> Fate:
+    """The fate of a sequence number missing from the log: what the instruments saw of it."""
+    received = True if by_probe.get(f"{stream.stream_id}{seq:08x}") else None
+    on_wire: bool | None = True if seen else None
+    if received and not seen and capture_conclusive:
+        on_wire = False
+        contradictions.append(
+            f"seq {seq}: the receiver logged it but the capture did not see it: "
+            "the capture is blind to this path"
+        )
+    if (seen or received) and stream.complete and stream.cut is None:
+        contradictions.append(
+            f"seq {seq}: {'the capture saw' if seen else 'the receiver logged'} it, but the "
+            "stream's complete log has no such attempt"
+        )
+    status = _status("could_not_run", on_wire, received)
+    return Fate(seq=seq, status=status, attempt=None, on_wire=on_wire, received=received)
+
+
 def _on_capture_clock(
-    stream: StreamLog, fates: list[Fate], clock: ClockMap, problems: list[str]
+    stream: StreamLog,
+    fates: list[Fate],
+    clock: ClockMap,
+    problems: list[str],
+    seen: dict[int, list[Any]],
 ) -> tuple[list[Fate], tuple[float | None, float | None]]:
     """*fates* with their capture times, and the window they span on the capture clock."""
     if stream.boot_id is None:
@@ -388,6 +509,15 @@ def _on_capture_clock(
     unplaced: list[int] = []
     for fate in fates:
         if fate.attempt is None:
+            # An orphan's own packet is on the capture clock already: it is placed
+            # exactly. One only a receiver logged cannot be placed.
+            times = [float(p.time) for p in seen.get(fate.seq, ()) if hasattr(p, "time")]
+            if times:
+                fate = fate.model_copy(
+                    update={"capture_time": min(times), "capture_uncertainty": 0.0}
+                )
+            elif fate.orphan:
+                unplaced.append(fate.seq)
             placed.append(fate)
             continue
         mapped = clock.to_capture(stream.boot_id, fate.attempt.started_boottime)
@@ -403,7 +533,8 @@ def _on_capture_clock(
     if unplaced:
         problems.append(
             f"{len(unplaced)} attempt(s) cannot be placed on the capture clock "
-            f"(outside the beacons of their boot), first seq {unplaced[0]}"
+            f"(outside the beacons of their boot, or seen only by the receiver), "
+            f"first seq {min(unplaced)}"
         )
     times = sorted(f.capture_time for f in placed if f.capture_time is not None and f.covers)
     return placed, ((times[0], times[-1]) if times else (None, None))

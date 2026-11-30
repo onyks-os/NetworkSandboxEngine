@@ -6,6 +6,7 @@
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
 
+from .classifier import PacketClass, ShapeAbsence, ShapeCheck, check_shape, classify, shape_absent
 from .core.netns_controller import NetnsController
 from .core.process import IdentityError, ManagedProcess, ProcessExitedError, ProcessStartError
 from .core.sniffer import CaptureError, CaptureStartError, CaptureStateError, PCAPAsserter
@@ -19,7 +20,7 @@ from .models.capture_report import (
 from .models.clock import BootClock, ClockMap, MappedTime
 from .models.experiment_report import ExperimentReport, PositiveControl
 from .models.process import EffectiveIdentity, ProcessIdentity, ProcessResult
-from .models.stimulus import Endpoint, Receipt, ReceiptLog, StimulusResult
+from .models.stimulus import Endpoint, Receipt, ReceiptLog, ShapeSpec, StimulusResult
 from .models.stream import Correlation, Fate, Gap, StreamAttempt, StreamLog
 from .receivers import Receiver, ReceiverSpec, ReceiverStartError
 from .stimuli import Observation, Stimulus, Window, observe, observe_window
@@ -55,6 +56,7 @@ __all__ = [
     "NetnsController",
     "Observation",
     "PCAPAsserter",
+    "PacketClass",
     "PositiveControl",
     "ProcessExitedError",
     "ProcessIdentity",
@@ -67,6 +69,9 @@ __all__ = [
     "ReceiverStartError",
     "RunningStream",
     "SenderClock",
+    "ShapeAbsence",
+    "ShapeCheck",
+    "ShapeSpec",
     "Stimulus",
     "StimulusResult",
     "StimulusStream",
@@ -75,7 +80,10 @@ __all__ = [
     "StreamStartError",
     "Window",
     "__version__",
+    "check_shape",
+    "classify",
     "correlate",
     "observe",
     "observe_window",
+    "shape_absent",
 ]
