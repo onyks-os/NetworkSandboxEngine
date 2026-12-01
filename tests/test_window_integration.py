@@ -227,12 +227,20 @@ async def test_after_several_loads_each_packet_is_traced_by_nse_once(
         engine.load(DROP_NOBODY_UDP, sandbox.name)
     readiness, _, events = await _trace(sandbox, engine, stimuli.udp(HOST, 9999))
     assert readiness.ready, readiness.describe()
-    nse_rules: dict[str, int] = {}
+    # The kernel derives a trace ID from the skb's address, which is soon reused:
+    # two packets can share one, so a repeated ID alone proves nothing. A second
+    # trace rule in a chain would match *every* packet through it twice.
+    per_chain: dict[str, dict[str, int]] = {}
+    handles: dict[str, set[int]] = {}
     for e in events:
-        if e.type == "match" and e.table == "nse_trace" and e.trace_id:
-            nse_rules[e.trace_id] = nse_rules.get(e.trace_id, 0) + 1
-    assert nse_rules, events
-    assert set(nse_rules.values()) == {1}, nse_rules
+        if e.type == "match" and e.table == "nse_trace" and e.trace_id and e.chain:
+            counts = per_chain.setdefault(e.chain, {})
+            counts[e.trace_id] = counts.get(e.trace_id, 0) + 1
+            if e.rule_handle is not None:
+                handles.setdefault(e.chain, set()).add(e.rule_handle)
+    assert per_chain, events
+    assert all(min(counts.values()) == 1 for counts in per_chain.values()), per_chain
+    assert all(len(found) == 1 for found in handles.values()), handles
 
 
 @pytest.mark.asyncio
