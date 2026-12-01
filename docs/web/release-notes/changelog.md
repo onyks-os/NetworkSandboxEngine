@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ## [Unreleased]
 
+### Fixed
+
+- `typing_extensions` is a declared dependency. NSE imports it directly, and
+  had relied on pydantic to install it.
+
 ---
 
 ## [2.8.0] - 2026-11-30
