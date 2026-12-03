@@ -18,6 +18,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from collections.abc import Iterator
@@ -409,6 +410,35 @@ async def test_timeout_stops_the_process_and_its_group(sandbox_env: dict[str, st
     assert result.termination == "timeout"
     assert result.returncode == -signal.SIGTERM
     assert not [pid for pid in children if _alive(pid)]
+
+
+LINGERING = """
+(trap '' TERM; exec sleep 60 >/dev/null 2>&1) &
+wait
+"""
+
+
+async def test_a_stopped_process_returns_only_once_its_group_is_gone(
+    sandbox_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The leader dies at SIGTERM; its child ignores it and dies only at the
+    # final SIGKILL to the group. That death is made slow here, as it can be
+    # on a loaded machine: wait() must not return before it.
+    signal_namespace_now = process_module.signal_namespace
+
+    def slow_kill(netns: Any, sig: int, *, pgid: int | None = None) -> int:
+        if sig == signal.SIGKILL and pgid is not None:
+            threading.Timer(0.3, signal_namespace_now, (netns, sig), {"pgid": pgid}).start()
+            return 0
+        return signal_namespace_now(netns, sig, pgid=pgid)
+
+    process = await _spawn(["/bin/sh", "-c", LINGERING], sandbox_env)
+    assert _wait_for(lambda: len(namespace_processes(FAKE, pgid=process.pid)) >= 2)
+    members = namespace_processes(FAKE, pgid=process.pid)
+    monkeypatch.setattr(process_module, "signal_namespace", slow_kill)
+    result = await process.wait(0.1, grace=1.0)
+    assert result.termination == "timeout"
+    assert not [pid for pid in members if _alive(pid)]
 
 
 async def test_sigterm_is_escalated_to_sigkill(sandbox_env: dict[str, str]) -> None:

@@ -24,6 +24,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Fixed
 
+- A process stopped by NSE (`wait()` on timeout, `terminate()`, cancellation)
+  returns only once its process group has exited. The group's final SIGKILL
+  was sent but not waited for, so a member could still be alive, its files
+  already closed, when the call returned.
 - A stimulus's verdict can no longer be taken from another packet. The kernel
   derives a trace id from the packet buffer's address, which is soon reused,
   so two packets can share one; the other packet's events were counted as the
