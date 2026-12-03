@@ -457,6 +457,8 @@ async def _execute(
         await harvester.aclose()
         for problem in harvester.health_errors():
             await emit_oracle_error(problem)
+        for problem in attribution.reuse_problems(experiment.canary_trace_ids):
+            await emit_oracle_error(problem)
 
         if run.status != "error":
             run.status = "done"
