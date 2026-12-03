@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ## [Unreleased]
 
+### Added
+
+- NSE is packaged in the AUR as `network-sandbox-engine`, maintained by
+  Rafael Dominiquini. The README and the quickstart show how to install it.
+
 ### Fixed
 
 - `typing_extensions` is a declared dependency. NSE imports it directly, and
