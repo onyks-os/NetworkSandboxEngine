@@ -48,6 +48,7 @@ import ctypes
 import errno
 import logging
 import os
+import select
 import signal
 import socket
 import time
@@ -285,6 +286,30 @@ def _send_without_pidfd(pid: int, netns: NetnsIdentity, sig: int, pgid: int | No
 def signal_namespace(netns: NetnsIdentity, sig: int, *, pgid: int | None = None) -> int:
     """Signal every process in *netns* (and group *pgid*); return how many were signalled."""
     return sum(_send(pid, netns, sig, pgid) for pid in namespace_processes(netns, pgid=pgid))
+
+
+def _kill_group(netns: NetnsIdentity, pgid: int, timeout: float = 3.0) -> None:
+    """SIGKILL process group *pgid* in *netns*, and return once its members have exited.
+
+    A killed process closes its files, and leaves the namespace, before it
+    has exited: neither says it is gone. Each member's pidfd turns readable
+    only when it has. Without pidfds (kernels before 5.3) the wait is skipped.
+    """
+    pidfds = []
+    for pid in namespace_processes(netns, pgid=pgid):
+        with contextlib.suppress(OSError):
+            pidfds.append(pidfd_open(pid))
+    try:
+        signal_namespace(netns, signal.SIGKILL, pgid=pgid)
+        deadline = time.monotonic() + timeout
+        while pidfds and (remaining := deadline - time.monotonic()) > 0:
+            exited, _, _ = select.select(pidfds, [], [], remaining)
+            pidfds = [fd for fd in pidfds if fd not in exited]
+            for fd in exited:
+                os.close(fd)
+    finally:
+        for fd in pidfds:
+            os.close(fd)
 
 
 def _wait_until_empty(netns: NetnsIdentity, timeout: float, pgid: int | None = None) -> bool:
@@ -561,7 +586,7 @@ class ManagedProcess:
             # NSE was asked to stop it: what the leader left in its group, still
             # in the namespace, goes too. After a natural exit such members are
             # left to the namespace teardown, which stops everything in it.
-            await run_blocking(signal_namespace, self.netns, signal.SIGKILL, pgid=self.pid)
+            await run_blocking(_kill_group, self.netns, self.pid)
         return await self._finish()
 
     def _finish(self) -> asyncio.Future[ProcessResult]:
