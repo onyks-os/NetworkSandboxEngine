@@ -116,3 +116,48 @@ def test_icmp_traffic_other_than_the_echo_request_is_not_a_stimulus(
         roles[trace] = event.packet_role
     assert roles == {"a1": "stimulus", "a2": "background", "a3": "response"}
     assert list(attribution.stimuli) == ["a1"]
+
+
+def _reuse_run(stimulus_trace: str, other_body: str) -> TraceAttribution:
+    """A stimulus traced through two chains, then a second packet under *stimulus_trace*."""
+    attribution = TraceAttribution([PacketSpec(protocol="udp", dst_port=53)])
+    stimulus = "ip saddr 10.0.0.1 ip daddr 10.0.0.2 udp sport 12345 udp dport 53"
+    for line in (
+        f'trace id {stimulus_trace} inet nse_trace pre packet: iif "veth0" {stimulus}',
+        f'trace id {stimulus_trace} ip filter input packet: iif "veth0" {stimulus}',
+        f'trace id {stimulus_trace} inet nse_trace pre packet: iif "veth0" {other_body}',
+    ):
+        event = _parse_line(line)
+        assert event is not None
+        attribution.observe(event)
+    return attribution
+
+
+def test_a_stimulus_trace_id_reused_by_another_packet_is_an_oracle_problem() -> None:
+    other = "ip6 saddr fe80::1 ip6 daddr ff02::2 icmpv6 type nd-router-solicit"
+    attribution = _reuse_run("a1", other)
+    assert attribution.reused == {"a1"}
+    [problem] = attribution.reuse_problems()
+    assert "a1" in problem
+    assert "reused" in problem
+    assert attribution.reuse_problems(ignore={"a1"}) == []  # a canary's trace
+
+
+def test_one_packet_through_several_chains_is_not_a_reuse() -> None:
+    attribution = TraceAttribution([PacketSpec(protocol="udp", dst_port=53)])
+    body = "ip saddr 10.0.0.1 ip daddr 10.0.0.2 udp sport 12345 udp dport 53"
+    for chain in ("nse_trace pre", "filter input", "filter forward"):
+        event = hook("a1", body)
+        event.table, event.chain = chain.split()
+        attribution.observe(event)
+    assert attribution.reused == set()
+    assert attribution.reuse_problems() == []
+
+
+def test_a_reused_background_trace_id_is_not_a_problem() -> None:
+    attribution = TraceAttribution([PacketSpec(protocol="udp", dst_port=53)])
+    body = "ip6 saddr fe80::1 ip6 daddr ff02::2 icmpv6 type nd-router-solicit"
+    for _ in range(2):
+        attribution.observe(hook("b1", body))
+    assert attribution.reused == {"b1"}
+    assert attribution.reuse_problems() == []  # its verdicts are never counted

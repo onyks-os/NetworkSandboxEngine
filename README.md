@@ -109,6 +109,7 @@ NSE therefore refuses to report a verdict it cannot show it measured:
 | The parser understood what the kernel said | Trace lines that no pattern matches are counted, and any count above zero is an error rather than a debug log. |
 | The monitor did not die quietly | The read loop records *why* it ended — clean stop, unexpected EOF, timeout or crash — and only a clean stop is acceptable. |
 | A missing verdict is not a pass | The CLI runner fails when the number of observed verdicts differs from the number expected, in either direction. |
+| One packet's verdict is not another's | The kernel can give two packets the same trace id. A stimulus's trace id that enters the same chain twice was shared with another packet, and is an oracle error. |
 
 Canary packets are excluded from results by trace id, so they never appear in
 your verdict stream.

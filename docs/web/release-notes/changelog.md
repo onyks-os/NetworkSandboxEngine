@@ -15,6 +15,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Fixed
 
+- A stimulus's verdict can no longer be taken from another packet. The kernel
+  derives a trace id from the packet buffer's address, which is soon reused,
+  so two packets can share one; the other packet's events were counted as the
+  stimulus's, and its `DROP` won. A stimulus trace id that enters the same base
+  chain twice is now an oracle error (`TraceAttribution.reused`,
+  `reuse_problems()`).
 - `typing_extensions` is a declared dependency. NSE imports it directly, and
   had relied on pydantic to install it.
 

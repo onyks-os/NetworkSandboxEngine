@@ -95,6 +95,12 @@ problems and want different fixes.
 * a trace id that reached the user ruleset but produced **no** verdict is
   omitted. That makes the observed count differ from the expected count, which
   is an oracle error — deliberately, rather than being rounded up to a pass.
+* a stimulus's trace id that **another packet reused** is an oracle error.
+  The kernel derives a trace id from the address of the packet's buffer, which
+  is soon reused, so two packets can share one. A packet enters each base chain
+  once, so a trace id that enters the same chain twice belongs to two packets.
+  Under a stimulus's id, the other packet's verdict would count as the
+  stimulus's, and its `DROP` would win.
 
 `REJECT` is indistinguishable from `DROP` in the reduced stream, so an
 expectation of `REJECT` is compared as `DROP`.
@@ -114,6 +120,7 @@ instrument itself:
 | Parser health | Every trace line was understood: a format change cannot hide verdicts. |
 | Read-loop health | The monitor ended cleanly, not by EOF, timeout or crash. |
 | Count check (CLI) | One verdict per expected stimulus, no more and no fewer. |
+| Trace id reuse | No other packet shared a stimulus's trace id, so its verdicts are its own. |
 
 They prove that the **trace oracle** observed the path the canaries took. They
 say nothing about a **capture**. `PCAPAsserter` readiness means its socket is

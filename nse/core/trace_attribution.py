@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from ipaddress import ip_address
 from typing import Literal
 
@@ -41,10 +42,21 @@ class TraceAttribution:
         #: Trace id -> indices of the packets its first hook matches. Identical
         #: packets cannot be told apart, so a trace may match several.
         self.stimuli: dict[str, tuple[int, ...]] = {}
+        #: Trace ids that entered one base chain twice. The kernel derives a
+        #: trace id from the skb's address, which is soon reused: a packet
+        #: enters each base chain once, so a second entry is another packet.
+        self.reused: set[str] = set()
+        self._entered: dict[str, set[tuple[str | None, str | None, str | None]]] = {}
 
     def observe(self, event: TraceEvent) -> None:
         if not event.trace_id:
             return
+        if event.type == "hook":
+            chain = (event.family, event.table, event.chain)
+            entered = self._entered.setdefault(event.trace_id, set())
+            if chain in entered:
+                self.reused.add(event.trace_id)
+            entered.add(chain)
         if event.trace_id not in self.roles and event.packet_src_ip and event.packet_dst_ip:
             # The first hook precedes user NAT chains. Later hooks may expose
             # translated addresses; they must inherit, not replace, attribution.
@@ -59,3 +71,18 @@ class TraceAttribution:
                 role = "response"
             self.roles[event.trace_id] = role
         event.packet_role = self.roles.get(event.trace_id)
+
+    def reuse_problems(self, ignore: Collection[str] = ()) -> list[str]:
+        """Why a stimulus's verdict cannot be trusted: another packet shared its trace id.
+
+        Its events would be counted as the stimulus's, and a DROP of the other
+        packet would read as the stimulus's. Trace ids in *ignore* (the
+        canaries') are left out.
+        """
+        return [
+            f"trace id {trace_id} of a stimulus entered a chain twice: the kernel "
+            "reused it for another packet, so the stimulus's verdict cannot be told "
+            "apart from that packet's"
+            for trace_id in sorted(self.reused)
+            if trace_id in self.stimuli and trace_id not in ignore
+        ]

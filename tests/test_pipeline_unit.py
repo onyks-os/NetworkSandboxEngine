@@ -28,7 +28,7 @@ from nse.core.pipeline import (
     read_conntrack_table,
     run_test_pipeline,
 )
-from nse.core.trace_harvester import HarvestState
+from nse.core.trace_harvester import HarvestState, _parse_line
 from nse.models.test_request import PacketSpec, TestRequest, TopologyType
 from nse.models.trace_event import TraceEvent
 
@@ -298,6 +298,34 @@ async def test_pipeline_surfaces_harvester_health_problems() -> None:
     errors = [e for e in events if e.type == "error"]
     assert len(errors) == 1
     assert "could not be parsed" in (errors[0].raw_message or "")
+
+
+class ReusingHarvester(StubHarvester):
+    """Reports the stimulus's trace, then another packet under the same trace id."""
+
+    async def start(self, **kwargs: Any) -> None:
+        self._on_event = kwargs["on_event"]
+        await super().start(**kwargs)
+
+    async def aclose(self, timeout: float = 2.0) -> HarvestState:
+        spec = _request().packets[0]
+        stimulus = (
+            f"ip saddr {spec.src_ip} ip daddr {spec.dst_ip} tcp sport {spec.src_port or 12345} "
+            f"tcp dport {spec.dst_port}"
+        )
+        for body in (stimulus, "ip6 saddr fe80::1 ip6 daddr ff02::2 icmpv6 type nd-router-solicit"):
+            event = _parse_line(f'trace id 5eed inet nse_trace pre packet: iif "veth0" {body}')
+            assert event is not None
+            self._on_event(event)
+        return await super().aclose(timeout)
+
+
+@pytest.mark.asyncio
+async def test_pipeline_reports_a_reused_stimulus_trace_id_as_an_oracle_error() -> None:
+    events = await _run_pipeline_with(ReusingHarvester())
+    errors = [e for e in events if e.type == "error"]
+    assert len(errors) == 1
+    assert "trace id 5eed of a stimulus entered a chain twice" in (errors[0].raw_message or "")
 
 
 @pytest.mark.asyncio
