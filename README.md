@@ -216,7 +216,25 @@ and on the installed packages. Some silent failures are now errors, and some
 workarounds are no longer needed. See
 [Upgrading to 2.2](https://onyks-os.github.io/nse/release-notes/upgrading-to-2.2/).
 
-### 2. Manual Source Install
+### 2. Arch Linux (AUR)
+
+On Arch Linux, NSE is in the AUR as
+[network-sandbox-engine](https://aur.archlinux.org/packages/network-sandbox-engine).
+It installs the engine, the `nse-runner` CLI and the system tools it needs.
+Install it with your AUR helper (for example `yay -S network-sandbox-engine`),
+or by hand:
+
+```bash
+git clone https://aur.archlinux.org/network-sandbox-engine.git
+cd network-sandbox-engine
+makepkg -si
+```
+
+Thanks to Rafael Dominiquini, who packages and maintains it. The package is
+maintained outside this repository, so a new release may reach it a little
+after PyPI.
+
+### 3. Manual Source Install
 
 For local development:
 

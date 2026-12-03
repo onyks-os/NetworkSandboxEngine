@@ -25,6 +25,21 @@ Install the package with CLI support via `pip`:
 pip install "network-sandbox-engine[cli]"
 ```
 
+On Arch Linux, NSE is also in the AUR as
+[network-sandbox-engine](https://aur.archlinux.org/packages/network-sandbox-engine),
+packaged and maintained by Rafael Dominiquini. It installs the engine, the
+`nse-runner` CLI and the system tools it needs. Use your AUR helper (for
+example `yay -S network-sandbox-engine`) or build it by hand:
+
+```bash
+git clone https://aur.archlinux.org/network-sandbox-engine.git
+cd network-sandbox-engine
+makepkg -si
+```
+
+The package is maintained outside this repository, so a new release may reach
+it a little after PyPI.
+
 Or for development / editable setup:
 
 ```bash
