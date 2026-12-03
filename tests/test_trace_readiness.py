@@ -155,6 +155,26 @@ def test_without_drops_every_trace_that_touched_the_canary() -> None:
     assert [e.trace_id for e in kept] == ["s1", "s1", None]
     bare = TraceReadiness(ready=True, attempts=1, trace_ids=frozenset({"c1"}))
     assert len(bare.without(events)) == 5
+    assert readiness.shared(events) == []
+
+
+def test_shared_names_a_canary_trace_id_another_packet_also_carried() -> None:
+    predicate = stimuli.trace_matches(stimuli.udp("10.0.1.1", 7777))
+    readiness = TraceReadiness(
+        ready=True, attempts=2, trace_ids=frozenset({"c1"}), predicate=predicate
+    )
+    events = [
+        _event("c1"),
+        _event("c1", chain="out"),  # the same canary through another chain
+        _event("c1"),  # a second canary attempt under the same id: harmless
+        _event("c1", port=53),  # the subject, under the canary's id
+        TraceEvent(type="match", trace_id="c1", rule_text="drop"),
+    ]
+    assert readiness.without(events) == []  # the subject's drop is gone with the canary
+    [problem] = readiness.shared(events)
+    assert "trace id c1 of the canary also carried another packet" in problem
+    bare = TraceReadiness(ready=True, attempts=1, trace_ids=frozenset({"c1"}))
+    assert bare.shared(events) == []  # without a predicate nothing can be told
 
 
 @pytest.mark.asyncio

@@ -90,6 +90,20 @@ async def test_the_drop_rule_is_what_stops_nobody() -> None:
 including traces whose lines arrived after readiness was decided. Give the
 canary a destination that nothing else in the test uses.
 
+**Before trusting an absence, check `readiness.shared(events)`.** The kernel
+derives a trace id from the packet buffer's address, which is soon reused, so
+another packet can carry the canary's trace id. `without()` then drops that
+packet's traces with the canary's, and they cannot be told apart.
+`shared(events)` names each canary trace id that also carried a packet the
+canary does not match. While it is not empty, "no drop was traced" is not
+evidence:
+
+```python
+subject = readiness.without(events)
+assert not readiness.shared(events), readiness.shared(events)
+assert not [e for e in subject if e.type == "match" and "drop" in (e.rule_text or "")]
+```
+
 An attempt that `could_not_run` is not a canary: it is listed in
 `readiness.problems`, and it never counts as proof. If the monitor died, its
 health errors are listed too. When readiness is not proven, the harvester also
