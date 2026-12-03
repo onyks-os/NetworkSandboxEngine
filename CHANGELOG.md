@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ## [Unreleased]
 
+### Changed
+
+- The unit test coverage floor (`make coverage`, enforced in CI and before a
+  release) is 90%, down from 98%.
+
 ### Added
 
 - NSE is packaged in the AUR as `network-sandbox-engine`, maintained by
