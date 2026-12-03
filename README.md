@@ -52,7 +52,7 @@ Key architectural properties:
 * **Traffic through a window of time**: `nse.streams.StimulusStream` sends a numbered stimulus at a fixed rate while a rule reload or a restart happens, and `correlate()` says for each attempt whether it was not sent, refused, sent but not seen, on the wire or received. A stream that paused, a capture that missed a [beacon](https://onyks-os.github.io/nse/how-to/beacons/) frame or an incomplete log makes the window inconclusive, never clean. See [streams](https://onyks-os.github.io/nse/how-to/streams/).
 * **Phases on another machine**: a stream run over ssh in a VM records its boot and its clocks, so a suspend shows as a gap and a reboot cuts its log: judged up to its last attempt once the boot ID is shown to have changed, with the packets of attempts it never logged still reported. `CaptureReport.from_pcap()` reads a capture NSE did not take, in bounded memory, refuses any damage, and calls the window complete only when every expected beacon is there; `between()` gives the packets read between two beacons, in frame order. The agents can be written out as files, for a machine without NSE. Clocked beacons map the guest's clock onto the capture's, with an uncertainty that makes an attempt across a phase edge inconclusive. See [observing outside the sandbox](https://onyks-os.github.io/nse/how-to/observing-outside-the-sandbox/).
 * **Packet shapes and a classifier that admits ignorance**: fragments (overlapping or alone), IPv6 extension headers, odd TCP flags, SCTP, GRE and any protocol number, sent through a raw socket as the identity under test. `nse.classify()` reads what each captured packet is and says `unparsed` when it cannot, which counts as inconclusive. A shape's absence is claimed only after its positive control was classified as itself. See [packet shapes](https://onyks-os.github.io/nse/how-to/packet-shapes/).
-* **Small, auditable surface**: One package, no web server, no JavaScript, with 98% test coverage enforced by a ratchet.
+* **Small, auditable surface**: One package, no web server, no JavaScript, with a test coverage floor of 90% enforced in CI.
 
 ### What a run changes on the host
 
@@ -175,7 +175,7 @@ and not icmp6`, which discarded routable ICMPv6 as well - see
 * **CLI YAML Test Runner**: Execute declarative YAML test suites for automated CI/CD pipelines (`nse-runner`). Exits non-zero on a wrong verdict, on a verdict it failed to observe, and on a run that did not clean up. `--report-dir` keeps a JSON report and a SHA-256 manifest.
 * **Reproducible experiment reports**: `run_test_pipeline_report()` records input, environment, outcome, observations and timings, so a CI artifact is enough to reconstruct a run.
 * **Managed application processes**: real servers and clients run in the sandbox with a verified UID, GID and capabilities, timeouts, and a namespace-wide process boundary.
-* **Strict Quality Standards**: Full static type checking (`mypy --strict`), architectural boundary enforcement (`import-linter`), `ruff` formatting, and a coverage ratchet (`make coverage`, floor 98%).
+* **Strict Quality Standards**: Full static type checking (`mypy --strict`), architectural boundary enforcement (`import-linter`), `ruff` formatting, and a coverage floor (`make coverage`, at least 90%).
 
 ---
 
