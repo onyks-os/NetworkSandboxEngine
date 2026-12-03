@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Added
 
+- `TraceReadiness.shared(events)` names each canary trace id that another
+  packet also carried. `without()` drops such a packet's traces with the
+  canary's, so an absence read after it is not evidence while `shared()` is
+  not empty.
 - NSE is packaged in the AUR as `network-sandbox-engine`, maintained by
   Rafael Dominiquini. The README and the quickstart show how to install it.
 

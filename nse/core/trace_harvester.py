@@ -149,6 +149,33 @@ class TraceReadiness:
             canary |= {e.trace_id for e in events if e.trace_id and self.predicate(e)}
         return [e for e in events if e.trace_id is None or e.trace_id not in canary]
 
+    def shared(self, events: Iterable[TraceEvent]) -> list[str]:
+        """Canary trace ids that another packet also carried, which :meth:`without` hides.
+
+        The kernel derives a trace id from the packet buffer's address, which
+        is soon reused. Under a canary's id, another packet's events are
+        dropped with the canary's, and cannot be told apart from them. A
+        canary id is shared when one of its packet lines does not match the
+        canary (two canary attempts sharing one are harmless). An absence
+        read from :meth:`without` is not evidence while this is not empty.
+        Without a predicate nothing can be told, and nothing is listed.
+        """
+        if self.predicate is None:
+            return []
+        events = list(events)
+        canary = set(self.trace_ids)
+        canary |= {e.trace_id for e in events if e.trace_id and self.predicate(e)}
+        shared = {
+            e.trace_id
+            for e in events
+            if e.type == "hook" and e.trace_id in canary and not self.predicate(e)
+        }
+        return [
+            f"trace id {trace_id} of the canary also carried another packet: "
+            "that packet's traces were dropped with the canary's"
+            for trace_id in sorted(shared)
+        ]
+
     def describe(self) -> str:
         if self.ready:
             return f"trace monitor ready after {self.attempts} canary attempt(s)"
