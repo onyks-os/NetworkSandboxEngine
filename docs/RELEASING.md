@@ -8,6 +8,7 @@ SPDX-License-Identifier: MIT
 A release is one tag. Everything else is automation.
 
 ```bash
+gh workflow run ttp-canary.yml   # TTP's zero-leak suite against this commit: must be green
 make release-dry          # rehearse locally: checks, lint, tests, build, SBOM, checksums
 git tag -s v2.1.0 -m "NSE v2.1.0"
 git push origin v2.1.0    # this is the whole release

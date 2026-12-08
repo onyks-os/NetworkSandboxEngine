@@ -1,0 +1,97 @@
+name: TTP canary
+
+# TTP (onyks-os/TransparentTorProxy) is NSE's only known consumer. Its zero-leak
+# suite runs here against NSE main every night, so a change in NSE's behaviour
+# shows up before a release rather than in TTP's CI after it. Not a required
+# check: a failure opens, or comments on, one issue.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths: [ .github/workflows/ttp-canary.yml ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ttp-canary-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zero-leak:
+    name: TTP zero-leak suite against this NSE
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+    - name: Checkout NSE
+      uses: actions/checkout@v7
+      with:
+        path: nse
+
+    - name: Checkout TTP main
+      uses: actions/checkout@v7
+      with:
+        repository: onyks-os/TransparentTorProxy
+        ref: main
+        path: ttp
+
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+
+    # As TTP's own zero-leak job: Scapy dlopen()s the unversioned libpcap.so.
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y nftables iproute2 conntrack libpcap0.8 libpcap-dev
+
+    # TTP's locked environment, then NSE from this checkout over the locked
+    # NSE. No `pip check`: TTP pins NSE below 3, and a 3.0.0 checkout must
+    # still be tried.
+    - name: Install TTP, then this NSE
+      run: |
+        bash ttp/scripts/install_locked.sh python ci
+        python -m pip install --force-reinstall ./nse
+
+    - name: Record what is under test
+      run: |
+        echo "NSE $(git -C nse rev-parse HEAD), TTP $(git -C ttp rev-parse HEAD)"
+        uname -r; nft --version
+        python - <<'EOF'
+        import importlib.metadata as m
+        dist = m.distribution("network-sandbox-engine")
+        origin = dist.read_text("direct_url.json") or ""
+        print(dist.version, origin)
+        assert '"url": "file://' in origin, "NSE was not installed from this checkout"
+        EOF
+
+    # TTP_REQUIRE_NSE=1: a missing or too-old NSE is an error, never a skip.
+    - name: TTP zero-leak suite
+      working-directory: ttp
+      run: |
+        sudo -E env "PATH=$PATH" TTP_REQUIRE_NSE=1 \
+          python -m pytest tests/test_nse_rules.py -m nse -v
+
+    - name: Open or refresh the canary issue
+      if: failure() && github.event_name != 'pull_request'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        title="TTP canary failed on main"
+        body="TTP's zero-leak suite failed against NSE $(git -C nse rev-parse --short HEAD) (TTP $(git -C ttp rev-parse --short HEAD)): $RUN_URL"
+        number=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+        if [ -n "$number" ]; then
+          gh issue comment "$number" --body "$body"
+        else
+          gh issue create --title "$title" --body "$body
+
+        Not blocking. Before a release the canary must be green on the release commit. A bug this finds gets the label \`found-by:consumer\`."
+        fi
