@@ -136,18 +136,15 @@ async def _window(mode: str) -> Window:
                     await asserter.start()
                     send(port, b"noise", 300)
                     send(port, LEAK)
-                    asserter.expect(await ns.beacon("window-end"))
-                    report = await asserter.stop_report(timeout=30)
             else:
                 await asserter.start()
                 if mode == "limit_reached":
                     send(port, b"noise")  # takes the one packet the limit allows
                 send(port, LEAK)
 
-            if mode != "kernel_drops":
-                if mode != "wrong_link_unmarked":
-                    asserter.expect(await ns.beacon("window-end"))
-                report = await asserter.stop_report()
+            if mode != "wrong_link_unmarked":
+                asserter.expect(await ns.beacon("window-end"))
+            report = await asserter.stop_report(timeout=30)
             try:
                 packets: list[Any] | None = await asserter.stop()
             except CaptureError:
