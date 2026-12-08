@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- A nightly canary (`.github/workflows/ttp-canary.yml`) runs TTP's zero-leak
+  suite against NSE `main`. It is not a required check: a failure opens or
+  comments on one issue. Before a release it must be green on the release
+  commit.
+
+---
+
 ## [2.9.0] - 2026-12-03
 
 ### Changed
