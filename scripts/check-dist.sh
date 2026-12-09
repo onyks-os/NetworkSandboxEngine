@@ -4,7 +4,7 @@
 #
 # Install the built wheel and sdist in clean virtualenvs, outside the checkout,
 # and use them the way a consumer does: the core alone, then the CLI extra.
-# Each install must pass `pip check`, expose every 2.1.2 name with a compatible
+# Each install must pass `pip check`, expose every declared 3.0.0 name with a compatible
 # signature, import from the virtualenv rather than the checkout, and - with the
 # CLI - load every example suite. Privileged behaviour is the integration
 # suite's job; this is about what the packages contain.
@@ -29,7 +29,7 @@ fi
 
 # Inputs the installed package is checked with, copied out of the checkout so
 # nothing below can import from it.
-cp "$repo/scripts/api_surface.py" "$repo/tests/data/api-2.1.2.json" "$work/"
+cp "$repo/scripts/api_surface.py" "$repo/tests/data/api-3.0.0.json" "$work/"
 cp -r "$repo/examples" "$work/examples"
 cd "$work"
 
@@ -59,7 +59,7 @@ else:
     raise AssertionError("the core install pulled in PyYAML; it belongs to the [cli] extra")
 print(f"core: nse {nse.__version__} from {location.parent}")
 EOF
-    "$py" -I api_surface.py check api-2.1.2.json --installed --import
+    "$py" -I api_surface.py check api-3.0.0.json --installed --import
     test -x "$venv/bin/nse-runner"
     # Without the extra, the runner must say what is missing instead of a traceback.
     local status=0 output

@@ -208,7 +208,7 @@ jobs:
   # wheel and sdist contain. These are the artifacts a consumer installs, each
   # in a clean virtualenv outside the checkout, on every supported Python.
   smoke-pypi:
-    name: Packages install and keep the 2.1.2 API (${{ matrix.python-version }})
+    name: Packages install and keep the declared API (${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

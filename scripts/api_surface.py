@@ -1,7 +1,7 @@
 # Copyright (c) 2026 onyks
 # Licensed under the MIT License.
 
-"""Record NSE's public API surface and check a tree against an older one.
+"""Record NSE's declared public API and check a tree against an older one.
 
 The surface is read from source with :mod:`ast`, so the same code describes a
 historical tag, the checkout, or the package installed in a virtualenv, without
@@ -9,7 +9,11 @@ importing any of them. ``--import`` additionally imports every recorded module
 and looks up every recorded name, which is what proves an *installed*
 distribution exposes them.
 
-    python scripts/api_surface.py dump SRC_ROOT > tests/data/api-2.1.2.json
+The declared API is the modules in ``DECLARED``: in each, the names in its
+``__all__``, or every public name if it has none. The rest of ``nse`` is
+internal and may change in any release.
+
+    python scripts/api_surface.py dump SRC_ROOT > tests/data/api-3.0.0.json
     python scripts/api_surface.py check SNAPSHOT SRC_ROOT [--import]
     python -I scripts/api_surface.py check SNAPSHOT --installed --import
 
@@ -29,15 +33,24 @@ import sys
 from pathlib import Path
 from typing import Any
 
-#: Private names a known consumer uses, kept compatible as if public. TTP's
-#: zero-leak suite reads the host veth MAC through this helper.
-CONSUMER_PRIVATE = {"nse.core.scapy_injector": {"_get_mac_address"}}
+DECLARED = (
+    "nse",
+    "nse.agents",
+    "nse.classifier",
+    "nse.core.beacons",  # reached as nse.beacons
+    "nse.formats",
+    "nse.formats.beacon",
+    "nse.formats.pcap",
+    "nse.receivers",
+    "nse.stimuli",
+    "nse.streams",
+)
 
 Surface = dict[str, dict[str, Any]]
 
 
-def _public(name: str, module: str) -> bool:
-    return not name.startswith("_") or name in CONSUMER_PRIVATE.get(module, set())
+def _public(name: str) -> bool:
+    return not name.startswith("_")
 
 
 def _params(args: ast.arguments) -> list[dict[str, Any]]:
@@ -75,14 +88,14 @@ def _is_property(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     )
 
 
-def _class(node: ast.ClassDef, module: str) -> dict[str, Any]:
+def _class(node: ast.ClassDef) -> dict[str, Any]:
     methods: dict[str, Any] = {}
     attributes: set[str] = set()
     for item in node.body:
         if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if _is_property(item):
                 attributes.add(item.name)
-            elif _public(item.name, module) or item.name == "__init__":
+            elif _public(item.name) or item.name == "__init__":
                 methods[item.name] = _function(item)
             if item.name == "__init__":
                 for stmt in ast.walk(item):
@@ -129,15 +142,19 @@ def _module(tree: ast.Module, module: str, is_package: bool) -> dict[str, Any]:
     names: dict[str, Any] = {}
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if _public(node.name, module):
+            if _public(node.name):
                 names[node.name] = _function(node)
         elif isinstance(node, ast.ClassDef):
-            if _public(node.name, module):
-                names[node.name] = _class(node, module)
+            if _public(node.name):
+                names[node.name] = _class(node)
+        elif isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets
+        ):
+            names["__all__"] = {"kind": "meta", "names": sorted(ast.literal_eval(node.value))}
         elif isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
-                if isinstance(target, ast.Name) and _public(target.id, module):
+                if isinstance(target, ast.Name) and _public(target.id):
                     names[target.id] = {"kind": "value"}
         elif isinstance(node, ast.ImportFrom) and (
             node.level or (node.module or "").split(".")[0] == "nse"
@@ -148,7 +165,7 @@ def _module(tree: ast.Module, module: str, is_package: bool) -> dict[str, Any]:
             base = _import_base(module, is_package, node)
             for alias in node.names:
                 bound = alias.asname or alias.name
-                if _public(bound, module):
+                if _public(bound):
                     names[bound] = {"kind": "reexport", "target": f"{base}.{alias.name}"}
     return names
 
@@ -182,6 +199,28 @@ def surface(src_root: Path) -> Surface:
         name = ".".join(parts)
         result[name] = _module(ast.parse(path.read_text(), str(path)), name, is_package)
         result[name]["__package__"] = {"kind": "meta", "package": is_package}
+    return result
+
+
+def declared(tree: Surface) -> Surface:
+    """The part of *tree* the API promises, each re-export replaced by what it names."""
+    result: Surface = {}
+    for module in DECLARED:
+        names = tree[module]
+        exported = names.get("__all__", {}).get("names")
+        kept: dict[str, Any] = {"__package__": names["__package__"]}
+        for name, item in names.items():
+            if item["kind"] == "meta" or (exported is not None and name not in exported):
+                continue
+            if item["kind"] == "reexport":
+                if exported is None and not names["__package__"]["package"]:
+                    continue  # an incidental import
+                if item["target"] in tree:
+                    item = {"kind": "module"}
+                else:
+                    item = _resolve(item, tree) or item
+            kept[name] = item
+        result[module] = kept
     return result
 
 
@@ -237,7 +276,7 @@ def compare(old: Surface, new: Surface) -> list[str]:
             if new_item is None:
                 problems.append(f"{where}: removed")
                 continue
-            if old_item["kind"] in ("value", "reexport"):
+            if old_item["kind"] in ("value", "reexport", "module"):
                 continue
             if new_item["kind"] == "reexport":
                 resolved = _resolve(new_item, new)
@@ -302,7 +341,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "dump":
-        json.dump(surface(args.src_root), sys.stdout, indent=1, sort_keys=True)
+        json.dump(declared(surface(args.src_root)), sys.stdout, indent=1, sort_keys=True)
         sys.stdout.write("\n")
         return 0
 

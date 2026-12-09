@@ -1,0 +1,5518 @@
+{
+ "nse": {
+  "Beacon": {
+   "attributes": [
+    "clock",
+    "iface",
+    "label",
+    "mac",
+    "model_config",
+    "netns",
+    "sent_at",
+    "sent_monotonic",
+    "token"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "BeaconSighting": {
+   "attributes": [
+    "clock",
+    "index",
+    "label",
+    "mac",
+    "model_config",
+    "seen_at",
+    "token"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "BootClock": {
+   "attributes": [
+    "beacons",
+    "boot_id",
+    "first_boottime",
+    "last_boottime",
+    "model_config",
+    "offset",
+    "sent",
+    "uncertainty"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {
+    "covers": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "boottime"
+      }
+     ],
+     "returns": "bool"
+    }
+   }
+  },
+  "CaptureError": {
+   "attributes": [
+    "report"
+   ],
+   "bases": [
+    "RuntimeError"
+   ],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "message"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "report"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "CaptureLimits": {
+   "attributes": [
+    "max_duration",
+    "max_file_bytes",
+    "max_packets",
+    "max_stored_bytes",
+    "max_stored_packets",
+    "model_config"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "CaptureReport": {
+   "attributes": [
+    "artifact_complete",
+    "artifacts",
+    "backend",
+    "backend_version",
+    "beacons_expected",
+    "beacons_missing",
+    "beacons_seen",
+    "bytes_observed",
+    "bytes_stored",
+    "bytes_written",
+    "default_filter_replaced",
+    "effective_filter",
+    "errors",
+    "hardware_type",
+    "iface",
+    "instrument_healthy",
+    "kernel_drops",
+    "kernel_packets",
+    "limits",
+    "limits_reached",
+    "link_type",
+    "model_config",
+    "netns",
+    "output_mode",
+    "packets_observed",
+    "packets_stored",
+    "packets_truncated",
+    "packets_written",
+    "requested_filter",
+    "required_bytes",
+    "snaplen",
+    "snaplen_sufficient",
+    "source",
+    "start_failure",
+    "start_requested_at",
+    "started_at",
+    "stats_unavailable_reason",
+    "stop_requested_at",
+    "stopped_at",
+    "termination",
+    "window_complete"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {
+    "between": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "packets"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "start"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "end"
+      }
+     ],
+     "returns": "list[Any] | None"
+    },
+    "from_pcap": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "cls"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "path"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "required_bytes"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "expected_beacons"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "keep"
+      }
+     ],
+     "returns": "tuple[CaptureReport, list[Any]]"
+    }
+   }
+  },
+  "CaptureStartError": {
+   "attributes": [
+    "reason"
+   ],
+   "bases": [
+    "CaptureError"
+   ],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "message"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "reason"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "report"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "CaptureStateError": {
+   "attributes": [],
+   "bases": [
+    "RuntimeError"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "ClockMap": {
+   "attributes": [
+    "boots",
+    "model_config",
+    "problems"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {
+    "boot": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "boot_id"
+      }
+     ],
+     "returns": "BootClock | None"
+    },
+    "from_beacons": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "cls"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "sightings"
+      }
+     ],
+     "returns": "ClockMap"
+    },
+    "not_before": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "boot_id"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "boottime"
+      }
+     ],
+     "returns": "float | None"
+    },
+    "to_capture": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "boot_id"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "boottime"
+      }
+     ],
+     "returns": "MappedTime | None"
+    }
+   }
+  },
+  "Correlation": {
+   "attributes": [
+    "clock",
+    "conclusive",
+    "contradictions",
+    "cut",
+    "fates",
+    "gaps",
+    "max_gap_periods",
+    "model_config",
+    "orphans",
+    "period",
+    "problems",
+    "window_end",
+    "window_start"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {
+    "between": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "start"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "end"
+      }
+     ],
+     "returns": "Correlation"
+    },
+    "counts": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "dict[str, int]"
+    },
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    },
+    "with_status": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "var_positional",
+       "name": "statuses"
+      }
+     ],
+     "returns": "list[Fate]"
+    }
+   }
+  },
+  "EffectiveIdentity": {
+   "attributes": [
+    "capabilities_ambient",
+    "capabilities_bounding",
+    "capabilities_effective",
+    "capabilities_inheritable",
+    "capabilities_permitted",
+    "gids",
+    "groups",
+    "model_config",
+    "no_new_privileges",
+    "uids"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {
+    "from_status": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "cls"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "text"
+      }
+     ],
+     "returns": "EffectiveIdentity"
+    },
+    "mismatches": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "requested"
+      }
+     ],
+     "returns": "list[str]"
+    }
+   }
+  },
+  "Endpoint": {
+   "attributes": [
+    "address",
+    "model_config",
+    "port"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "ExperimentReport": {
+   "attributes": [
+    "artifacts",
+    "environment",
+    "input",
+    "measurement_valid",
+    "model_config",
+    "observations",
+    "result",
+    "run",
+    "schema_name",
+    "schema_version"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {
+    "attach": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "captures"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "controls"
+      }
+     ],
+     "returns": "ExperimentReport"
+    },
+    "to_json": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    },
+    "write": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "path"
+      }
+     ],
+     "returns": "ArtifactEntry"
+    }
+   }
+  },
+  "Fate": {
+   "attributes": [
+    "attempt",
+    "capture_time",
+    "capture_uncertainty",
+    "conclusive",
+    "covers",
+    "model_config",
+    "on_wire",
+    "orphan",
+    "received",
+    "seq",
+    "started_monotonic",
+    "status"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "Gap": {
+   "attributes": [
+    "after_seq",
+    "before_seq",
+    "end",
+    "model_config",
+    "seconds",
+    "start",
+    "suspended"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "HarvestState": {
+   "attributes": [
+    "CLEAN_EOF",
+    "ERROR",
+    "NOT_STARTED",
+    "RUNNING",
+    "STOPPED",
+    "TIMEOUT",
+    "is_healthy"
+   ],
+   "bases": [
+    "str",
+    "enum.Enum"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "IdentityError": {
+   "attributes": [
+    "observed",
+    "problems"
+   ],
+   "bases": [
+    "ProcessStartError"
+   ],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "message"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "observed"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "problems"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "ListenerStartError": {
+   "attributes": [
+    "port",
+    "proto",
+    "stderr"
+   ],
+   "bases": [
+    "RuntimeError"
+   ],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "message"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "proto"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "port"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "stderr"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "ManagedProcess": {
+   "attributes": [
+    "argv",
+    "command",
+    "identity",
+    "netns",
+    "pid",
+    "returncode",
+    "started_at"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "keyword",
+       "name": "proc"
+      },
+      {
+       "default": false,
+       "kind": "keyword",
+       "name": "pidfd"
+      },
+      {
+       "default": false,
+       "kind": "keyword",
+       "name": "argv"
+      },
+      {
+       "default": false,
+       "kind": "keyword",
+       "name": "command"
+      },
+      {
+       "default": false,
+       "kind": "keyword",
+       "name": "netns"
+      },
+      {
+       "default": false,
+       "kind": "keyword",
+       "name": "identity"
+      },
+      {
+       "default": false,
+       "kind": "keyword",
+       "name": "started_at"
+      },
+      {
+       "default": false,
+       "kind": "keyword",
+       "name": "captures"
+      },
+      {
+       "default": false,
+       "kind": "keyword",
+       "name": "paths"
+      }
+     ],
+     "returns": "None"
+    },
+    "output": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "stream"
+      }
+     ],
+     "returns": "bytes"
+    },
+    "output_dropped": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "stream"
+      }
+     ],
+     "returns": "int"
+    },
+    "terminate": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "grace"
+      }
+     ],
+     "returns": "ProcessResult"
+    },
+    "wait": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "grace"
+      }
+     ],
+     "returns": "ProcessResult"
+    },
+    "wait_for_output": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "marker"
+      },
+      {
+       "default": false,
+       "kind": "keyword",
+       "name": "timeout"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "stream"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "MappedTime": {
+   "attributes": [
+    "model_config",
+    "time",
+    "uncertainty"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "NamespaceSandbox": {
+   "attributes": [
+    "controller",
+    "ext_iface",
+    "ext_netns",
+    "host",
+    "name",
+    "peer_iface"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "controller"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "name"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "ext_netns"
+      }
+     ],
+     "returns": "None"
+    },
+    "beacon": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "label"
+      }
+     ],
+     "returns": "Beacon"
+    },
+    "exec": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "command"
+      }
+     ],
+     "returns": "subprocess.CompletedProcess[bytes]"
+    },
+    "exec_argv": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "argv"
+      }
+     ],
+     "returns": "subprocess.CompletedProcess[bytes]"
+    },
+    "inject_packet": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "protocol"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "dst_port"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "dst_ip"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "src_ip"
+      }
+     ],
+     "returns": "None"
+    },
+    "run_process": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "argv"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "timeout"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "grace"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "check"
+      },
+      {
+       "default": true,
+       "kind": "var_keyword",
+       "name": "options"
+      }
+     ],
+     "returns": "ProcessResult"
+    },
+    "start_process": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "argv"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "identity"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "env"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "cwd"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "stdout"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "stderr"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "max_output_bytes"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "start_timeout"
+      }
+     ],
+     "returns": "ManagedProcess"
+    }
+   }
+  },
+  "NetnsController": {
+   "attributes": [
+    "use_nsenter"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "use_nsenter"
+      }
+     ],
+     "returns": "None"
+    },
+    "cleanup_all": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "None"
+    },
+    "create_gateway_topology": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "router_ns"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "server_ns"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "veth_host"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "veth_router_host"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "veth_router_server"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "veth_server"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "host_v4"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "router_host_v4"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "router_server_v4"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "server_v4"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "host_v6"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "router_host_v6"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "router_server_v6"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "server_v6"
+      }
+     ],
+     "returns": "None"
+    },
+    "create_namespace": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "name"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "host_ip"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "peer_ip"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "isolated_host"
+      }
+     ],
+     "returns": "AsyncIterator[NamespaceSandbox]"
+    },
+    "create_netns": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "name"
+      }
+     ],
+     "returns": "None"
+    },
+    "create_veth_pair": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "netns_name"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "veth_host"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "veth_peer"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "host_ip"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "peer_ip"
+      }
+     ],
+     "returns": "None"
+    },
+    "destroy_netns": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "name"
+      }
+     ],
+     "returns": "None"
+    },
+    "exec_prefix": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "name"
+      }
+     ],
+     "returns": "list[str]"
+    },
+    "namespace_identity": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "name"
+      }
+     ],
+     "returns": "NetnsIdentity | None"
+    },
+    "residual_resources": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "run_id"
+      }
+     ],
+     "returns": "list[str]"
+    },
+    "startup_sweep": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "Observation": {
+   "attributes": [
+    "canary",
+    "capture",
+    "on_wire",
+    "receipts",
+    "received",
+    "replies",
+    "reply_on_wire",
+    "requests",
+    "result",
+    "sent"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "contradictions": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "list[str]"
+    },
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    }
+   }
+  },
+  "PCAPAsserter": {
+   "attributes": [
+    "beacons",
+    "filter",
+    "iface",
+    "limits",
+    "netns",
+    "output",
+    "replace_default_filter",
+    "requested_filter",
+    "required_bytes",
+    "state"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "iface"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "filter"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "replace_default_filter"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "output"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "limits"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "netns"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "beacons"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "required_bytes"
+      }
+     ],
+     "returns": "None"
+    },
+    "expect": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "beacon"
+      }
+     ],
+     "returns": "None"
+    },
+    "mark": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "label"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "via"
+      }
+     ],
+     "returns": "Beacon"
+    },
+    "start": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "None"
+    },
+    "stop": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "list[Packet]"
+    },
+    "stop_report": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "CaptureReport"
+    }
+   }
+  },
+  "PacketClass": {
+   "attributes": [
+    "destination",
+    "destination_port",
+    "extension_headers",
+    "family",
+    "fragment",
+    "fragment_id",
+    "fragment_length",
+    "fragment_offset",
+    "gre_protocol",
+    "icmp_type",
+    "is_ip",
+    "kind",
+    "more_fragments",
+    "protocol",
+    "reason",
+    "source",
+    "source_port",
+    "tcp_flags",
+    "unparsed",
+    "vlan_ids"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    }
+   }
+  },
+  "PacketSpec": {
+   "attributes": [
+    "dst_ip",
+    "dst_port",
+    "protocol",
+    "src_ip",
+    "src_port",
+    "tcp_flags"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {
+    "validate_ip": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "cls"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "v"
+      }
+     ],
+     "returns": "str"
+    },
+    "validate_tcp_flags": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "cls"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "flags"
+      }
+     ],
+     "returns": "list[str]"
+    }
+   }
+  },
+  "PositiveControl": {
+   "attributes": [
+    "detail",
+    "model_config",
+    "name",
+    "passed"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "ProcessExitedError": {
+   "attributes": [
+    "result"
+   ],
+   "bases": [
+    "RuntimeError"
+   ],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "message"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "result"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "ProcessIdentity": {
+   "attributes": [
+    "capabilities",
+    "effective_groups",
+    "gid",
+    "groups",
+    "model_config",
+    "no_new_privileges",
+    "requested",
+    "uid"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "ProcessResult": {
+   "attributes": [
+    "argv",
+    "command",
+    "ended_at",
+    "identity",
+    "model_config",
+    "ok",
+    "output_complete",
+    "pid",
+    "returncode",
+    "started_at",
+    "stderr",
+    "stderr_dropped",
+    "stderr_path",
+    "stdout",
+    "stdout_dropped",
+    "stdout_path",
+    "termination"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {
+    "check": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "ProcessResult"
+    }
+   }
+  },
+  "ProcessStartError": {
+   "attributes": [
+    "reason",
+    "stderr"
+   ],
+   "bases": [
+    "RuntimeError"
+   ],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "message"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "reason"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "stderr"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "Receipt": {
+   "attributes": [
+    "data",
+    "destination",
+    "family",
+    "kind",
+    "model_config",
+    "monotonic",
+    "probe_id",
+    "response",
+    "seq",
+    "size",
+    "source",
+    "transport",
+    "wall"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "ReceiptLog": {
+   "attributes": [
+    "complete",
+    "model_config",
+    "problems",
+    "receipts"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {
+    "for_probe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "probe_id"
+      }
+     ],
+     "returns": "list[Receipt]"
+    },
+    "from_source": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "source"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "transport"
+      }
+     ],
+     "returns": "list[Receipt]"
+    },
+    "matching": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "result"
+      }
+     ],
+     "returns": "list[Receipt]"
+    }
+   }
+  },
+  "Receiver": {
+   "attributes": [
+    "address",
+    "bound",
+    "port",
+    "process",
+    "spec"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "spec"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "process"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "bound"
+      }
+     ],
+     "returns": null
+    },
+    "log": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "ReceiptLog"
+    },
+    "stop": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "ReceiptLog"
+    }
+   }
+  },
+  "ReceiverSpec": {
+   "attributes": [
+    "address",
+    "dns_a",
+    "dns_aaaa",
+    "dns_mode",
+    "dns_ttl",
+    "idle_timeout",
+    "kind",
+    "port",
+    "record_bytes",
+    "transports"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "plan": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "dict[str, Any]"
+    },
+    "start": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "sandbox"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "identity"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "python"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "ready_timeout"
+      }
+     ],
+     "returns": "Receiver"
+    }
+   }
+  },
+  "ReceiverStartError": {
+   "attributes": [
+    "result"
+   ],
+   "bases": [
+    "RuntimeError"
+   ],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "message"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "result"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "RuleEngine": {
+   "attributes": [
+    "trace_output",
+    "use_nsenter"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "use_nsenter"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "trace_output"
+      }
+     ],
+     "returns": "None"
+    },
+    "exec_prefix": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "name"
+      }
+     ],
+     "returns": "list[str]"
+    },
+    "flush": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "netns_name"
+      }
+     ],
+     "returns": "None"
+    },
+    "load": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "rules"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "netns_name"
+      }
+     ],
+     "returns": "None"
+    },
+    "validate": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "rules"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "RuleValidationError": {
+   "attributes": [
+    "errors"
+   ],
+   "bases": [
+    "Exception"
+   ],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "errors"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "RunningStream": {
+   "attributes": [
+    "process",
+    "stream",
+    "stream_id"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "stream"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "process"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "stream_id"
+      }
+     ],
+     "returns": "None"
+    },
+    "log": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "StreamLog"
+    },
+    "stop": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "StreamLog"
+    },
+    "wait": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "StreamLog"
+    }
+   }
+  },
+  "SenderClock": {
+   "attributes": [
+    "boot_id",
+    "boottime_after",
+    "boottime_before",
+    "bracketed",
+    "model_config",
+    "monotonic_after",
+    "monotonic_before"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "ShapeAbsence": {
+   "attributes": [
+    "absent",
+    "control",
+    "found",
+    "problems"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    }
+   }
+  },
+  "ShapeCheck": {
+   "attributes": [
+    "classes",
+    "classified",
+    "packets",
+    "problems",
+    "result"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    },
+    "require": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "ShapeCheck"
+    }
+   }
+  },
+  "ShapeSpec": {
+   "attributes": [
+    "flags",
+    "header",
+    "ip_protocol",
+    "model_config",
+    "name",
+    "only",
+    "overlapping",
+    "protocol"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    }
+   }
+  },
+  "Stimulus": {
+   "attributes": [
+    "connect_timeout",
+    "dns_qtype",
+    "dns_zone",
+    "family",
+    "host",
+    "icmp_socket",
+    "kind",
+    "port",
+    "reply_timeout",
+    "shape",
+    "source_port",
+    "transport"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "payload": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "probe_id"
+      }
+     ],
+     "returns": "bytes"
+    },
+    "plan": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "probe_id"
+      }
+     ],
+     "returns": "dict[str, Any]"
+    },
+    "run": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "sandbox"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "identity"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "python"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "timeout"
+      }
+     ],
+     "returns": "StimulusResult"
+    },
+    "with_reply": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "Stimulus"
+    }
+   }
+  },
+  "StimulusResult": {
+   "attributes": [
+    "answered",
+    "connected",
+    "destination",
+    "dns",
+    "ended_monotonic",
+    "errno",
+    "error",
+    "family",
+    "identity",
+    "kind",
+    "left_socket",
+    "mapped_address",
+    "model_config",
+    "outcome",
+    "packets_sent",
+    "payload",
+    "probe_id",
+    "reason",
+    "reply",
+    "reply_source",
+    "sent_at",
+    "sent_monotonic",
+    "shape",
+    "source",
+    "stage",
+    "transport"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    }
+   }
+  },
+  "StimulusStream": {
+   "attributes": [
+    "count",
+    "duration",
+    "max_in_flight",
+    "period",
+    "stimulus"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "agent_plan": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "tuple[str, str]"
+    },
+    "command": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "python"
+      }
+     ],
+     "returns": "tuple[list[str], str]"
+    },
+    "plan": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "stream_id"
+      }
+     ],
+     "returns": "dict[str, Any]"
+    },
+    "start": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "sandbox"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "identity"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "python"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "ready_timeout"
+      }
+     ],
+     "returns": "RunningStream"
+    }
+   }
+  },
+  "StreamAttempt": {
+   "attributes": [
+    "model_config",
+    "result",
+    "seq",
+    "started_boottime",
+    "started_monotonic"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "StreamLog": {
+   "attributes": [
+    "attempts",
+    "boot_id",
+    "complete",
+    "cut",
+    "ended",
+    "model_config",
+    "period",
+    "problems",
+    "started_boottime",
+    "started_monotonic",
+    "stream_id"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {
+    "attempt": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "seq"
+      }
+     ],
+     "returns": "StreamAttempt | None"
+    },
+    "parse": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "cls"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "output"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "stream_id"
+      },
+      {
+       "default": false,
+       "kind": "keyword",
+       "name": "final"
+      },
+      {
+       "default": false,
+       "kind": "keyword",
+       "name": "stream"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "identity"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "boot_id_after"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "machine_gone"
+      }
+     ],
+     "returns": "StreamLog"
+    }
+   }
+  },
+  "StreamStartError": {
+   "attributes": [
+    "result"
+   ],
+   "bases": [
+    "RuntimeError"
+   ],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "message"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "result"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "TestRequest": {
+   "attributes": [
+    "network",
+    "packets",
+    "rules",
+    "topology"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {
+    "validate_network": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "cls"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "value"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "info"
+      }
+     ],
+     "returns": "object"
+    }
+   }
+  },
+  "TopologyType": {
+   "attributes": [
+    "GATEWAY",
+    "SIMPLE"
+   ],
+   "bases": [
+    "str",
+    "Enum"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "TraceEvent": {
+   "attributes": [
+    "chain",
+    "ct_dport",
+    "ct_dst",
+    "ct_proto",
+    "ct_sport",
+    "ct_src",
+    "ct_state",
+    "family",
+    "hook",
+    "packet_dst_ip",
+    "packet_dst_port",
+    "packet_protocol",
+    "packet_role",
+    "packet_src_ip",
+    "packet_src_port",
+    "raw_message",
+    "rule_handle",
+    "rule_text",
+    "table",
+    "timestamp",
+    "trace_id",
+    "type",
+    "verdict"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "TraceHarvester": {
+   "attributes": [
+    "error",
+    "matched_trace_ids",
+    "seen_trace_ids",
+    "state",
+    "unparsed_other_lines",
+    "unparsed_samples",
+    "unparsed_trace_lines"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "None"
+    },
+    "aclose": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "HarvestState"
+    },
+    "arm_event_signal": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "predicate"
+      }
+     ],
+     "returns": "None"
+    },
+    "extend_deadline": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "seconds"
+      }
+     ],
+     "returns": "None"
+    },
+    "health_errors": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "list[str]"
+    },
+    "prove_ready": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "send"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "predicate"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "attempts"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "timeout"
+      }
+     ],
+     "returns": "TraceReadiness"
+    },
+    "start": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "netns_name"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "queue"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "use_nsenter"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "on_event"
+      }
+     ],
+     "returns": "None"
+    },
+    "stop": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "None"
+    },
+    "wait_for_event": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "bool"
+    },
+    "wait_ready": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "bool"
+    }
+   }
+  },
+  "Window": {
+   "attributes": [
+    "canary",
+    "canary_seen",
+    "capture",
+    "conclusive",
+    "observations",
+    "packets",
+    "vouched"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "contradictions": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "list[str]"
+    },
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    }
+   }
+  },
+  "__package__": {
+   "kind": "meta",
+   "package": true
+  },
+  "agents": {
+   "kind": "module"
+  },
+  "beacons": {
+   "kind": "module"
+  },
+  "check_shape": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "result"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "packets"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "link_type"
+    }
+   ],
+   "returns": "ShapeCheck"
+  },
+  "classify": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "packet"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "link_type"
+    }
+   ],
+   "returns": "PacketClass"
+  },
+  "collect_oracle_errors": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "events"
+    }
+   ],
+   "returns": "list[str]"
+  },
+  "correlate": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "stream"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "packets"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "receipts"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "capture"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "max_gap_periods"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "nat"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "clock"
+    }
+   ],
+   "returns": "Correlation"
+  },
+  "formats": {
+   "kind": "module"
+  },
+  "mac_address": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "interface"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "netns_name"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "use_nsenter"
+    }
+   ],
+   "returns": "str"
+  },
+  "observe": {
+   "async": true,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "sandbox"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "stimulus"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "identity"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "receiver"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "iface"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "netns"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "capture_filter"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "settle"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "python"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "canary"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "canary_identity"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "nat"
+    }
+   ],
+   "returns": "Observation"
+  },
+  "observe_window": {
+   "async": true,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "sandbox"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "stimuli"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "identity"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "receiver"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "iface"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "netns"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "capture_filter"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "settle"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "python"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "canary"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "canary_identity"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "nat"
+    }
+   ],
+   "returns": "Window"
+  },
+  "receivers": {
+   "kind": "module"
+  },
+  "reduce_verdicts": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "events"
+    }
+   ],
+   "returns": "list[str]"
+  },
+  "run_test_pipeline": {
+   "async": true,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "request"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "controller"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "queue"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "run"
+    }
+   ],
+   "returns": "list[TraceEvent]"
+  },
+  "run_test_pipeline_report": {
+   "async": true,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "request"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "controller"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "queue"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "run"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "timeout"
+    }
+   ],
+   "returns": "ExperimentReport"
+  },
+  "shape_absent": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "result"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "packets"
+    },
+    {
+     "default": false,
+     "kind": "keyword",
+     "name": "control"
+    },
+    {
+     "default": false,
+     "kind": "keyword",
+     "name": "capture"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "link_type"
+    }
+   ],
+   "returns": "ShapeAbsence"
+  },
+  "start_listener": {
+   "async": true,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "prefix"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "netns"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "proto"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "port"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "host"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "timeout"
+    }
+   ],
+   "returns": "ManagedProcess"
+  },
+  "stimuli": {
+   "kind": "module"
+  },
+  "streams": {
+   "kind": "module"
+  }
+ },
+ "nse.agents": {
+  "__package__": {
+   "kind": "meta",
+   "package": false
+  },
+  "write_agents": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "directory"
+    }
+   ],
+   "returns": "dict[str, Path]"
+  }
+ },
+ "nse.classifier": {
+  "Fragment": {
+   "kind": "value"
+  },
+  "LINKTYPE_ETHERNET": {
+   "kind": "reexport",
+   "target": "nse.formats.ip.LINKTYPE_ETHERNET"
+  },
+  "LINKTYPE_IPV4": {
+   "kind": "reexport",
+   "target": "nse.formats.ip.LINKTYPE_IPV4"
+  },
+  "LINKTYPE_IPV6": {
+   "kind": "reexport",
+   "target": "nse.formats.ip.LINKTYPE_IPV6"
+  },
+  "LINKTYPE_LINUX_SLL": {
+   "kind": "reexport",
+   "target": "nse.formats.ip.LINKTYPE_LINUX_SLL"
+  },
+  "LINKTYPE_LINUX_SLL2": {
+   "kind": "reexport",
+   "target": "nse.formats.ip.LINKTYPE_LINUX_SLL2"
+  },
+  "LINKTYPE_RAW": {
+   "kind": "reexport",
+   "target": "nse.formats.ip.LINKTYPE_RAW"
+  },
+  "PacketClass": {
+   "attributes": [
+    "destination",
+    "destination_port",
+    "extension_headers",
+    "family",
+    "fragment",
+    "fragment_id",
+    "fragment_length",
+    "fragment_offset",
+    "gre_protocol",
+    "icmp_type",
+    "is_ip",
+    "kind",
+    "more_fragments",
+    "protocol",
+    "reason",
+    "source",
+    "source_port",
+    "tcp_flags",
+    "unparsed",
+    "vlan_ids"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    }
+   }
+  },
+  "PacketKind": {
+   "kind": "value"
+  },
+  "ShapeAbsence": {
+   "attributes": [
+    "absent",
+    "control",
+    "found",
+    "problems"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    }
+   }
+  },
+  "ShapeCheck": {
+   "attributes": [
+    "classes",
+    "classified",
+    "packets",
+    "problems",
+    "result"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    },
+    "require": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "ShapeCheck"
+    }
+   }
+  },
+  "__package__": {
+   "kind": "meta",
+   "package": false
+  },
+  "check_shape": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "result"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "packets"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "link_type"
+    }
+   ],
+   "returns": "ShapeCheck"
+  },
+  "classify": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "packet"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "link_type"
+    }
+   ],
+   "returns": "PacketClass"
+  },
+  "fragments_overlap": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "classes"
+    }
+   ],
+   "returns": "bool"
+  },
+  "shape_absent": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "result"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "packets"
+    },
+    {
+     "default": false,
+     "kind": "keyword",
+     "name": "control"
+    },
+    {
+     "default": false,
+     "kind": "keyword",
+     "name": "capture"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "link_type"
+    }
+   ],
+   "returns": "ShapeAbsence"
+  }
+ },
+ "nse.core.beacons": {
+  "BeaconFrame": {
+   "attributes": [
+    "boot_id",
+    "boottime",
+    "follow_up",
+    "label",
+    "mac",
+    "monotonic",
+    "token"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {}
+  },
+  "CLOCKED_VERSION": {
+   "kind": "value"
+  },
+  "ETHERTYPE": {
+   "kind": "value"
+  },
+  "FILTER": {
+   "kind": "value"
+  },
+  "MAGIC": {
+   "kind": "value"
+  },
+  "MAX_LABEL_BYTES": {
+   "kind": "value"
+  },
+  "VERSION": {
+   "kind": "value"
+  },
+  "__package__": {
+   "kind": "meta",
+   "package": false
+  },
+  "agent_command": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "iface"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "label"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "python"
+    }
+   ],
+   "returns": "tuple[list[str], str]"
+  },
+  "agent_plan": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "iface"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "label"
+    }
+   ],
+   "returns": "tuple[str, str]"
+  },
+  "agent_report": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "output"
+    }
+   ],
+   "returns": "Beacon"
+  },
+  "clocked_frame": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "label"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "token"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "boot_id"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "monotonic_ns"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "boottime_ns"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "follow_up"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "source_mac"
+    }
+   ],
+   "returns": "bytes"
+  },
+  "decode": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "raw"
+    }
+   ],
+   "returns": "BeaconFrame | None"
+  },
+  "frame": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "label"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "token"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "source_mac"
+    }
+   ],
+   "returns": "bytes"
+  },
+  "parse": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "raw"
+    }
+   ],
+   "returns": "tuple[str, str] | None"
+  },
+  "send": {
+   "async": true,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "iface"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "netns"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "label"
+    }
+   ],
+   "returns": "Beacon"
+  },
+  "send_blocking": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "iface"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "netns"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "label"
+    }
+   ],
+   "returns": "Beacon"
+  }
+ },
+ "nse.formats": {
+  "__package__": {
+   "kind": "meta",
+   "package": true
+  }
+ },
+ "nse.formats.beacon": {
+  "BeaconFrame": {
+   "attributes": [
+    "boot_id",
+    "boottime",
+    "follow_up",
+    "label",
+    "mac",
+    "monotonic",
+    "token"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {}
+  },
+  "CLOCKED_VERSION": {
+   "kind": "value"
+  },
+  "ETHERTYPE": {
+   "kind": "value"
+  },
+  "FILTER": {
+   "kind": "value"
+  },
+  "HEADER": {
+   "kind": "value"
+  },
+  "MAGIC": {
+   "kind": "value"
+  },
+  "MAX_LABEL_BYTES": {
+   "kind": "value"
+  },
+  "MIN_FRAME": {
+   "kind": "value"
+  },
+  "TOKEN_BYTES": {
+   "kind": "value"
+  },
+  "VERSION": {
+   "kind": "value"
+  },
+  "__package__": {
+   "kind": "meta",
+   "package": false
+  },
+  "clocked_frame": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "label"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "token"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "boot_id"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "monotonic_ns"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "boottime_ns"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "follow_up"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "source_mac"
+    }
+   ],
+   "returns": "bytes"
+  },
+  "decode": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "raw"
+    }
+   ],
+   "returns": "BeaconFrame | None"
+  },
+  "frame": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "label"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "token"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "source_mac"
+    }
+   ],
+   "returns": "bytes"
+  },
+  "parse": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "raw"
+    }
+   ],
+   "returns": "tuple[str, str] | None"
+  }
+ },
+ "nse.formats.pcap": {
+  "FILE_HEADER": {
+   "kind": "value"
+  },
+  "PcapContents": {
+   "attributes": [
+    "error",
+    "link_type",
+    "nanosecond",
+    "path",
+    "records",
+    "snaplen"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {}
+  },
+  "PcapRecord": {
+   "attributes": [
+    "data",
+    "index",
+    "original_length",
+    "timestamp",
+    "truncated"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {}
+  },
+  "PcapScan": {
+   "attributes": [
+    "contents"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "path"
+      }
+     ],
+     "returns": "None"
+    },
+    "close": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "RECORD_HEADER": {
+   "kind": "value"
+  },
+  "__package__": {
+   "kind": "meta",
+   "package": false
+  },
+  "read": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "path"
+    }
+   ],
+   "returns": "PcapContents"
+  },
+  "write": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "path"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "records"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "link_type"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "snaplen"
+    }
+   ],
+   "returns": "None"
+  }
+ },
+ "nse.receivers": {
+  "Receiver": {
+   "attributes": [
+    "address",
+    "bound",
+    "port",
+    "process",
+    "spec"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "spec"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "process"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "bound"
+      }
+     ],
+     "returns": null
+    },
+    "log": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "ReceiptLog"
+    },
+    "stop": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "ReceiptLog"
+    }
+   }
+  },
+  "ReceiverSpec": {
+   "attributes": [
+    "address",
+    "dns_a",
+    "dns_aaaa",
+    "dns_mode",
+    "dns_ttl",
+    "idle_timeout",
+    "kind",
+    "port",
+    "record_bytes",
+    "transports"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "plan": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "dict[str, Any]"
+    },
+    "start": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "sandbox"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "identity"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "python"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "ready_timeout"
+      }
+     ],
+     "returns": "Receiver"
+    }
+   }
+  },
+  "ReceiverStartError": {
+   "attributes": [
+    "result"
+   ],
+   "bases": [
+    "RuntimeError"
+   ],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "message"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "result"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "__package__": {
+   "kind": "meta",
+   "package": false
+  },
+  "dns": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "address"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "port"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "a"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "aaaa"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "mode"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "ttl"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "transports"
+    }
+   ],
+   "returns": "ReceiverSpec"
+  },
+  "stun": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "address"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "port"
+    }
+   ],
+   "returns": "ReceiverSpec"
+  },
+  "tcp_echo": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "address"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "port"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "idle_timeout"
+    }
+   ],
+   "returns": "ReceiverSpec"
+  },
+  "udp_echo": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "address"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "port"
+    }
+   ],
+   "returns": "ReceiverSpec"
+  }
+ },
+ "nse.stimuli": {
+  "Observation": {
+   "attributes": [
+    "canary",
+    "capture",
+    "on_wire",
+    "receipts",
+    "received",
+    "replies",
+    "reply_on_wire",
+    "requests",
+    "result",
+    "sent"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "contradictions": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "list[str]"
+    },
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    }
+   }
+  },
+  "Stimulus": {
+   "attributes": [
+    "connect_timeout",
+    "dns_qtype",
+    "dns_zone",
+    "family",
+    "host",
+    "icmp_socket",
+    "kind",
+    "port",
+    "reply_timeout",
+    "shape",
+    "source_port",
+    "transport"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "payload": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "probe_id"
+      }
+     ],
+     "returns": "bytes"
+    },
+    "plan": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "probe_id"
+      }
+     ],
+     "returns": "dict[str, Any]"
+    },
+    "run": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "sandbox"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "identity"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "python"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "timeout"
+      }
+     ],
+     "returns": "StimulusResult"
+    },
+    "with_reply": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "Stimulus"
+    }
+   }
+  },
+  "Window": {
+   "attributes": [
+    "canary",
+    "canary_seen",
+    "capture",
+    "conclusive",
+    "observations",
+    "packets",
+    "vouched"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "contradictions": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "list[str]"
+    },
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    }
+   }
+  },
+  "__package__": {
+   "kind": "meta",
+   "package": false
+  },
+  "default_python": {
+   "async": false,
+   "kind": "function",
+   "params": [],
+   "returns": "str"
+  },
+  "dns_query": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "server"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "port"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "transport"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "qtype"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "zone"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "timeout"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "connect_timeout"
+    }
+   ],
+   "returns": "Stimulus"
+  },
+  "fragments": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "host"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "port"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "overlapping"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "only"
+    }
+   ],
+   "returns": "Stimulus"
+  },
+  "gre": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "host"
+    }
+   ],
+   "returns": "Stimulus"
+  },
+  "icmp_echo": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "host"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "timeout"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "socket"
+    }
+   ],
+   "returns": "Stimulus"
+  },
+  "ip_protocol": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "host"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "protocol"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "port"
+    }
+   ],
+   "returns": "Stimulus"
+  },
+  "ipv6_extension_header": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "host"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "port"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "header"
+    }
+   ],
+   "returns": "Stimulus"
+  },
+  "observe": {
+   "async": true,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "sandbox"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "stimulus"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "identity"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "receiver"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "iface"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "netns"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "capture_filter"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "settle"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "python"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "canary"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "canary_identity"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "nat"
+    }
+   ],
+   "returns": "Observation"
+  },
+  "observe_window": {
+   "async": true,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "sandbox"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "stimuli"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "identity"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "receiver"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "iface"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "netns"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "capture_filter"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "settle"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "python"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "canary"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "canary_identity"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "nat"
+    }
+   ],
+   "returns": "Window"
+  },
+  "quic_initial": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "host"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "port"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "timeout"
+    }
+   ],
+   "returns": "Stimulus"
+  },
+  "replies_in": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "result"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "packets"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "nat"
+    }
+   ],
+   "returns": "list[Any]"
+  },
+  "requests_in": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "result"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "packets"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "nat"
+    }
+   ],
+   "returns": "list[Any]"
+  },
+  "sctp": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "host"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "port"
+    }
+   ],
+   "returns": "Stimulus"
+  },
+  "stun_binding": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "host"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "port"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "timeout"
+    }
+   ],
+   "returns": "Stimulus"
+  },
+  "tcp_connect": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "host"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "port"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "timeout"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "source_port"
+    }
+   ],
+   "returns": "Stimulus"
+  },
+  "tcp_flags": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "host"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "port"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "flags"
+    }
+   ],
+   "returns": "Stimulus"
+  },
+  "tcp_round_trip": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "host"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "port"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "timeout"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "connect_timeout"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "source_port"
+    }
+   ],
+   "returns": "Stimulus"
+  },
+  "trace_matches": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "stimulus"
+    }
+   ],
+   "returns": "Callable[[TraceEvent], bool]"
+  },
+  "trace_ready": {
+   "async": true,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "harvester"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "sandbox"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "canary"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "identity"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "attempts"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "timeout"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "python"
+    }
+   ],
+   "returns": "TraceReadiness"
+  },
+  "udp": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "host"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "port"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "source_port"
+    }
+   ],
+   "returns": "Stimulus"
+  },
+  "udp_round_trip": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "host"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "port"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "timeout"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "source_port"
+    }
+   ],
+   "returns": "Stimulus"
+  }
+ },
+ "nse.streams": {
+  "RunningStream": {
+   "attributes": [
+    "process",
+    "stream",
+    "stream_id"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "stream"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "process"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "stream_id"
+      }
+     ],
+     "returns": "None"
+    },
+    "log": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "StreamLog"
+    },
+    "stop": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "StreamLog"
+    },
+    "wait": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "StreamLog"
+    }
+   }
+  },
+  "StimulusStream": {
+   "attributes": [
+    "count",
+    "duration",
+    "max_in_flight",
+    "period",
+    "stimulus"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "agent_plan": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "tuple[str, str]"
+    },
+    "command": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "python"
+      }
+     ],
+     "returns": "tuple[list[str], str]"
+    },
+    "plan": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "stream_id"
+      }
+     ],
+     "returns": "dict[str, Any]"
+    },
+    "start": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "sandbox"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "identity"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "python"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "ready_timeout"
+      }
+     ],
+     "returns": "RunningStream"
+    }
+   }
+  },
+  "StreamStartError": {
+   "attributes": [
+    "result"
+   ],
+   "bases": [
+    "RuntimeError"
+   ],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "message"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "result"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "__package__": {
+   "kind": "meta",
+   "package": false
+  },
+  "correlate": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "stream"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "packets"
+    },
+    {
+     "default": true,
+     "kind": "positional",
+     "name": "receipts"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "capture"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "max_gap_periods"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "nat"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "clock"
+    }
+   ],
+   "returns": "Correlation"
+  }
+ }
+}

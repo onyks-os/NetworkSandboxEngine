@@ -1,6 +1,6 @@
-"""The 2.1.2 API keeps working: every recorded name, method and parameter.
+"""The declared 3.0.0 API keeps working: every recorded name, method and parameter.
 
-``tests/data/api-2.1.2.json`` is the surface of the v2.1.2 tag, recorded with
+``tests/data/api-3.0.0.json`` is the declared surface of 3.0.0, recorded with
 ``scripts/api_surface.py dump``. The same checker runs against the installed
 wheel and sdist in ``scripts/check-dist.sh``. The tests at the bottom prove the
 checker would notice each kind of break, so a green result is not vacuous.
@@ -18,7 +18,7 @@ from types import ModuleType
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-SNAPSHOT = ROOT / "tests" / "data" / "api-2.1.2.json"
+SNAPSHOT = ROOT / "tests" / "data" / "api-3.0.0.json"
 
 
 def _load_checker() -> ModuleType:
@@ -36,25 +36,51 @@ def _load_checker() -> ModuleType:
 api = _load_checker()
 
 
-def test_the_checkout_keeps_the_2_1_2_api() -> None:
+def test_the_checkout_keeps_the_declared_api() -> None:
     old = json.loads(SNAPSHOT.read_text())
     assert api.compare(old, api.surface(ROOT)) == []
 
 
-def test_every_2_1_2_name_is_importable() -> None:
+def test_every_declared_name_is_importable() -> None:
     assert api.import_check(json.loads(SNAPSHOT.read_text())) == []
 
 
-def test_the_snapshot_covers_what_ttp_uses() -> None:
+def test_the_snapshot_covers_what_the_docs_and_ttp_need() -> None:
     old = json.loads(SNAPSHOT.read_text())
-    assert {"NetnsController", "PCAPAsserter"} <= set(old["nse"])
-    assert "start_mock_listener" in old["nse.core.mock_listener"]
-    assert "_get_mac_address" in old["nse.core.scapy_injector"]
+    assert {
+        "HarvestState",
+        "NetnsController",
+        "PCAPAsserter",
+        "PacketSpec",
+        "RuleEngine",
+        "TestRequest",
+        "TraceHarvester",
+        "beacons",
+        "mac_address",
+        "run_test_pipeline",
+        "start_listener",
+    } <= set(old["nse"])
+    assert {"agent_plan", "agent_report"} <= set(old["nse.core.beacons"])
     assert {"arm_event_signal", "wait_for_event", "aclose"} <= set(
-        old["nse.core.trace_harvester"]["TraceHarvester"]["methods"]
+        old["nse"]["TraceHarvester"]["methods"]
     )
-    sandbox = old["nse.core.netns_controller"]["NamespaceSandbox"]
-    assert {"name", "ext_iface", "peer_iface"} <= set(sandbox["attributes"])
+    sandbox = old["nse"]["NamespaceSandbox"]
+    assert {"name", "ext_iface", "ext_netns", "peer_iface"} <= set(sandbox["attributes"])
+
+
+def test_every_name_the_package_exports_is_recorded() -> None:
+    import nse
+
+    old = json.loads(SNAPSHOT.read_text())
+    assert set(nse.__all__) - {"__version__"} == set(old["nse"]) - {"__package__"}
+
+
+def test_the_declared_surface_follows_all_and_resolves_re_exports() -> None:
+    surface = api.declared(api.surface(ROOT))
+    assert set(surface) == set(api.DECLARED)
+    assert surface["nse"]["stimuli"] == {"kind": "module"}
+    assert surface["nse"]["RuleEngine"]["kind"] == "class"
+    assert "enter_netns" not in surface["nse.core.beacons"]  # imported, not in __all__
 
 
 def test_main_reports_problems_through_the_exit_code(capsys: pytest.CaptureFixture[str]) -> None:

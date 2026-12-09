@@ -37,7 +37,7 @@ from nse.core.rule_engine import (
     _parse_nft_errors,
     _temp_rules_file,
 )
-from nse.core.scapy_injector import _build_scapy_script, _get_mac_address
+from nse.core.scapy_injector import _build_scapy_script, mac_address
 from nse.core.utils import is_in_container
 from nse.models.test_request import PacketSpec
 
@@ -351,33 +351,33 @@ def test_controller_autodetects_container_mode() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_get_mac_address_parses_ip_output() -> None:
+def test_mac_address_parses_ip_output() -> None:
     out = MagicMock(
         stdout="3: veth0: <UP> mtu 1500 link/ether aa:bb:cc:dd:ee:ff brd ff:ff:ff:ff:ff:ff"
     )
     with patch("subprocess.run", return_value=out):
-        assert _get_mac_address("veth0") == "aa:bb:cc:dd:ee:ff"
+        assert mac_address("veth0") == "aa:bb:cc:dd:ee:ff"
 
 
-def test_get_mac_address_raises_when_absent() -> None:
+def test_mac_address_raises_when_absent() -> None:
     with (
         patch("subprocess.run", return_value=MagicMock(stdout="3: veth0: <UP>")),
         pytest.raises(RuntimeError, match="Could not parse MAC"),
     ):
-        _get_mac_address("veth0")
+        mac_address("veth0")
 
 
-def test_get_mac_address_enters_the_namespace_when_asked() -> None:
+def test_mac_address_enters_the_namespace_when_asked() -> None:
     out = MagicMock(stdout="link/ether aa:bb:cc:dd:ee:ff")
     with patch("subprocess.run", return_value=out) as run:
-        _get_mac_address("veth0", netns_name="nse_x")
+        mac_address("veth0", netns_name="nse_x")
     assert run.call_args[0][0][:4] == [resolve("ip"), "netns", "exec", "nse_x"]
 
 
-def test_get_mac_address_uses_nsenter_in_containers() -> None:
+def test_mac_address_uses_nsenter_in_containers() -> None:
     out = MagicMock(stdout="link/ether aa:bb:cc:dd:ee:ff")
     with patch("subprocess.run", return_value=out) as run:
-        _get_mac_address("veth0", netns_name="nse_x", use_nsenter=True)
+        mac_address("veth0", netns_name="nse_x", use_nsenter=True)
     assert run.call_args[0][0][0] == resolve("nsenter")
 
 
@@ -612,7 +612,7 @@ def test_injector_detects_the_outgoing_direction() -> None:
 
     spec = PacketSpec(protocol="tcp", src_ip="10.0.0.2", dst_ip="10.0.0.1", dst_port=80)
     with (
-        patch("nse.core.scapy_injector._get_mac_address", return_value="aa:bb:cc:dd:ee:ff"),
+        patch("nse.core.scapy_injector.mac_address", return_value="aa:bb:cc:dd:ee:ff"),
         patch("subprocess.run", return_value=MagicMock(returncode=0, stdout="", stderr="")) as run,
     ):
         ScapyInjector().inject(spec, "nse_x", "vhr-x", "veth-nse")
@@ -625,7 +625,7 @@ def test_injector_raises_when_the_outgoing_script_fails() -> None:
     spec = PacketSpec(protocol="tcp", src_ip="10.0.0.2", dst_ip="10.0.0.1", dst_port=80)
     failed = MagicMock(returncode=1, stdout="", stderr="no such device")
     with (
-        patch("nse.core.scapy_injector._get_mac_address", return_value="aa:bb:cc:dd:ee:ff"),
+        patch("nse.core.scapy_injector.mac_address", return_value="aa:bb:cc:dd:ee:ff"),
         patch("subprocess.run", return_value=failed),
         pytest.raises(RuntimeError, match="no such device"),
     ):
@@ -638,7 +638,7 @@ def test_injector_reports_a_missing_interface_clearly() -> None:
     spec = PacketSpec(protocol="tcp", dst_port=80)
     with (
         patch(
-            "nse.core.scapy_injector._get_mac_address",
+            "nse.core.scapy_injector.mac_address",
             side_effect=subprocess.CalledProcessError(1, "ip"),
         ),
         pytest.raises(RuntimeError, match="Failed to retrieve MAC addresses"),
@@ -661,7 +661,7 @@ def test_injector_looks_up_the_host_mac_in_the_given_namespace() -> None:
         return "aa:bb:cc:dd:ee:ff"
 
     with (
-        patch("nse.core.scapy_injector._get_mac_address", side_effect=fake_mac),
+        patch("nse.core.scapy_injector.mac_address", side_effect=fake_mac),
         patch.object(ScapyInjector, "_inject_in_netns"),
     ):
         ScapyInjector().inject(spec, "nsr_abc", "vrh-abc", "veth-nse", host_netns="nsr_abc")
@@ -677,7 +677,7 @@ def test_injector_sends_from_the_host_namespace_when_it_is_not_nses() -> None:
     macs = {"vhr-abc": "aa:aa:aa:aa:aa:aa", "vrh-abc": "bb:bb:bb:bb:bb:bb"}
     with (
         patch(
-            "nse.core.scapy_injector._get_mac_address",
+            "nse.core.scapy_injector.mac_address",
             side_effect=lambda iface, *_args, **_kw: macs[iface],
         ),
         patch("scapy.all.sendp") as sendp,
@@ -696,7 +696,7 @@ def test_injector_sends_ipv6_in_process() -> None:
 
     spec = PacketSpec(protocol="icmp", src_ip="fd00::1", dst_ip="fd00::2")
     with (
-        patch("nse.core.scapy_injector._get_mac_address", return_value="aa:bb:cc:dd:ee:ff"),
+        patch("nse.core.scapy_injector.mac_address", return_value="aa:bb:cc:dd:ee:ff"),
         patch("scapy.all.sendp") as sendp,
     ):
         ScapyInjector().inject(spec, "nse_x", "vhr-x", "veth-nse")
@@ -708,7 +708,7 @@ def test_injector_wraps_scapy_failures() -> None:
 
     spec = PacketSpec(protocol="tcp", dst_port=80)
     with (
-        patch("nse.core.scapy_injector._get_mac_address", return_value="aa:bb:cc:dd:ee:ff"),
+        patch("nse.core.scapy_injector.mac_address", return_value="aa:bb:cc:dd:ee:ff"),
         patch("scapy.all.sendp", side_effect=OSError("interface down")),
         pytest.raises(RuntimeError, match="Packet injection failed"),
     ):

@@ -58,8 +58,8 @@ class ScapyInjector:
 
         try:
             host_ns = host_netns
-            host_mac = _get_mac_address(veth_host, host_ns, self.use_nsenter)
-            peer_mac = _get_mac_address(veth_peer, netns_name, self.use_nsenter)
+            host_mac = mac_address(veth_host, host_ns, self.use_nsenter)
+            peer_mac = mac_address(veth_peer, netns_name, self.use_nsenter)
         except Exception as exc:
             logger.error("Failed to retrieve MAC addresses: %s", exc)
             raise RuntimeError(f"Failed to retrieve MAC addresses: {exc}") from exc
@@ -168,13 +168,11 @@ class ScapyInjector:
 
 
 # ---------------------------------------------------------------------------
-# Internal helpers
+# Helpers
 # ---------------------------------------------------------------------------
 
 
-def _get_mac_address(
-    interface: str, netns_name: str | None = None, use_nsenter: bool = False
-) -> str:
+def mac_address(interface: str, netns_name: str | None = None, use_nsenter: bool = False) -> str:
     """Retrieve the MAC address of a network interface (optionally in a netns)."""
     import re
 
@@ -193,6 +191,10 @@ def _get_mac_address(
             f"Could not parse MAC address for interface {interface} from: {result.stdout}"
         )
     return m.group(1)
+
+
+# The 2.x name; removed with the rest of the 2.1.2 surface (#60).
+_get_mac_address = mac_address
 
 
 def _build_scapy_script(spec: PacketSpec, interface: str, src_mac: str, dst_mac: str) -> str:
