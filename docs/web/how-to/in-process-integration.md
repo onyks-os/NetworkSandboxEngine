@@ -11,9 +11,7 @@ cannot express.
 ```python
 import asyncio
 
-from nse.core.netns_controller import NetnsController
-from nse.core.pipeline import run_test_pipeline
-from nse.models.test_request import PacketSpec, TestRequest
+from nse import NetnsController, PacketSpec, TestRequest, run_test_pipeline
 
 RULES = """
 table ip filter {
@@ -51,7 +49,7 @@ asyncio.run(main())
     observed, i.e. when the kernel trace was not actually being read. If you skip
     that check and go straight to counting verdicts, an empty list looks exactly
     like "the firewall dropped everything" — which is the bug this whole design
-    exists to prevent. Reuse `nse.cli.runner.collect_oracle_errors` if you like.
+    exists to prevent. Reuse `nse.collect_oracle_errors` if you like.
 
 ---
 
@@ -60,7 +58,7 @@ asyncio.run(main())
 Rather than filtering events by hand, reuse the runner's logic:
 
 ```python
-from nse.cli.runner import collect_oracle_errors, reduce_verdicts
+from nse import collect_oracle_errors, reduce_verdicts
 
 errors = collect_oracle_errors(events)
 assert not errors, errors
@@ -81,7 +79,7 @@ Instead of the event list it returns an `ExperimentReport`, from which a CI
 artifact alone is enough to reconstruct the run:
 
 ```python
-from nse.core.pipeline import run_test_pipeline_report
+from nse import run_test_pipeline_report
 
 report = await run_test_pipeline_report(request, controller=controller, timeout=60)
 
@@ -119,7 +117,7 @@ afterwards. `attach()` returns a copy, hashes the files the captures wrote into
 `report.artifacts`, and lets them count towards `measurement_valid`:
 
 ```python
-from nse.models.experiment_report import PositiveControl
+from nse import PositiveControl
 
 report = report.attach(
     captures=[await asserter.stop_report()],
@@ -137,10 +135,14 @@ import os
 
 import pytest
 
-from nse.cli.runner import collect_oracle_errors, reduce_verdicts
-from nse.core.netns_controller import NetnsController
-from nse.core.pipeline import run_test_pipeline
-from nse.models.test_request import PacketSpec, TestRequest
+from nse import (
+    NetnsController,
+    PacketSpec,
+    TestRequest,
+    collect_oracle_errors,
+    reduce_verdicts,
+    run_test_pipeline,
+)
 
 pytestmark = [
     pytest.mark.asyncio,

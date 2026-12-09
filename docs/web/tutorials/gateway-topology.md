@@ -50,8 +50,7 @@ tests:
 ## Programmatic Gateway Usage
 
 ```python
-from nse.models.test_request import TestRequest, TopologyType, PacketSpec
-from nse.core.pipeline import run_test_pipeline
+from nse import PacketSpec, TestRequest, TopologyType, run_test_pipeline
 
 request = TestRequest(
     topology=TopologyType.GATEWAY,

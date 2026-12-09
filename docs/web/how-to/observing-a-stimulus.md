@@ -22,8 +22,7 @@ never read it as `False`: `assert not seen.on_wire` passes on `None`, so assert
 ## A worked example: blocked, and provably so
 
 ```python
-from nse import NetnsController, ProcessIdentity, receivers, stimuli
-from nse.core.rule_engine import RuleEngine
+from nse import NetnsController, ProcessIdentity, RuleEngine, receivers, stimuli
 
 DROP_NOBODY = """
 table inet egress {

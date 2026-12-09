@@ -20,8 +20,7 @@ The test proves both halves: the rule stops that user, and spares another user.
 ```python
 import errno
 
-from nse import NetnsController, ProcessIdentity, stimuli
-from nse.core.rule_engine import RuleEngine
+from nse import NetnsController, ProcessIdentity, RuleEngine, stimuli
 
 RULES = """
 table inet egress {

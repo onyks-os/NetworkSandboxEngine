@@ -36,8 +36,7 @@ import socket
 import sys
 from pathlib import Path
 
-from nse import CaptureLimits, NetnsController, PCAPAsserter, ProcessIdentity
-from nse.core.rule_engine import RuleEngine
+from nse import CaptureLimits, NetnsController, PCAPAsserter, ProcessIdentity, RuleEngine
 
 HOST = "10.0.1.1"  # the host end of the veth link
 SANDBOX = "10.0.1.2"  # the server, inside the namespace

@@ -12,7 +12,7 @@ ever appears in the trace.
 ## Turning it on
 
 ```python
-from nse.core.rule_engine import RuleEngine
+from nse import RuleEngine
 
 RuleEngine(trace_output=True).load(rules, ns.name)
 ```
@@ -51,9 +51,7 @@ background traffic does not count as proof:
 ```python
 import asyncio
 
-from nse import ProcessIdentity, stimuli
-from nse.core.rule_engine import RuleEngine
-from nse.core.trace_harvester import TraceHarvester
+from nse import ProcessIdentity, RuleEngine, TraceHarvester, stimuli
 
 DROP_NOBODY = """
 table inet egress {
