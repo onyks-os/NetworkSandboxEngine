@@ -33,6 +33,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   which returns once the listener has confirmed its bind and raises
   `ListenerStartError` otherwise.
 
+### Migration from 2.x
+
+3.0.0 promises only the names above. Imports from `nse.core`, `nse.cli` and
+`nse.models` resolve today but may change in any release. The table maps every
+name of the 2.1.2 snapshot that left the public API.
+
+| 2.x import | 3.0.0 |
+| --- | --- |
+| `nse.cli.runner`: `NetnsController`, `PacketSpec`, `TestRequest`, `TopologyType`, `TraceEvent`, `collect_oracle_errors`, `reduce_verdicts`, `run_test_pipeline` | `from nse import ...` |
+| `nse.cli.runner`: `CaseOutcome`, `SuiteConfigError`, `SuiteOutcome`, `build_case`, `check_cli_dependencies`, `evaluate_case`, `load_suite`, `main`, `run_suite` | internal; run suites with the `nse-runner` command |
+| `nse.core.mock_listener.start_mock_listener` | removed; `nse.start_listener` |
+| `nse.core.mock_listener`: `main`, `run_tcp_server`, `run_udp_server` | internal |
+| `nse.core.naming`: `NETNS_SWEEP_PREFIXES`, `NamespaceNames`, `VETH_SWEEP_PREFIXES`, `derive_names` | internal |
+| `nse.core.netns_controller`: `NamespaceSandbox`, `NetnsController` | `from nse import ...` |
+| `nse.core.netns_controller`: `NETNS_SWEEP_PREFIXES`, `TestRun`, `VETH_SWEEP_PREFIXES`, `is_in_container` | internal |
+| `nse.core.paths`: `BinaryNotFoundError`, `TRUSTED_DIRS`, `UnsafeBinaryError`, `clear_cache`, `resolve`, `resolve_optional` | internal |
+| `nse.core.pipeline`: `NetnsController`, `PacketSpec`, `RuleEngine`, `RuleValidationError`, `TestRequest`, `TopologyType`, `TraceEvent`, `TraceHarvester`, `run_test_pipeline` | `from nse import ...` |
+| `nse.core.pipeline`: `ScapyInjector`, `TestRun`, `derive_names`, `parse_conntrack_line`, `read_conntrack_table`, `start_mock_listener` | internal (`start_mock_listener` removed, see above) |
+| `nse.core.rule_engine`: `RuleEngine`, `RuleValidationError` | `from nse import ...` |
+| `nse.core.rule_engine.NftError` | internal |
+| `nse.core.scapy_injector._get_mac_address` | `nse.mac_address`; the old name goes in 3.0.0 |
+| `nse.core.scapy_injector.ScapyInjector` | internal |
+| `nse.core.sniffer.PCAPAsserter` | `nse.PCAPAsserter` |
+| `nse.core.sniffer`: `DEFAULT_FILTER`, `ND_TYPE_MAX`, `ND_TYPE_MIN` | internal |
+| `nse.core.trace_harvester`: `HarvestState`, `TraceHarvester` | `from nse import ...` |
+| `nse.core.utils.is_in_container` | internal |
+| `nse.models.test_request`: `PacketSpec`, `TestRequest`, `TopologyType` | `from nse import ...` |
+| `nse.models.trace_event.TraceEvent` | `nse.TraceEvent` |
+| `nse.models.trace_event`: `TestStatus`, `TestStatusResponse` | internal |
+| `logger` and `resolve`, re-exported by several `nse.core` modules | internal |
+
 ---
 
 ## [2.9.0] - 2026-12-03
