@@ -3445,6 +3445,9 @@
    ],
    "returns": "ExperimentReport"
   },
+  "seeded_faults": {
+   "kind": "module"
+  },
   "shape_absent": {
    "async": false,
    "kind": "function",
@@ -4496,6 +4499,121 @@
     }
    ],
    "returns": "ReceiverSpec"
+  }
+ },
+ "nse.seeded_faults": {
+  "Fault": {
+   "attributes": [
+    "change",
+    "leak",
+    "name",
+    "target"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {}
+  },
+  "FaultNotApplied": {
+   "attributes": [],
+   "bases": [
+    "Exception"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "Outcome": {
+   "kind": "value"
+  },
+  "SeededReport": {
+   "attributes": [
+    "detected",
+    "false_alarms",
+    "passed",
+    "planted",
+    "results"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    }
+   }
+  },
+  "SeededResult": {
+   "attributes": [
+    "detail",
+    "fault",
+    "outcome"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    }
+   }
+  },
+  "__package__": {
+   "kind": "meta",
+   "package": false
+  },
+  "plant": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "fault"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "ruleset"
+    }
+   ],
+   "returns": "str"
+  },
+  "run": {
+   "async": true,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "faults"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "ruleset"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "oracle"
+    }
+   ],
+   "returns": "SeededReport"
   }
  },
  "nse.stimuli": {

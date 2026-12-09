@@ -6,7 +6,7 @@
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
 
-from . import agents, formats, receivers, stimuli, streams
+from . import agents, formats, receivers, seeded_faults, stimuli, streams
 from .classifier import PacketClass, ShapeAbsence, ShapeCheck, check_shape, classify, shape_absent
 from .core import beacons
 from .core.mock_listener import ListenerStartError, start_listener
@@ -114,6 +114,7 @@ __all__ = [
     "reduce_verdicts",
     "run_test_pipeline",
     "run_test_pipeline_report",
+    "seeded_faults",
     "shape_absent",
     "start_listener",
     "stimuli",

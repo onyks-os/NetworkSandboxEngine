@@ -160,6 +160,18 @@ See [controlled receivers](../how-to/receivers.md).
 
 ---
 
+## Seeded Faults
+
+Break a ruleset on purpose and require the oracle to notice: each fault proves
+it applied before its verdict counts. NSE ships no faults.
+
+::: nse.seeded_faults
+    options:
+      show_root_heading: true
+      show_source: true
+
+---
+
 ## Rule Engine
 
 ::: nse.core.rule_engine
