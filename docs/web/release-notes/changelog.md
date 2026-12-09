@@ -53,7 +53,7 @@ name of the 2.1.2 snapshot that left the public API.
 | `nse.core.pipeline`: `ScapyInjector`, `TestRun`, `derive_names`, `parse_conntrack_line`, `read_conntrack_table`, `start_mock_listener` | internal (`start_mock_listener` removed, see above) |
 | `nse.core.rule_engine`: `RuleEngine`, `RuleValidationError` | `from nse import ...` |
 | `nse.core.rule_engine.NftError` | internal |
-| `nse.core.scapy_injector._get_mac_address` | `nse.mac_address`; the old name goes in 3.0.0 |
+| `nse.core.scapy_injector._get_mac_address` | `nse.mac_address` |
 | `nse.core.scapy_injector.ScapyInjector` | internal |
 | `nse.core.sniffer.PCAPAsserter` | `nse.PCAPAsserter` |
 | `nse.core.sniffer`: `DEFAULT_FILTER`, `ND_TYPE_MAX`, `ND_TYPE_MIN` | internal |
