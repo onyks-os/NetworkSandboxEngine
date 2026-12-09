@@ -1,0 +1,88 @@
+name: VM
+
+# nse.vm against a real Debian guest under KVM: boot, guest-agent control, a
+# capture outside the guest bracketed by beacons, suspend, network swap,
+# reboot. The image is pinned and checked against Debian's SHA512SUMS. Not a
+# required check; it runs when nse/vm.py or its tests change, and weekly.
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - .github/workflows/vm.yml
+      - nse/vm.py
+      - nse/core/beacons.py
+      - nse/_agents/beacon.py
+      - nse/models/capture_report.py
+      - nse/models/_pcap_report.py
+      - nse/models/clock.py
+      - tests/test_vm_integration.py
+  schedule:
+    - cron: "29 4 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vm-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_URL: https://cloud.debian.org/images/cloud/trixie/20261103-2651
+
+jobs:
+  guest:
+    name: Debian guest under KVM
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+
+    - name: Enable KVM for the runner user
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+          | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+        ls -l /dev/kvm
+
+    - name: Install QEMU and fetch the Debian cloud image
+      env:
+        BASE: ${{ runner.temp }}/vm-base
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils genisoimage
+        mkdir -p "$BASE"
+        curl --retry 3 --retry-delay 2 -fsSL "$IMAGE_URL/SHA512SUMS" -o "$BASE/SHA512SUMS"
+        curl --retry 3 --retry-delay 2 -fsSL "$IMAGE_URL/debian-13-genericcloud-amd64-20261103-2651.qcow2" \
+          -o "$BASE/debian-13-genericcloud-amd64-20261103-2651.qcow2"
+
+    - name: Install NSE
+      run: python -m pip install -e ".[dev,vm]"
+
+    - name: Run the guest
+      env:
+        NSE_VM_IMAGE: ${{ runner.temp }}/vm-base/debian-13-genericcloud-amd64-20261103-2651.qcow2
+        NSE_VM_CHECKSUMS: ${{ runner.temp }}/vm-base/SHA512SUMS
+        NSE_VM_REQUIRE: "1"
+      run: |
+        uname -r; qemu-system-x86_64 --version | head -1
+        python -m pytest tests/test_vm_integration.py -v -rs --basetemp="$RUNNER_TEMP/vm-run"
+
+    - name: Keep the guest's logs
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: vm-logs
+        path: |
+          ${{ runner.temp }}/vm-run/**/*.log
+        if-no-files-found: ignore

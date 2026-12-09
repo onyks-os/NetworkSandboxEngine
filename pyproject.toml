@@ -36,6 +36,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# No Python dependency: QEMU, KVM, qemu-img and genisoimage or xorriso come from
+# the system. The extra names the requirement; `import nse.vm` works without it.
+vm = []
 cli = [
     "pyyaml>=6.0",
 ]

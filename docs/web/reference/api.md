@@ -172,6 +172,19 @@ it applied before its verdict counts. NSE ships no faults.
 
 ---
 
+## VM
+
+QEMU guests controlled off the network under test, captured outside the guest.
+Install with `pip install 'network-sandbox-engine[vm]'`; QEMU and KVM come from
+the system.
+
+::: nse.vm
+    options:
+      show_root_heading: true
+      show_source: true
+
+---
+
 ## Rule Engine
 
 ::: nse.core.rule_engine
