@@ -26,6 +26,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   comments on one issue. Before a release it must be green on the release
   commit.
 
+### Removed
+
+- `nse.core.mock_listener.start_mock_listener()`. It waited a fixed 150 ms and
+  could not tell a failed bind from a working one. Use `nse.start_listener()`,
+  which returns once the listener has confirmed its bind and raises
+  `ListenerStartError` otherwise.
+
 ---
 
 ## [2.9.0] - 2026-12-03

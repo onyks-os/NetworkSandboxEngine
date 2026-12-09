@@ -17,7 +17,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from nse.core.mock_listener import start_mock_listener
 from nse.core.netns_controller import NetnsController
 from nse.core.paths import resolve
 from nse.core.pipeline import parse_conntrack_line
@@ -340,26 +339,6 @@ def test_create_gateway_topology(mock_run: MagicMock, resource_kernel: None) -> 
         "-w",
         "net.ipv4.ip_forward=1",
     ] in calls
-
-
-# ===========================================================================
-# 8. Mock Listener Spawning
-# ===========================================================================
-
-
-@patch("subprocess.Popen")
-def test_start_mock_listener(mock_popen: MagicMock) -> None:
-    mock_popen.return_value = MagicMock()
-
-    start_mock_listener("nse_server_t1", "tcp", 80, "::")
-
-    assert mock_popen.called
-    cmd_args = mock_popen.call_args[0][0]
-    assert cmd_args[:4] == [resolve("ip"), "netns", "exec", "nse_server_t1"]
-    assert "--proto" in cmd_args
-    assert "tcp" in cmd_args
-    assert "--port" in cmd_args
-    assert "80" in cmd_args
 
 
 # ===========================================================================

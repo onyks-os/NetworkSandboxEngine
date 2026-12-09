@@ -12,13 +12,11 @@ import argparse
 import asyncio
 import logging
 import socket
-import subprocess
 import sys
 import threading
 import time
 from collections.abc import Sequence
 
-from nse.core.paths import resolve
 from nse.core.process import ManagedProcess, NetnsIdentity, ProcessExitedError, spawn_process
 
 logger = logging.getLogger("nse.core.mock_listener")
@@ -84,48 +82,6 @@ def run_udp_server(host: str, port: int) -> None:
             break
         except OSError:
             time.sleep(0.1)
-
-
-def start_mock_listener(
-    netns_name: str,
-    proto: str,
-    port: int,
-    host: str = "::",
-    use_nsenter: bool = False,
-) -> subprocess.Popen[str]:
-    """Spawn a mock listener inside the namespace in a background process.
-
-    Kept for existing callers. It only waits a fixed 150 ms and cannot tell a
-    bind failure from success; :func:`start_listener` confirms the bind and
-    manages the process, and is what the pipeline uses.
-    """
-    cmd = []
-    if use_nsenter:
-        cmd += [resolve("nsenter"), f"--net=/var/run/netns/{netns_name}", "--"]
-    else:
-        cmd += [resolve("ip"), "netns", "exec", netns_name]
-    cmd += [
-        sys.executable,
-        "-u",
-        "-m",
-        "nse.core.mock_listener",
-        "--proto",
-        proto.lower(),
-        "--port",
-        str(port),
-        "--host",
-        host,
-    ]
-    logger.info("Spawning listener inside %s: %s", netns_name, " ".join(cmd))
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    # Give a tiny slice for the listener to bind and print the starting message
-    time.sleep(0.15)
-    return proc
 
 
 #: Printed by the listener once its socket is bound; the readiness confirmation.
