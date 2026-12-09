@@ -508,6 +508,74 @@ twice. The files attached to GitHub releases are not counted here. They exist
 for verification, and every one of them has been fetched once or twice, by
 automation as far as the counts can tell.
 
+## AI policy
+
+Most of NSE is written by AI coding agents, under the direction of one
+maintainer. This section says how, so that you can weigh the project
+accordingly.
+
+**Who writes what.**
+
+* **Code, tests, documentation, CI workflows, commit messages, issues and pull
+  requests are written by AI coding agents.** That has mostly been Claude Code,
+  with Anthropic's Claude Opus models; OpenAI Codex did part of the 2.2.0 work,
+  and GitHub Copilot Autofix fixed one code-scanning alert.
+* **The maintainer decides.** They choose and order the work (as issues), set
+  the rules below, review the results and decide every release. Dependabot
+  opens the dependency updates; it is automation, not AI.
+
+**How it is marked.**
+
+* AI-written commits carry a `Co-Authored-By:` trailer naming the model or tool.
+  On `main`, on 2026-12-09:
+
+  | Trailer | Commits |
+  | :--- | ---: |
+  | Claude | 50 of 68 |
+  | Copilot Autofix | 1 |
+  | Dependabot | 9 |
+  | None | 8 |
+
+  The 8 without a trailer predate the convention (2026-06-21 to 2026-09-11)
+  and say nothing either way.
+* Pull requests, issues and comments written by an agent end with "Generated
+  with Claude Code".
+* Commits are made under the maintainer's account with a DCO `Signed-off-by:`,
+  so the maintainer answers for every one of them.
+
+**The rules agents work under.**
+
+* **The same gates as any code.** Nothing merges without green CI: lint, strict
+  type checks, import boundaries, unit tests with a 90% coverage floor,
+  privileged integration tests, a job that proves a blind oracle fails the
+  suite, the installed wheel and sdist checked against the declared API,
+  CodeQL and dependency review. A nightly canary also runs the zero-leak suite
+  of the known consumer (TransparentTorProxy) against `main`.
+* **Thresholds and verdicts stay where they are.** A threshold is never lowered
+  to make CI pass; lowering one is the maintainer's decision, as the coverage
+  floor's move from 98% to 90% in 2.9.0 was. A verdict changes only as an
+  issue asks. A change to a verdict path is marked as needing review by a
+  model from another family before it merges.
+* **Claims come with evidence.** A claim of a result is posted with the
+  measured number and the command that produced it. Invariants are taken from
+  the documentation and past bugs before the code is read. "Inconclusive" is
+  never reported as "clean".
+* **Work stays small.** One small pull request per issue, squash-merged.
+  Generated files go to a git-ignored folder or to tmpfs and are deleted.
+* **Agents stop and ask before:**
+  * a release or a tag (tags are signed, and made only at the maintainer's
+    explicit request);
+  * lowering a threshold;
+  * adding a runtime dependency;
+  * changing a verdict beyond what an issue asks;
+  * making a non-blocking CI job blocking.
+* **Agents do not touch other repositories.** A bug found through the consumer
+  is reported and labelled `found-by:consumer`.
+
+**Not yet established.** There is no measured validation yet of how reliable
+the AI-written work is, beyond the gates above. The maintainer is working on
+one.
+
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
