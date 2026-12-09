@@ -443,7 +443,18 @@ async def test_a_stopped_process_returns_only_once_its_group_is_gone(
 
 async def test_sigterm_is_escalated_to_sigkill(sandbox_env: dict[str, str]) -> None:
     process = await _spawn(["/bin/sh", "-c", TREE], sandbox_env)
-    assert _wait_for(lambda: len(namespace_processes(FAKE)) >= 3)
+
+    def ready() -> bool:
+        # Counting processes is not enough: until setsid has run, the
+        # descendant is still in the group and the group kill takes it too.
+        everyone = namespace_processes(FAKE)
+        detached = 0
+        for pid in everyone:
+            with contextlib.suppress(ProcessLookupError):
+                detached += os.getpgid(pid) != process.pid
+        return len(everyone) >= 3 and detached > 0
+
+    assert _wait_for(ready)
     began = time.monotonic()
     result = await process.terminate(grace=0.3)
     assert result.termination == "terminated"
@@ -939,6 +950,8 @@ async def test_capabilities_are_always_stored_frozen() -> None:
 async def test_a_leftover_is_described_with_its_state_parent_and_group() -> None:
     child = subprocess.Popen(["sleep", "30"])
     try:
+        # Between fork and exec the child's cmdline is still empty.
+        assert _wait_for(lambda: Path(f"/proc/{child.pid}/cmdline").read_bytes() != b"")
         text = _describe(child.pid)
     finally:
         child.kill()
