@@ -6,10 +6,18 @@
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
 
+from . import agents, formats, receivers, stimuli, streams
 from .classifier import PacketClass, ShapeAbsence, ShapeCheck, check_shape, classify, shape_absent
-from .core.netns_controller import NetnsController
+from .core import beacons
+from .core.mock_listener import ListenerStartError, start_listener
+from .core.netns_controller import NamespaceSandbox, NetnsController
+from .core.pipeline import run_test_pipeline, run_test_pipeline_report
 from .core.process import IdentityError, ManagedProcess, ProcessExitedError, ProcessStartError
+from .core.rule_engine import RuleEngine, RuleValidationError
+from .core.scapy_injector import mac_address
 from .core.sniffer import CaptureError, CaptureStartError, CaptureStateError, PCAPAsserter
+from .core.trace_harvester import HarvestState, TraceHarvester
+from .core.verdicts import collect_oracle_errors, reduce_verdicts
 from .models.capture_report import (
     Beacon,
     BeaconSighting,
@@ -22,6 +30,8 @@ from .models.experiment_report import ExperimentReport, PositiveControl
 from .models.process import EffectiveIdentity, ProcessIdentity, ProcessResult
 from .models.stimulus import Endpoint, Receipt, ReceiptLog, ShapeSpec, StimulusResult
 from .models.stream import Correlation, Fate, Gap, StreamAttempt, StreamLog
+from .models.test_request import PacketSpec, TestRequest, TopologyType
+from .models.trace_event import TraceEvent
 from .receivers import Receiver, ReceiverSpec, ReceiverStartError
 from .stimuli import Observation, Stimulus, Window, observe, observe_window
 from .streams import RunningStream, StimulusStream, StreamStartError, correlate
@@ -50,13 +60,17 @@ __all__ = [
     "ExperimentReport",
     "Fate",
     "Gap",
+    "HarvestState",
     "IdentityError",
+    "ListenerStartError",
     "ManagedProcess",
     "MappedTime",
+    "NamespaceSandbox",
     "NetnsController",
     "Observation",
     "PCAPAsserter",
     "PacketClass",
+    "PacketSpec",
     "PositiveControl",
     "ProcessExitedError",
     "ProcessIdentity",
@@ -67,6 +81,8 @@ __all__ = [
     "Receiver",
     "ReceiverSpec",
     "ReceiverStartError",
+    "RuleEngine",
+    "RuleValidationError",
     "RunningStream",
     "SenderClock",
     "ShapeAbsence",
@@ -78,12 +94,28 @@ __all__ = [
     "StreamAttempt",
     "StreamLog",
     "StreamStartError",
+    "TestRequest",
+    "TopologyType",
+    "TraceEvent",
+    "TraceHarvester",
     "Window",
     "__version__",
+    "agents",
+    "beacons",
     "check_shape",
     "classify",
+    "collect_oracle_errors",
     "correlate",
+    "formats",
+    "mac_address",
     "observe",
     "observe_window",
+    "receivers",
+    "reduce_verdicts",
+    "run_test_pipeline",
+    "run_test_pipeline_report",
     "shape_absent",
+    "start_listener",
+    "stimuli",
+    "streams",
 ]

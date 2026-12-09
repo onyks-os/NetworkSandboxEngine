@@ -10,6 +10,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Added
 
+- `nse` declares its public API. `nse.__all__` now also names what the guides
+  import from `nse.core`, `nse.cli` and `nse.models`: `run_test_pipeline`,
+  `run_test_pipeline_report`, `TestRequest`, `PacketSpec`, `TopologyType`,
+  `RuleEngine`, `RuleValidationError`, `TraceHarvester`, `HarvestState`,
+  `TraceEvent`, `NamespaceSandbox`, `start_listener`, `ListenerStartError`,
+  `collect_oracle_errors`, `reduce_verdicts`, `beacons`, and `mac_address`
+  (the 2.x `nse.core.scapy_injector._get_mac_address`). The public API is
+  these names plus `nse.agents`, `nse.classifier`, `nse.formats.beacon`,
+  `nse.formats.pcap`, `nse.receivers`, `nse.stimuli` and `nse.streams`;
+  `scripts/api_surface.py` records it in `tests/data/api-3.0.0.json`. The old
+  import paths still work, and the 2.1.2 snapshot is no longer checked.
 - A nightly canary (`.github/workflows/ttp-canary.yml`) runs TTP's zero-leak
   suite against NSE `main`. It is not a required check: a failure opens or
   comments on one issue. Before a release it must be green on the release

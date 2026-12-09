@@ -212,8 +212,9 @@ Install the core engine with CLI support:
 pip install "network-sandbox-engine[cli]"
 ```
 
-Upgrading from 2.1.x needs no code change: the 2.1.2 API is checked by a test
-and on the installed packages. Some silent failures are now errors, and some
+Upgrading from 2.1.x to a 2.x release needs no code change. The public API is
+what `nse.__all__` and the documented submodules declare; a test and the
+installed packages check it. Some silent failures are now errors, and some
 workarounds are no longer needed. See
 [Upgrading to 2.2](https://onyks-os.github.io/nse/release-notes/upgrading-to-2.2/).
 

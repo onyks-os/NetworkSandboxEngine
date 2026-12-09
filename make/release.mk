@@ -13,7 +13,7 @@ DIST_DIR ?= dist
 
 build: lang-build ## Build the distributable artifacts into dist/
 
-dist-check: ## Install dist/ wheel and sdist in clean venvs; check imports, extras, 2.1.2 API
+dist-check: ## Install dist/ wheel and sdist in clean venvs; check imports, extras, declared API
 	@echo "==> [$(PROJECT_SHORT)] Checking the built distributions outside the checkout..."
 	@bash scripts/check-dist.sh $(PYTHON) $(DIST_DIR)
 

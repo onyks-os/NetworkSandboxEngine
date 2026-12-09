@@ -62,3 +62,10 @@ def trace_verdicts(events: Iterable[TraceEvent]) -> list[tuple[str, str]]:
 def reduce_verdicts(events: Iterable[TraceEvent]) -> list[str]:
     """One verdict per observed stimulus, in order; see :func:`trace_verdicts`."""
     return [verdict for _, verdict in trace_verdicts(events)]
+
+
+def collect_oracle_errors(events: Iterable[TraceEvent]) -> list[str]:
+    """Return the error messages the pipeline attached to this run."""
+    return [
+        evt.raw_message or "unspecified pipeline error" for evt in events if evt.type == "error"
+    ]

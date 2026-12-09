@@ -38,7 +38,7 @@ from pydantic import ValidationError
 
 from nse.core.netns_controller import NetnsController
 from nse.core.pipeline import run_test_pipeline_report
-from nse.core.verdicts import reduce_verdicts
+from nse.core.verdicts import collect_oracle_errors, reduce_verdicts
 from nse.models.artifacts import ArtifactEntry, artifact_entry, write_text_atomic
 from nse.models.experiment_report import ExperimentReport
 from nse.models.network_config import GatewayNetwork, SimpleNetwork
@@ -128,13 +128,6 @@ class SuiteOutcome:
 # ---------------------------------------------------------------------------
 # Pure logic
 # ---------------------------------------------------------------------------
-
-
-def collect_oracle_errors(events: Iterable[TraceEvent]) -> list[str]:
-    """Return the error messages the pipeline attached to this run."""
-    return [
-        evt.raw_message or "unspecified pipeline error" for evt in events if evt.type == "error"
-    ]
 
 
 def build_case(raw: dict[str, Any], index: int) -> tuple[str, TestRequest, list[str]]:

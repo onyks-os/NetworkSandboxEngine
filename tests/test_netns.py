@@ -126,7 +126,7 @@ def test_rule_engine_validation_failure(mock_run: MagicMock) -> None:
 
 
 @patch("scapy.all.sendp")
-@patch("nse.core.scapy_injector._get_mac_address")
+@patch("nse.core.scapy_injector.mac_address")
 def test_scapy_injector_incoming(mock_get_mac: MagicMock, mock_sendp: MagicMock) -> None:
     injector = ScapyInjector()
 
@@ -145,7 +145,7 @@ def test_scapy_injector_incoming(mock_get_mac: MagicMock, mock_sendp: MagicMock)
     assert mock_sendp.call_args[1]["iface"] == "veth-host"
 
 
-@patch("nse.core.scapy_injector._get_mac_address")
+@patch("nse.core.scapy_injector.mac_address")
 @patch("subprocess.run")
 def test_scapy_injector_outgoing(mock_run: MagicMock, mock_get_mac: MagicMock) -> None:
     injector = ScapyInjector()
