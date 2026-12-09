@@ -79,7 +79,7 @@ jobs:
           python -m pytest tests/test_nse_rules.py -m nse -v
 
     - name: Open or refresh the canary issue
-      if: failure() && github.event_name != 'pull_request'
+      if: failure() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
