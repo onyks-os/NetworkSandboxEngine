@@ -115,7 +115,7 @@ def capture(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
                 packets_observed=len(state.packets),
             )
 
-        async def stop(self) -> list[Any]:
+        def _stored(self) -> list[Any]:
             state.stopped += 1
             return list(state.packets)
 

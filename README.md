@@ -133,12 +133,12 @@ from nse import PCAPAsserter
 asserter = PCAPAsserter(iface="vhr-...")
 await asserter.start()   # returns once the kernel socket is filtering and bound
 # ... send the stimulus ...
-leaked = await asserter.stop()   # raises CaptureError if the capture broke
+leaked = await asserter.stop()   # raises CaptureError if the capture broke or missed part of the window
 assert not leaked, leaked
 ```
 
-`stop()` raises when the capture itself failed, and `stop_report()` says
-whether the window was complete. Long captures can go to a PCAP file with
+`stop()` raises when the capture failed or its report calls the window
+incomplete, and `stop_report()` says why. Long captures can go to a PCAP file with
 bounded memory. For an interface in another namespace, pass `netns=`: only the
 capture thread enters it.
 

@@ -126,6 +126,22 @@ _FLUSH_IDLE = 1.0
 State = Literal["created", "starting", "running", "finished"]
 
 
+def _gaps(report: CaptureReport) -> list[str]:
+    """Why *report* calls its window incomplete, for an error message."""
+    gaps = []
+    if report.beacons_missing:
+        gaps.append(f"beacons missing {report.beacons_missing}")
+    if report.kernel_drops:
+        gaps.append(f"kernel dropped {report.kernel_drops} packet(s)")
+    if report.limits_reached:
+        gaps.append(f"limits reached {report.limits_reached}")
+    if report.artifact_complete is False:
+        gaps.append("the capture file is incomplete")
+    if report.snaplen_sufficient is False:
+        gaps.append("snaplen below the required bytes")
+    return gaps or ["packets left unread"]
+
+
 class CaptureError(RuntimeError):
     """The capture instrument failed; ``report`` holds the evidence."""
 
@@ -722,13 +738,14 @@ class PCAPAsserter:
         """Stop the capture and return the packets it stored.
 
         Raises :class:`CaptureError` when the instrument was not healthy (start
-        failure, backend crash, stop timeout, socket or file errors): an empty
-        list is only ever returned for a capture that worked and kept everything
-        it saw, or for a bounded capture whose report says otherwise. Kernel
-        drops and reached limits do not raise here; they are logged and reported
-        by :meth:`stop_report` (``window_complete=False``). In file mode, or with
-        ``max_stored_*`` limits, the list is only the declared sample: assert on
-        the report and its counters, not on the list.
+        failure, backend crash, stop timeout, socket or file errors) and when
+        its report calls the window incomplete (``window_complete`` is
+        ``False``: kernel drops, a limit reached, an expected beacon missing, a
+        snaplen too short, an incomplete file). The error carries the report.
+        A list is returned only for a capture that saw the whole window, or
+        could not tell (``window_complete`` is ``None``: no drop counters).
+        In file mode the list is only the declared sample: assert on the
+        report and its counters, not on the list.
         """
         report = await self.stop_report(timeout)
         if not report.instrument_healthy:
@@ -737,11 +754,12 @@ class PCAPAsserter:
                 + (f", errors={report.errors}" if report.errors else ""),
                 report,
             )
-        if report.kernel_drops:
-            logger.warning(
-                "capture on %s: kernel dropped %d packet(s); the capture is incomplete",
-                self.iface,
-                report.kernel_drops,
+        if report.window_complete is False:
+            raise CaptureError(
+                f"capture on {self.iface} did not see the whole window: "
+                + ", ".join(_gaps(report))
+                + "; stop_report() returns the report",
+                report,
             )
         if report.packets_stored < report.packets_observed - len(report.beacons_seen):
             logger.warning(
@@ -753,12 +771,10 @@ class PCAPAsserter:
                 report.output_mode,
                 report.limits_reached,
             )
-        if report.termination == "limit_reached":
-            logger.warning(
-                "capture on %s ended itself at %s before stop() was called",
-                self.iface,
-                report.limits_reached,
-            )
+        return self._stored()
+
+    def _stored(self) -> list[Packet]:
+        """The packets kept so far, whatever the report says about the window."""
         assert self._loop_thread is not None
         return list(self._loop_thread.packets)
 

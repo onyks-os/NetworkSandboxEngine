@@ -167,11 +167,6 @@ async def test_the_report_calls_a_blind_window_incomplete(
 
 
 @pytest.mark.parametrize("mode", REPORTED)
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="#70: stop() returns a list for a window its own report calls incomplete",
-)
 async def test_stop_refuses_a_window_its_report_calls_incomplete(
     runtime_registry: Path, mode: str
 ) -> None:

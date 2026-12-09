@@ -388,9 +388,14 @@ behind. A filter that does not compile is always an error. Scapy before 2.6
 would log it and capture **unfiltered**; NSE compiles the filter itself first.
 
 `stop()` still returns `list[Packet]`, but raises `CaptureError` when the
-instrument was not healthy: the backend crashed (for example, the interface
-was deleted), the loop did not stop in time, or start had failed. An empty list
-now only ever means *a working capture saw nothing*. Calling `stop()` before
+instrument was not healthy (the backend crashed, for example because the
+interface was deleted; the loop did not stop in time; start had failed) and
+when its own report calls the window incomplete (`window_complete` is `False`:
+kernel drops, a limit reached, an expected beacon missing, a short snaplen).
+The error's `report` says which. An empty list only ever means *a working
+capture saw the whole window and nothing in it*, or, when the kernel gives no
+drop counters (`window_complete` is `None`), that it saw nothing and could not
+tell whether it missed anything. Calling `stop()` before
 `start()`, or `start()` twice, raises `CaptureStateError`. A capture is single
 use; `stop()` and `stop_report()` may be called repeatedly and in any order.
 
@@ -464,8 +469,9 @@ Every limit is optional, and reaching one is listed in `report.limits_reached`:
 | `max_stored_packets` | Later packets are counted (and written, in file mode) but not kept in memory. | `False` in memory mode; unaffected in file mode, where the file is the record |
 | `max_stored_bytes` | Same, counted in bytes of packet data. | As above |
 
-A capture ended by a limit is still a healthy instrument: `stop()` does not
-raise, but it logs a warning and the report says the window is incomplete. A
+A capture ended by a limit is still a healthy instrument, but its window is
+incomplete, so `stop()` raises `CaptureError`; `stop_report()` returns the
+report and its counters. A
 file that cannot be written is a different matter. A full disk, or a write,
 flush or close error, appears in `report.errors`, makes the instrument
 unhealthy, and `stop()` raises `CaptureError`. The packets keep being counted,
