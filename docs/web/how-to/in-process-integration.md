@@ -501,6 +501,13 @@ flush the ruleset, send the same stimulus, and require it to be **captured**
 before you trust the empty capture that follows. Without that, the test passes
 hardest when it is most broken.
 
+A complete window does not show it either. With no beacon expected, or with a
+filter that admits the beacon but not the stimulus, the report says
+`window_complete=True` for a capture that missed the leak
+(`tests/test_blind_capture_integration.py`). `stop()` returns a bare list and
+cannot require a control; [`shape_absent()`](packet-shapes.md) can: it answers
+"absent" only after a positive control of the same shape was classified.
+
 ### The default filter, and when to replace it
 
 `DEFAULT_FILTER` excludes ARP and ICMPv6 types 133-137 - Neighbour Discovery,

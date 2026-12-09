@@ -142,7 +142,8 @@ incomplete, and `stop_report()` says why. Long captures can go to a PCAP file wi
 bounded memory. For an interface in another namespace, pass `netns=`: only the
 capture thread enters it.
 
-None of that proves the capture was watching the path the stimulus took.
+None of that, not even a complete window, proves the capture was watching
+the path the stimulus took.
 Readiness means the socket was armed on *that* interface; it does not mean the
 stimulus crosses it. That evidence is the caller's to provide: capture the
 stimulus once where it must be seen, and require it to be *seen* before
