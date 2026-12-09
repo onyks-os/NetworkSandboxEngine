@@ -29,13 +29,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   `collect_oracle_errors`, `reduce_verdicts`, `beacons`, and `mac_address`
   (the 2.x `nse.core.scapy_injector._get_mac_address`). The public API is
   these names plus `nse.agents`, `nse.classifier`, `nse.formats.beacon`,
-  `nse.formats.pcap`, `nse.receivers`, `nse.stimuli` and `nse.streams`;
+  `nse.formats.pcap`, `nse.receivers`, `nse.seeded_faults`, `nse.stimuli` and
+  `nse.streams`;
   `scripts/api_surface.py` records it in `tests/data/api-3.0.0.json`. The old
   import paths still work, and the 2.1.2 snapshot is no longer checked.
 - A nightly canary (`.github/workflows/ttp-canary.yml`) runs TTP's zero-leak
   suite against NSE `main`. It is not a required check: a failure opens or
   comments on one issue. Before a release it must be green on the release
   commit.
+- `nse.seeded_faults`: a `Fault` is a named change to a ruleset's text and the
+  verdict it must produce (a leak, or none for a control). `run(faults,
+  ruleset, oracle)` plants each one, proves it applied (its target text is in
+  the ruleset and the change alters it, or it is `not_applied` and the oracle
+  is not run), runs the caller's oracle, and reports leaks detected / planted
+  and false alarms on the controls. An oracle that returns `None`, anything
+  but a bool, or raises makes that fault `inconclusive`. NSE ships no faults.
 
 ### Removed
 

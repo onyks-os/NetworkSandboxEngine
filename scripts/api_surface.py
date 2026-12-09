@@ -42,6 +42,7 @@ DECLARED = (
     "nse.formats.beacon",
     "nse.formats.pcap",
     "nse.receivers",
+    "nse.seeded_faults",
     "nse.stimuli",
     "nse.streams",
 )
