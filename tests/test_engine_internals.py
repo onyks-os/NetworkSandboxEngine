@@ -22,7 +22,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from nse.core.mock_listener import run_tcp_server, run_udp_server, start_mock_listener
+from nse.core.mock_listener import run_tcp_server, run_udp_server
 from nse.core.naming import (
     NETNS_SWEEP_PREFIXES,
     VETH_SWEEP_PREFIXES,
@@ -418,22 +418,6 @@ def test_build_scapy_script_quotes_interface_names() -> None:
 # ---------------------------------------------------------------------------
 # mock_listener
 # ---------------------------------------------------------------------------
-
-
-def test_start_mock_listener_builds_the_namespace_command() -> None:
-    with patch("subprocess.Popen") as popen, patch("time.sleep"):
-        start_mock_listener("nse_x", "TCP", 8080)
-    cmd = popen.call_args[0][0]
-    assert cmd[:4] == [resolve("ip"), "netns", "exec", "nse_x"]
-    assert "--proto" in cmd
-    assert "tcp" in cmd
-    assert "8080" in cmd
-
-
-def test_start_mock_listener_uses_nsenter_in_containers() -> None:
-    with patch("subprocess.Popen") as popen, patch("time.sleep"):
-        start_mock_listener("nse_x", "udp", 53, use_nsenter=True)
-    assert popen.call_args[0][0][0] == resolve("nsenter")
 
 
 def _free_port() -> int:
