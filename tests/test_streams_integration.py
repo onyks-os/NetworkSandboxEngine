@@ -22,7 +22,7 @@ from nse import PCAPAsserter, StimulusStream, correlate, receivers, stimuli
 from nse.core import beacons
 from nse.core.netns_controller import NamespaceSandbox, NetnsController
 from nse.core.rule_engine import RuleEngine
-from nse.core.sniffer import CaptureStateError
+from nse.core.sniffer import CaptureError, CaptureStateError
 from nse.core.utils import is_in_container
 from nse.models.process import ProcessIdentity
 
@@ -90,7 +90,8 @@ async def test_a_beacon_the_filter_excludes_leaves_the_window_incomplete(
     with pytest.raises(CaptureStateError, match="beacons=True"):
         await asserter.mark("refused")  # NSE will not mark through a filter that may drop it
     asserter.expect(await sandbox.beacon("excluded"))  # sent anyway: the filter drops it
-    await asserter.stop()
+    with pytest.raises(CaptureError, match=r"beacons missing \['excluded'\]"):
+        await asserter.stop()
     report = await asserter.stop_report()
     assert report.instrument_healthy
     assert report.beacons_missing == ["excluded"]
@@ -105,7 +106,8 @@ async def test_a_beacon_on_a_link_the_capture_does_not_watch_is_missing(
     await asserter.start()
     asserter.expect(await beacons.send("lo", sandbox.name, "elsewhere"))
     await asserter.mark("here")
-    await asserter.stop()
+    with pytest.raises(CaptureError, match=r"beacons missing \['elsewhere'\]"):
+        await asserter.stop()
     report = await asserter.stop_report()
     assert report.beacons_missing == ["elsewhere"]
     assert report.window_complete is False
