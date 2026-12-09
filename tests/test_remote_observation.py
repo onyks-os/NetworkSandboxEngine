@@ -539,6 +539,19 @@ def test_a_missing_attempt_stays_unplaced_on_the_capture_clock() -> None:
     missing: Fate = joined.fates[2]
     assert missing.attempt is None
     assert missing.capture_time is None
+    assert [f.seq for f in joined.fates] == list(range(1, 10))  # #61: none dropped after it
+    assert joined.fates[-1].capture_time is not None
+
+
+def test_a_packet_stamped_with_the_beacon_before_its_attempt_is_still_its() -> None:
+    """#61: the floor is inclusive."""
+    clock = _two_beacon_map()
+    log = _stream_log()
+    floor = clock.not_before(log.boot_id, log.attempts[0].started_boottime)
+    assert floor is not None
+    packet = _packet(1)
+    packet.time = floor
+    assert correlate(log, [packet], clock=clock).fates[0].on_wire is True
 
 
 def test_on_the_capture_clock_the_gaps_are_in_capture_time() -> None:

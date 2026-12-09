@@ -235,6 +235,7 @@ def test_rule_engine_uses_nsenter_when_configured() -> None:
 def test_rule_engine_flush_is_best_effort() -> None:
     with patch("subprocess.run", return_value=MagicMock(returncode=1)) as run:
         RuleEngine().flush("nse_x")
+    assert run.call_args[0][0][:4] == [resolve("ip"), "netns", "exec", "nse_x"]  # #61
     assert run.call_args[0][0][-2:] == ["flush", "ruleset"]
     assert run.call_args.kwargs["check"] is False
 
