@@ -352,6 +352,10 @@ def test_a_control_fragmented_on_the_way_or_rewritten() -> None:
     _not_classified(hbh, _wire(frag), "it was fragmented on the way")
     elsewhere = stimuli.fragments(HOST[4], 9999)
     _not_classified(elsewhere, _wire(elsewhere, port=1234), "destination port [1234]")
+    # #61: the port check covers TCP and SCTP too, not only UDP.
+    _not_classified(flags, _wire(flags, port=1234), "destination port [1234]")
+    sctp = stimuli.sctp(HOST[4], 9899)
+    _not_classified(sctp, _wire(sctp, port=1234), "destination port [1234]")
     two_ids = [
         *_wire(elsewhere)[:1],
         _ether(agent.build(elsewhere.plan(PROBE) | {"source_port": 40000}, SOURCE[4], ident=5)[1]),

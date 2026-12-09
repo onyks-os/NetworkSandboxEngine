@@ -704,6 +704,15 @@ def test_an_orphan_of_a_complete_log_is_a_contradiction() -> None:
     )
 
 
+def test_an_orphan_past_seq_15_keeps_its_own_seq() -> None:
+    """#61: the sequence number in a probe ID is hexadecimal."""
+    log = _log(*(_attempt(seq, 100.0 + 0.1 * seq) for seq in range(1, 21) if seq != 16))
+    joined = correlate(log, [_packet(16)], capture=_capture())
+    assert joined.contradictions == (
+        "seq 16: the capture saw it, but the stream's complete log has no such attempt",
+    )
+
+
 def test_an_orphan_only_the_receiver_logged() -> None:
     receipts = ReceiptLog(receipts=(_receipt(1, _probe(5)),), complete=True)
     blind = correlate(_cut_log(*_even(3)), [], receipts, capture=_capture())

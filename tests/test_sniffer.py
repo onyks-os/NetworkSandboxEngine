@@ -41,6 +41,7 @@ from nse.core.sniffer import DEFAULT_FILTER
 pytestmark = pytest.mark.asyncio
 
 CRASH = b"\x00crash"
+IGNORED = b"\x00ignored"  # a frame scapy reads as nothing: recv() returns None
 
 
 class FakeSocket:
@@ -49,13 +50,13 @@ class FakeSocket:
         self.closed = False
         self.recv_gate = recv_gate
 
-    def recv(self) -> Raw:
+    def recv(self) -> Raw | None:
         data = self.ins.recv(65535)
         if self.recv_gate is not None:
             self.recv_gate.wait(10)
         if data == CRASH:
             raise OSError(errno.ENETDOWN, "Network is down")
-        return Raw(data)
+        return None if data == IGNORED else Raw(data)
 
     def send(self, payload: bytes) -> None:
         self.peer.send(payload)
@@ -234,6 +235,20 @@ async def test_report_serialises_with_derived_fields(backend: Backend) -> None:
     assert data["effective_filter"] == "icmp6"
     assert data["default_filter_replaced"] is True
     assert isinstance(report, CaptureReport)
+
+
+async def test_a_frame_scapy_ignores_does_not_end_the_capture(backend: Backend) -> None:
+    """#61: recv() returning None is no max_packets: what follows is still read."""
+    asserter = PCAPAsserter("veth0")
+    await asserter.start()
+    backend.socket.send(IGNORED)
+    await asyncio.sleep(0.2)  # the loop has read it
+    backend.socket.send(b"leak")
+    backend.stats = (1, 0)
+    assert [bytes(p) for p in await asserter.stop()] == [b"leak"]
+    report = await asserter.stop_report()
+    assert report.termination == "stopped"
+    assert report.window_complete is True
 
 
 # --------------------------------------------------------------------------- start failures
