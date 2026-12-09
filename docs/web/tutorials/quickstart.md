@@ -108,9 +108,7 @@ You can also run pipelines directly from Python code:
 
 ```python
 import asyncio
-from nse.core.netns_controller import NetnsController
-from nse.core.pipeline import run_test_pipeline
-from nse.models.test_request import TestRequest, PacketSpec
+from nse import NetnsController, PacketSpec, TestRequest, run_test_pipeline
 
 async def test_ruleset():
     request = TestRequest(

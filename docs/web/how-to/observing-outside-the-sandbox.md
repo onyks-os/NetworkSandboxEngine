@@ -21,8 +21,7 @@ pieces, all opt-in:
 import shlex
 import subprocess
 
-from nse import CaptureReport, ClockMap, StimulusStream, StreamLog, correlate, stimuli
-from nse.core import beacons
+from nse import CaptureReport, ClockMap, StimulusStream, StreamLog, beacons, correlate, stimuli
 
 GUEST = ["ssh", "guest", "--"]
 

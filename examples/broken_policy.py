@@ -24,8 +24,7 @@ import os
 import sys
 from pathlib import Path
 
-from nse.core.pipeline import run_test_pipeline_report
-from nse.models.test_request import PacketSpec, TestRequest
+from nse import PacketSpec, TestRequest, run_test_pipeline_report
 
 WRONG_RULES = """
 table inet web {

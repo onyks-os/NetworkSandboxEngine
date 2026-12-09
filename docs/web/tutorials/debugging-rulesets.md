@@ -23,9 +23,7 @@ Each event generated during packet traversal is categorized into one of three pr
 
 ```python
 import asyncio
-from nse.core.netns_controller import NetnsController
-from nse.core.pipeline import run_test_pipeline
-from nse.models.test_request import TestRequest, PacketSpec
+from nse import NetnsController, PacketSpec, TestRequest, run_test_pipeline
 
 async def debug_ruleset():
     request = TestRequest(
@@ -58,7 +56,7 @@ asyncio.run(debug_ruleset())
 NSE validates ruleset syntax before spawning network namespaces:
 
 ```python
-from nse.core.rule_engine import RuleEngine, RuleValidationError
+from nse import RuleEngine, RuleValidationError
 
 engine = RuleEngine()
 try:

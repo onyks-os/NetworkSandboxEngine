@@ -37,10 +37,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from nse import NetnsController, PCAPAsserter
-from nse.core.pipeline import run_test_pipeline_report
-from nse.models.capture_report import CaptureReport
-from nse.models.test_request import PacketSpec, TestRequest
+from nse import (
+    CaptureReport,
+    NetnsController,
+    PacketSpec,
+    PCAPAsserter,
+    TestRequest,
+    run_test_pipeline_report,
+)
 
 RULES = """
 table inet web {

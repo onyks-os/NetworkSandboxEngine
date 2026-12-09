@@ -11,8 +11,7 @@ standard-library program through :meth:`~nse.core.netns_controller.NamespaceSand
 with an optional :class:`~nse.models.process.ProcessIdentity`, and returns a
 :class:`~nse.models.stimulus.StimulusResult`::
 
-    from nse import stimuli
-    from nse.models.process import ProcessIdentity
+    from nse import ProcessIdentity, stimuli
 
     result = await stimuli.udp("8.8.8.8", 53).run(sandbox, identity=ProcessIdentity(uid=1000, gid=1000))
     assert result.outcome == "refused" and result.errno == errno.EPERM  # the firewall working

@@ -24,8 +24,7 @@ conclusive on both sides.
 import asyncio
 import time
 
-from nse import NetnsController, PCAPAsserter, ProcessIdentity, receivers, stimuli
-from nse.core.rule_engine import RuleEngine
+from nse import NetnsController, PCAPAsserter, ProcessIdentity, RuleEngine, receivers, stimuli
 from nse.streams import StimulusStream, correlate
 
 DROP_NOBODY = """

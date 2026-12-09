@@ -24,8 +24,7 @@ Testing that takes three things, all opt-in:
 ```python
 import asyncio
 
-from nse import PCAPAsserter, check_shape, shape_absent, stimuli
-from nse.models.process import ProcessIdentity
+from nse import PCAPAsserter, ProcessIdentity, check_shape, shape_absent, stimuli
 
 USER = ProcessIdentity(uid=1000, gid=1000, capabilities={"net_raw"})
 OTHER = ProcessIdentity(uid=1001, gid=1001, capabilities={"net_raw"})  # spared by the rules
