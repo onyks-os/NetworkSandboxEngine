@@ -192,18 +192,28 @@ async def test_unavailable_counters_are_unknown_never_zero(backend: Backend) -> 
     assert "PACKET_STATISTICS unavailable" in (report.stats_unavailable_reason or "")
 
 
-async def test_kernel_drops_mark_the_window_incomplete_but_keep_the_historic_list(
-    backend: Backend, caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_packets_left_unread_make_stop_refuse_the_window(backend: Backend) -> None:
+    asserter = PCAPAsserter("veth0")
+    await asserter.start()
+    backend.socket.send(b"read")
+    backend.stats = (3, 0)  # the kernel passed three, the capture read one, none dropped
+    with pytest.raises(CaptureError, match="packets left unread"):
+        await asserter.stop()
+    assert (await asserter.stop_report()).window_complete is False
+
+
+async def test_kernel_drops_make_stop_refuse_the_window(backend: Backend) -> None:
     asserter = PCAPAsserter("veth0")
     await asserter.start()
     backend.socket.send(b"kept")
     backend.stats = (3, 2)
-    assert [bytes(p) for p in await asserter.stop()] == [b"kept"]
+    with pytest.raises(CaptureError, match="kernel dropped 2 packet") as caught:
+        await asserter.stop()
     report = await asserter.stop_report()
+    assert caught.value.report is report
     assert report.instrument_healthy
     assert report.window_complete is False
-    assert "dropped 2 packet" in caplog.text
+    assert [bytes(p) for p in asserter._stored()] == [b"kept"]  # seen, but not vouched for
 
 
 async def test_counters_are_reset_at_readiness(backend: Backend) -> None:
@@ -725,7 +735,8 @@ async def test_max_file_bytes_keeps_the_file_a_readable_prefix(
     _send_all(backend, payloads[:50])
     backend.socket.send(b"x")  # small enough to fit, but after the limit: never written
     backend.stats = (51, 0)
-    await asserter.stop()
+    with pytest.raises(CaptureError, match="limits reached"):
+        await asserter.stop()
     report = await asserter.stop_report()
     assert report.packets_observed == 51
     assert report.packets_written == 10
@@ -748,8 +759,9 @@ async def test_max_packets_ends_the_capture_by_itself(backend: Backend) -> None:
     await asserter.start()
     assert _wait_for(lambda: not _capture_threads(), 5)  # before stop() was called
     backend.stats = (8, 0)  # read by the loop as it ended itself
-    packets = await asserter.stop()
-    assert [bytes(p) for p in packets] == _payloads(5)
+    with pytest.raises(CaptureError, match=r"limits reached \['max_packets'\]"):
+        await asserter.stop()
+    assert [bytes(p) for p in asserter._stored()] == _payloads(5)
     report = await asserter.stop_report()
     assert report.termination == "limit_reached"
     assert report.limits_reached == ["max_packets"]
@@ -782,7 +794,9 @@ async def test_max_duration_ends_the_capture_by_itself(backend: Backend) -> None
     assert _wait_for(lambda: not _capture_threads(), 5)
     assert 0.15 <= time.monotonic() - began < 2
     backend.stats = (1, 0)
-    assert [bytes(p) for p in await asserter.stop()] == [b"early"]
+    with pytest.raises(CaptureError, match="max_duration"):
+        await asserter.stop()
+    assert [bytes(p) for p in asserter._stored()] == [b"early"]
     report = await asserter.stop_report()
     assert report.termination == "limit_reached"
     assert report.limits_reached == ["max_duration"]
@@ -829,7 +843,9 @@ async def test_memory_limits_keep_a_prefix_and_mark_the_record_incomplete(
     _send_all(backend, payloads)
     backend.socket.send(b"x")  # would fit the byte budget, but comes after the cut
     backend.stats = (31, 0)
-    assert [bytes(p) for p in await asserter.stop()] == payloads[:kept]
+    with pytest.raises(CaptureError, match=reached):
+        await asserter.stop()
+    assert [bytes(p) for p in asserter._stored()] == payloads[:kept]
     report = await asserter.stop_report()
     assert report.packets_observed == 31
     assert report.packets_stored == kept
@@ -1072,7 +1088,8 @@ async def test_a_beacon_the_capture_did_not_see_makes_the_window_incomplete(
     await asserter.start()
     with patch.object(sniffer._beacons, "send", _fake_sender(backend, deliver=False)):
         await asserter.mark("start")
-    await asserter.stop()  # healthy, so no error: the window is what is not vouched for
+    with pytest.raises(CaptureError, match=r"beacons missing \['start'\]"):
+        await asserter.stop()  # healthy, but the window is not vouched for
     report = await asserter.stop_report()
     assert report.instrument_healthy
     assert report.beacons_missing == ["start"]
@@ -1165,7 +1182,8 @@ async def test_required_bytes_beyond_the_snaplen_is_never_complete(backend: Back
         await short.start()
         backend.socket.send(b"x" * 64)
         backend.socket.send(b"y" * 10)
-        await short.stop()
+        with pytest.raises(CaptureError, match="snaplen"):
+            await short.stop()
     report = await short.stop_report()
     assert report.snaplen == 64
     assert report.packets_truncated == 1

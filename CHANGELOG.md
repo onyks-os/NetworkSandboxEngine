@@ -8,6 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ## [Unreleased]
 
+### Changed
+
+- `PCAPAsserter.stop()` raises `CaptureError` when its own report calls the
+  window incomplete (`window_complete` is `False`: kernel drops, a limit
+  reached, an expected beacon missing, a short snaplen, an incomplete file,
+  packets left unread), not only when the instrument failed. The error's
+  `report` says which. Before, it returned a list that a caller could read as
+  containment while the capture was blind (#70). `window_complete=None` (no
+  drop counters) still returns the list. To read a bounded or incomplete
+  capture, use `stop_report()`.
+
 ### Added
 
 - `nse` declares its public API. `nse.__all__` now also names what the guides

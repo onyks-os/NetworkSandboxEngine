@@ -853,7 +853,8 @@ async def observe_window(
         await asyncio.sleep(settle)
     finally:
         report = await asserter.stop_report()
-    packets = await asserter.stop() if report.instrument_healthy else []
+    # A packet seen is evidence even in a window the report does not vouch for.
+    packets = asserter._stored() if report.instrument_healthy else []
     log = receiver.log() if receiver is not None else None
     base = _vouched(report, None)
     canary_seen = None
