@@ -1,0 +1,409 @@
+# Mutation survivors of the verdict path that a person has read (#61).
+# None turns a FAIL into a PASS: each is a message, fails closed, is equivalent,
+# or does not reach a verdict. scripts/mutation_gate.py fails on any survivor
+# not listed here. One line per survivor: function :: removed => added.
+# The list is the union of several runs: a flaky test can kill a mutant in one
+# run and not the next, so a reviewed entry may be missing from a given run.
+nse.classifier.x__shape_mismatches :: f"TCP flags {sorted({c.tcp_flags or '' for c in classes})}, expected {wanted_flags!r}" => f"TCP flags {sorted({c.tcp_flags or 'XXXX' for c in classes})}, expected {wanted_flags!r}"
+nse.classifier.x__shape_mismatches :: f"destination port {sorted(p or 0 for p in ports)}, expected {result.destination.port}" => f"destination port {sorted(p or 1 for p in ports)}, expected {result.destination.port}"
+nse.classifier.x__shape_mismatches :: f"fragments seen: {sorted(str(f) for f in seen)}, expected {sorted(wanted)}" => f"fragments seen: {sorted(str(None) for f in seen)}, expected {sorted(wanted)}"
+nse.classifier.x__shape_mismatches :: f"protocol {sorted({c.protocol or 0 for c in classes})}, expected {expected}" => f"protocol {sorted({c.protocol or 1 for c in classes})}, expected {expected}"
+nse.classifier.x__shape_mismatches :: f"seen as IPv{sorted(f or 0 for f in families)}, sent as IPv{result.family}" => f"seen as IPv{sorted(f or 1 for f in families)}, sent as IPv{result.family}"
+nse.classifier.x__shape_mismatches :: problems.append("it was fragmented on the way") => problems.append("XXit was fragmented on the wayXX")
+nse.classifier.x__shape_mismatches :: problems.append("its fragments do not overlap on the wire") => problems.append("XXits fragments do not overlap on the wireXX")
+nse.classifier.x__shape_mismatches :: problems.append("its fragments do not share one fragment ID") => problems.append("XXits fragments do not share one fragment IDXX")
+nse.classifier.x__shape_mismatches :: problems.append("its fragments overlap on the wire") => problems.append("XXits fragments overlap on the wireXX")
+nse.classifier.x__shape_mismatches :: wanted_flags = "".join(c for c in FLAG_LETTERS if c in (shape.flags or "")) => wanted_flags = "".join(c for c in FLAG_LETTERS if c in (shape.flags or "XXXX"))
+nse.classifier.x_check_shape :: classes = tuple(classify(p, link_type=link_type) for p in found) => classes = tuple(classify(p, ) for p in found)
+nse.classifier.x_check_shape :: classes = tuple(classify(p, link_type=link_type) for p in found) => classes = tuple(classify(p, link_type=None) for p in found)
+nse.classifier.x_check_shape :: if found and not any(c.unparsed for c in classes): => if found or not any(c.unparsed for c in classes):
+nse.classifier.x_check_shape :: problems.append("none of its packets is in the capture") => problems.append("XXnone of its packets is in the captureXX")
+nse.classifier.x_shape_absent :: "the capture is not healthy: " + "; ".join(capture.errors or ["see its report"]) => "the capture is not healthy: " + "; ".join(capture.errors or ["XXsee its reportXX"])
+nse.classifier.x_shape_absent :: "the capture is not healthy: " + "; ".join(capture.errors or ["see its report"]) => "the capture is not healthy: " + "XX; XX".join(capture.errors or ["see its report"])
+nse.classifier.x_shape_absent :: absent=None if problems else True, found=(), problems=tuple(problems), control=control => absent=None if problems else True, found=(), problems=tuple(problems), control=None
+nse.classifier.x_shape_absent :: absent=None if problems else True, found=(), problems=tuple(problems), control=control => absent=None if problems else True, found=None, problems=tuple(problems), control=control
+nse.classifier.x_shape_absent :: problems.append("the positive control was not classified: " + "; ".join(control.problems)) => problems.append("the positive control was not classified: " + "XX; XX".join(control.problems))
+nse.classifier.x_shape_absent :: raise ValueError("the control is of another shape or family") => raise ValueError("XXthe control is of another shape or familyXX")
+nse.classifier.x_shape_absent :: return ShapeAbsence(absent=False, found=found, problems=tuple(problems), control=control) => return ShapeAbsence(absent=False, found=found, problems=None, control=control)
+nse.classifier.x_shape_absent :: return ShapeAbsence(absent=False, found=found, problems=tuple(problems), control=control) => return ShapeAbsence(absent=False, found=found, problems=tuple(problems), control=None)
+nse.classifier.x_shape_absent :: shape for shape in (classify(p, link_type=link_type) for p in packets) if shape.unparsed => shape for shape in (classify(p, ) for p in packets) if shape.unparsed
+nse.classifier.x_shape_absent :: shape for shape in (classify(p, link_type=link_type) for p in packets) if shape.unparsed => shape for shape in (classify(p, link_type=None) for p in packets) if shape.unparsed
+nse.classifier.xǁShapeAbsenceǁdescribe :: return "INCONCLUSIVE: " + "; ".join(self.problems) => return "INCONCLUSIVE: " + "XX; XX".join(self.problems)
+nse.classifier.xǁShapeCheckǁdescribe :: return f"{shape}: NOT classified as such: {'; '.join(self.problems)} (seen: {seen})" => return f"{shape}: NOT classified as such: {'XX; XX'.join(self.problems)} (seen: {seen})"
+nse.classifier.xǁShapeCheckǁdescribe :: seen = "; ".join(c.describe() for c in self.classes) or "nothing" => seen = "; ".join(c.describe() for c in self.classes) and "nothing"
+nse.classifier.xǁShapeCheckǁdescribe :: seen = "; ".join(c.describe() for c in self.classes) or "nothing" => seen = "; ".join(c.describe() for c in self.classes) or "NOTHING"
+nse.classifier.xǁShapeCheckǁdescribe :: seen = "; ".join(c.describe() for c in self.classes) or "nothing" => seen = "; ".join(c.describe() for c in self.classes) or "XXnothingXX"
+nse.classifier.xǁShapeCheckǁdescribe :: seen = "; ".join(c.describe() for c in self.classes) or "nothing" => seen = "XX; XX".join(c.describe() for c in self.classes) or "nothing"
+nse.classifier.xǁShapeCheckǁdescribe :: seen = "; ".join(c.describe() for c in self.classes) or "nothing" => seen = None
+nse.classifier.xǁShapeCheckǁdescribe :: shape = self.result.shape.describe() if self.result.shape else self.result.kind => shape = None
+nse.classifier.xǁShapeCheckǁdescribe :: shape = self.result.shape.describe() if self.result.shape else self.result.kind => shape = self.result.shape.describe() if (self.result.shape) and False else self.result.kind
+nse.classifier.xǁShapeCheckǁdescribe :: shape = self.result.shape.describe() if self.result.shape else self.result.kind => shape = self.result.shape.describe() if (self.result.shape) or True else self.result.kind
+nse.core.rule_engine.x__parse_nft_errors :: continue => break
+nse.core.rule_engine.xǁRuleEngineǁflush :: capture_output=True, => 
+nse.core.rule_engine.xǁRuleEngineǁflush :: capture_output=True, => capture_output=False,
+nse.core.rule_engine.xǁRuleEngineǁflush :: capture_output=True, => capture_output=None,
+nse.core.rule_engine.xǁRuleEngineǁflush :: timeout=10.0, ; ) => )
+nse.core.rule_engine.xǁRuleEngineǁflush :: timeout=10.0, => timeout=11.0,
+nse.core.rule_engine.xǁRuleEngineǁflush :: timeout=10.0, => timeout=None,
+nse.core.rule_engine.xǁRuleEngineǁload :: + (_TRACE_OUTPUT_RULESET if self.trace_output else "") => + (_TRACE_OUTPUT_RULESET if self.trace_output else "XXXX")
+nse.core.rule_engine.xǁRuleEngineǁload :: capture_output=True, => 
+nse.core.rule_engine.xǁRuleEngineǁload :: capture_output=True, => capture_output=False,
+nse.core.rule_engine.xǁRuleEngineǁload :: capture_output=True, => capture_output=None,
+nse.core.rule_engine.xǁRuleEngineǁload :: check=False, => 
+nse.core.rule_engine.xǁRuleEngineǁload :: check=False, => check=None,
+nse.core.rule_engine.xǁRuleEngineǁload :: check=False, => check=True,
+nse.core.rule_engine.xǁRuleEngineǁload :: cmd = [*self.exec_prefix(netns_name), resolve("nft"), "-f", path] => cmd = [*self.exec_prefix(netns_name), resolve("nft"), "-F", path]
+nse.core.rule_engine.xǁRuleEngineǁload :: cmd = [*self.exec_prefix(netns_name), resolve("nft"), "-f", path] => cmd = [*self.exec_prefix(netns_name), resolve("nft"), "XX-fXX", path]
+nse.core.rule_engine.xǁRuleEngineǁload :: errors = _parse_nft_errors(result.stderr, path) => errors = None
+nse.core.rule_engine.xǁRuleEngineǁload :: errors = _parse_nft_errors(result.stderr, path) => errors = _parse_nft_errors(result.stderr, None)
+nse.core.rule_engine.xǁRuleEngineǁload :: logger.info("Loading rules into netns %s", netns_name) => logger.info("Loading rules into netns %s", )
+nse.core.rule_engine.xǁRuleEngineǁload :: logger.info("Loading rules into netns %s", netns_name) => logger.info("Loading rules into netns %s", None)
+nse.core.rule_engine.xǁRuleEngineǁload :: logger.info("Loading rules into netns %s", netns_name) => logger.info("XXLoading rules into netns %sXX", netns_name)
+nse.core.rule_engine.xǁRuleEngineǁload :: logger.info("Loading rules into netns %s", netns_name) => logger.info("loading rules into netns %s", netns_name)
+nse.core.rule_engine.xǁRuleEngineǁload :: logger.info("Loading rules into netns %s", netns_name) => logger.info(netns_name)
+nse.core.rule_engine.xǁRuleEngineǁload :: raise RuleValidationError(errors) => raise RuleValidationError(None)
+nse.core.rule_engine.xǁRuleEngineǁload :: raise ValueError("netns_name must be provided, refusing to inject into init_net.") => raise ValueError("XXnetns_name must be provided, refusing to inject into init_net.XX")
+nse.core.rule_engine.xǁRuleEngineǁload :: text=True, => 
+nse.core.rule_engine.xǁRuleEngineǁload :: text=True, => text=False,
+nse.core.rule_engine.xǁRuleEngineǁload :: text=True, => text=None,
+nse.core.rule_engine.xǁRuleEngineǁload :: timeout=30.0, ; ) => )
+nse.core.rule_engine.xǁRuleEngineǁload :: timeout=30.0, => timeout=31.0,
+nse.core.rule_engine.xǁRuleEngineǁload :: timeout=30.0, => timeout=None,
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("nft"), "--check", "-f", path], => 
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("nft"), "--check", "-f", path], => None,
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("nft"), "--check", "-f", path], => [resolve("nft"), "--CHECK", "-f", path],
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("nft"), "--check", "-f", path], => [resolve("nft"), "--check", "-F", path],
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("nft"), "--check", "-f", path], => [resolve("nft"), "--check", "XX-fXX", path],
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("nft"), "--check", "-f", path], => [resolve("nft"), "XX--checkXX", "-f", path],
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: capture_output=True, => 
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: capture_output=True, => capture_output=False,
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: capture_output=True, => capture_output=None,
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: check=False, => 
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: check=False, => check=None,
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: check=False, => check=True,
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: errors = _parse_nft_errors(result.stderr, path) => errors = _parse_nft_errors(result.stderr, None)
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: text=True, => 
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: text=True, => text=False,
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: text=True, => text=None,
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: timeout=10.0, ; ) => )
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: timeout=10.0, => timeout=11.0,
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: timeout=10.0, => timeout=None,
+nse.core.rule_engine.xǁRuleValidationErrorǁ__init__ :: super().__init__(f"nftables validation failed: {errors}") => super().__init__(None)
+nse.core.rule_engine.xǁ_temp_rules_fileǁ__enter__ :: fd, path = tempfile.mkstemp(prefix="nse_rules_", suffix=".nft") => fd, path = tempfile.mkstemp(prefix="NSE_RULES_", suffix=".nft")
+nse.core.rule_engine.xǁ_temp_rules_fileǁ__enter__ :: fd, path = tempfile.mkstemp(prefix="nse_rules_", suffix=".nft") => fd, path = tempfile.mkstemp(prefix="XXnse_rules_XX", suffix=".nft")
+nse.core.rule_engine.xǁ_temp_rules_fileǁ__enter__ :: fd, path = tempfile.mkstemp(prefix="nse_rules_", suffix=".nft") => fd, path = tempfile.mkstemp(prefix="nse_rules_", )
+nse.core.rule_engine.xǁ_temp_rules_fileǁ__enter__ :: fd, path = tempfile.mkstemp(prefix="nse_rules_", suffix=".nft") => fd, path = tempfile.mkstemp(prefix="nse_rules_", suffix=".NFT")
+nse.core.rule_engine.xǁ_temp_rules_fileǁ__enter__ :: fd, path = tempfile.mkstemp(prefix="nse_rules_", suffix=".nft") => fd, path = tempfile.mkstemp(prefix="nse_rules_", suffix="XX.nftXX")
+nse.core.rule_engine.xǁ_temp_rules_fileǁ__enter__ :: fd, path = tempfile.mkstemp(prefix="nse_rules_", suffix=".nft") => fd, path = tempfile.mkstemp(prefix="nse_rules_", suffix=None)
+nse.core.rule_engine.xǁ_temp_rules_fileǁ__enter__ :: fd, path = tempfile.mkstemp(prefix="nse_rules_", suffix=".nft") => fd, path = tempfile.mkstemp(prefix=None, suffix=".nft")
+nse.core.rule_engine.xǁ_temp_rules_fileǁ__enter__ :: fd, path = tempfile.mkstemp(prefix="nse_rules_", suffix=".nft") => fd, path = tempfile.mkstemp(suffix=".nft")
+nse.core.rule_engine.xǁ_temp_rules_fileǁ__init__ :: self._path: str | None = None => self._path: str | None = ""
+nse.core.sniffer.x__classify :: if "Cannot set filter" in text or ("filter" in text.lower() and "compile" in text.lower()): => if "CANNOT SET FILTER" in text or ("filter" in text.lower() and "compile" in text.lower()):
+nse.core.sniffer.x__classify :: if "Cannot set filter" in text or ("filter" in text.lower() and "compile" in text.lower()): => if "Cannot set filter" in text or ("filter" in text.lower() or "compile" in text.lower()):
+nse.core.sniffer.x__classify :: if "Cannot set filter" in text or ("filter" in text.lower() and "compile" in text.lower()): => if "XXCannot set filterXX" in text or ("filter" in text.lower() and "compile" in text.lower()):
+nse.core.sniffer.x__classify :: if "Cannot set filter" in text or ("filter" in text.lower() and "compile" in text.lower()): => if "cannot set filter" in text or ("filter" in text.lower() and "compile" in text.lower()):
+nse.core.sniffer.x__classify :: if isinstance(exc, PermissionError) or getattr(exc, "errno", None) in ( => if isinstance(exc, PermissionError) and getattr(exc, "errno", None) in (
+nse.core.sniffer.x__classify :: if isinstance(exc, PermissionError) or getattr(exc, "errno", None) in ( => if isinstance(exc, PermissionError) or getattr(None, "errno", None) in (
+nse.core.sniffer.x__classify :: if isinstance(exc, PermissionError) or getattr(exc, "errno", None) in ( => if isinstance(exc, PermissionError) or getattr(exc, "ERRNO", None) in (
+nse.core.sniffer.x__classify :: if isinstance(exc, PermissionError) or getattr(exc, "errno", None) in ( => if isinstance(exc, PermissionError) or getattr(exc, "XXerrnoXX", None) in (
+nse.core.sniffer.x__gaps :: gaps.append("snaplen below the required bytes") => gaps.append("XXsnaplen below the required bytesXX")
+nse.core.sniffer.x__gaps :: gaps.append("the capture file is incomplete") => gaps.append("THE CAPTURE FILE IS INCOMPLETE")
+nse.core.sniffer.x__gaps :: gaps.append("the capture file is incomplete") => gaps.append("XXthe capture file is incompleteXX")
+nse.core.sniffer.x__gaps :: if report.artifact_complete is False: => if report.artifact_complete is True:
+nse.core.sniffer.x__gaps :: return gaps or ["packets left unread"] => return gaps or ["XXpackets left unreadXX"]
+nse.core.sniffer.x__linktype :: errno.EOPNOTSUPP, f"PCAP output is not supported for link type ARPHRD {hatype}" => None, f"PCAP output is not supported for link type ARPHRD {hatype}"
+nse.core.sniffer.x__linktype :: errno.EOPNOTSUPP, f"PCAP output is not supported for link type ARPHRD {hatype}" => f"PCAP output is not supported for link type ARPHRD {hatype}"
+nse.core.sniffer.x__open_socket :: free = getattr(common, "free_filter", None) => free = getattr(common, "free_filter", )
+nse.core.sniffer.x__open_socket :: program = common.compile_filter(bpf, iface) => program = common.compile_filter(bpf, None)
+nse.core.sniffer.x__open_socket :: raise OSError(errno.ENODEV, f"interface {iface!r} does not exist") from exc => raise OSError(errno.ENODEV, None) from exc
+nse.core.sniffer.x__raw_bytes :: original = getattr(packet, "original", None) => original = None
+nse.core.sniffer.x__raw_bytes :: original = getattr(packet, "original", None) => original = getattr(None, "original", None)
+nse.core.sniffer.x__raw_bytes :: original = getattr(packet, "original", None) => original = getattr(packet, "ORIGINAL", None)
+nse.core.sniffer.x__raw_bytes :: original = getattr(packet, "original", None) => original = getattr(packet, "XXoriginalXX", None)
+nse.core.sniffer.x__raw_bytes :: original = getattr(packet, "original", None) => original = getattr(packet, "original", )
+nse.core.sniffer.x__read_stats :: packets, drops = struct.unpack("II", raw[:8]) => packets, drops = struct.unpack("II", raw[:9])
+nse.core.sniffer.x__read_stats :: packets, drops = struct.unpack("II", raw[:8]) => packets, drops = struct.unpack("ii", raw[:8])
+nse.core.sniffer.xǁPCAPAsserterǁ__init__ :: if required_bytes is not None and required_bytes < 1: => if required_bytes is not None and required_bytes < 2:
+nse.core.sniffer.xǁPCAPAsserterǁ__init__ :: if required_bytes is not None and required_bytes < 1: => if required_bytes is not None and required_bytes <= 1:
+nse.core.sniffer.xǁPCAPAsserterǁ__init__ :: raise ValueError("max_file_bytes needs an output file") => raise ValueError("XXmax_file_bytes needs an output fileXX")
+nse.core.sniffer.xǁPCAPAsserterǁ__init__ :: raise ValueError("required_bytes must be positive") => raise ValueError("XXrequired_bytes must be positiveXX")
+nse.core.sniffer.xǁPCAPAsserterǁ__init__ :: self._loop_thread: _CaptureLoop | None = None => self._loop_thread: _CaptureLoop | None = ""
+nse.core.sniffer.xǁPCAPAsserterǁ__init__ :: self._start_requested_at = 0.0 => self._start_requested_at = 1.0
+nse.core.sniffer.xǁPCAPAsserterǁ__init__ :: self._start_requested_at = 0.0 => self._start_requested_at = None
+nse.core.sniffer.xǁPCAPAsserterǁ__init__ :: self._stop_requested_at: float | None = None => self._stop_requested_at: float | None = ""
+nse.core.sniffer.xǁPCAPAsserterǁ_abort :: await finish_work(asyncio.get_running_loop().run_in_executor(None, self._shutdown, 1.0)) => await finish_work(asyncio.get_running_loop().run_in_executor(None, self._shutdown, 2.0))
+nse.core.sniffer.xǁPCAPAsserterǁ_abort :: await finish_work(asyncio.get_running_loop().run_in_executor(None, self._shutdown, 1.0)) => await finish_work(asyncio.get_running_loop().run_in_executor(None, self._shutdown, None))
+nse.core.sniffer.xǁPCAPAsserterǁ_abort :: self.state = "finished" => self.state = "FINISHED"
+nse.core.sniffer.xǁPCAPAsserterǁ_abort :: self.state = "finished" => self.state = "XXfinishedXX"
+nse.core.sniffer.xǁPCAPAsserterǁ_abort :: self.state = "finished" => self.state = None
+nse.core.sniffer.xǁPCAPAsserterǁ_artifact_state :: if alive and thread.writer is not None: => if alive or thread.writer is not None:
+nse.core.sniffer.xǁPCAPAsserterǁ_artifact_state :: size = thread.written_bytes => size = None
+nse.core.sniffer.xǁPCAPAsserterǁ_finalize :: logger.info("Stopping PCAP sniffer on %s", self.iface) => logger.info("Stopping PCAP sniffer on %s", )
+nse.core.sniffer.xǁPCAPAsserterǁ_finalize :: logger.info("Stopping PCAP sniffer on %s", self.iface) => logger.info("Stopping PCAP sniffer on %s", None)
+nse.core.sniffer.xǁPCAPAsserterǁ_finalize :: logger.info("Stopping PCAP sniffer on %s", self.iface) => logger.info("XXStopping PCAP sniffer on %sXX", self.iface)
+nse.core.sniffer.xǁPCAPAsserterǁ_finalize :: logger.info("Stopping PCAP sniffer on %s", self.iface) => logger.info("stopping pcap sniffer on %s", self.iface)
+nse.core.sniffer.xǁPCAPAsserterǁ_finalize :: logger.info("Stopping PCAP sniffer on %s", self.iface) => logger.info(self.iface)
+nse.core.sniffer.xǁPCAPAsserterǁ_finalize :: self.state = "finished" => self.state = "FINISHED"
+nse.core.sniffer.xǁPCAPAsserterǁ_finalize :: self.state = "finished" => self.state = "XXfinishedXX"
+nse.core.sniffer.xǁPCAPAsserterǁ_finalize :: self.state = "finished" => self.state = None
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: backend_version=str(scapy_version), => backend_version=str(None),
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: else "counters not read before the capture ended" => else "COUNTERS NOT READ BEFORE THE CAPTURE ENDED"
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: else "counters not read before the capture ended" => else "XXcounters not read before the capture endedXX"
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: errors.append("capture loop ended before stop was requested") => errors.append("CAPTURE LOOP ENDED BEFORE STOP WAS REQUESTED")
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: errors.append("capture loop ended before stop was requested") => errors.append("XXcapture loop ended before stop was requestedXX")
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: errors.append("capture loop ended before stop was requested") => errors.append(None)
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: errors.append("capture thread did not exit after start was abandoned") => errors.append("CAPTURE THREAD DID NOT EXIT AFTER START WAS ABANDONED")
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: errors.append("capture thread did not exit after start was abandoned") => errors.append("XXcapture thread did not exit after start was abandonedXX")
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: errors.insert(0, f"start failed: {thread.start_error!r}") => errors.insert(1, f"start failed: {thread.start_error!r}")
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if alive and self._start_outcome is not None: => if alive and self._start_outcome is None:
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if alive and self._start_outcome is not None: => if alive or self._start_outcome is not None:
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if not errors: # pragma: no cover - the loop only exits early by raising => if errors: # pragma: no cover - the loop only exits early by raising
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if thread.hardware_type is None => if (thread.hardware_type is None) and False
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if thread.start_error is not None: => if thread.start_error is None:
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if thread.started_at is None => if (thread.started_at is None) or True
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: stats_unavailable_reason=None if kernel else reason, => stats_unavailable_reason=None if (kernel) and False else reason,
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: stopped_at=None if alive else thread.stopped_at, => stopped_at=None if (alive) and False else thread.stopped_at,
+nse.core.sniffer.xǁPCAPAsserterǁexpect :: if self.state == "finished" or self._report is not None: => if self.state == "FINISHED" or self._report is not None:
+nse.core.sniffer.xǁPCAPAsserterǁexpect :: if self.state == "finished" or self._report is not None: => if self.state == "XXfinishedXX" or self._report is not None:
+nse.core.sniffer.xǁPCAPAsserterǁexpect :: if self.state == "finished" or self._report is not None: => if self.state == "finished" and self._report is not None:
+nse.core.sniffer.xǁPCAPAsserterǁmark :: "create it with beacons=True" => "XXcreate it with beacons=TrueXX"
+nse.core.sniffer.xǁPCAPAsserterǁmark :: beacon = await _beacons.send(self.iface, self.netns, label) => beacon = await _beacons.send(self.iface, None, label)
+nse.core.sniffer.xǁPCAPAsserterǁstart :: f"capture on {self.iface} did not confirm readiness within {timeout}s", => None,
+nse.core.sniffer.xǁPCAPAsserterǁstart :: logger.info("Starting PCAP sniffer on %s with BPF filter: %s", self.iface, self.filter) => logger.info("Starting PCAP sniffer on %s with BPF filter: %s", None, self.filter)
+nse.core.sniffer.xǁPCAPAsserterǁstart :: logger.info("Starting PCAP sniffer on %s with BPF filter: %s", self.iface, self.filter) => logger.info("Starting PCAP sniffer on %s with BPF filter: %s", self.iface, None)
+nse.core.sniffer.xǁPCAPAsserterǁstart :: logger.info("Starting PCAP sniffer on %s with BPF filter: %s", self.iface, self.filter) => logger.info("XXStarting PCAP sniffer on %s with BPF filter: %sXX", self.iface, self.filter)
+nse.core.sniffer.xǁPCAPAsserterǁstart :: logger.info("Starting PCAP sniffer on %s with BPF filter: %s", self.iface, self.filter) => logger.info("starting pcap sniffer on %s with bpf filter: %s", self.iface, self.filter)
+nse.core.sniffer.xǁPCAPAsserterǁstart :: raise CaptureStateError(f"capture on {self.iface} already started (single use)") => raise CaptureStateError(None)
+nse.core.sniffer.xǁPCAPAsserterǁstart :: self._report, ; ) from None => ) from None
+nse.core.sniffer.xǁPCAPAsserterǁstart :: self._report, => None,
+nse.core.sniffer.xǁPCAPAsserterǁstart :: with contextlib.suppress(RuntimeError): # loop closed: nobody is waiting => with contextlib.suppress(None): # loop closed: nobody is waiting
+nse.core.sniffer.xǁPCAPAsserterǁstop :: "capture on %s: returning %d of %d packet(s) observed (%s mode, limits %s); " => "XXcapture on %s: returning %d of %d packet(s) observed (%s mode, limits %s); XX"
+nse.core.sniffer.xǁPCAPAsserterǁstop :: "use stop_report() for the counters", => "USE STOP_REPORT() FOR THE COUNTERS",
+nse.core.sniffer.xǁPCAPAsserterǁstop :: "use stop_report() for the counters", => "XXuse stop_report() for the countersXX",
+nse.core.sniffer.xǁPCAPAsserterǁstop :: + ", ".join(_gaps(report)) => + "XX, XX".join(_gaps(report))
+nse.core.sniffer.xǁPCAPAsserterǁstop :: + "; stop_report() returns the report", => + "; STOP_REPORT() RETURNS THE REPORT",
+nse.core.sniffer.xǁPCAPAsserterǁstop :: + "; stop_report() returns the report", => + "XX; stop_report() returns the reportXX",
+nse.core.sniffer.xǁPCAPAsserterǁstop :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if (report.errors) and False else ""),
+nse.core.sniffer.xǁPCAPAsserterǁstop :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if (report.errors) or True else ""),
+nse.core.sniffer.xǁPCAPAsserterǁstop :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if report.errors else "XXXX"),
+nse.core.sniffer.xǁPCAPAsserterǁstop :: if report.packets_stored < report.packets_observed - len(report.beacons_seen): => if report.packets_stored < report.packets_observed + len(report.beacons_seen):
+nse.core.sniffer.xǁPCAPAsserterǁstop :: if report.packets_stored < report.packets_observed - len(report.beacons_seen): => if report.packets_stored <= report.packets_observed - len(report.beacons_seen):
+nse.core.sniffer.xǁPCAPAsserterǁstop :: report = await self.stop_report(timeout) => report = await self.stop_report(None)
+nse.core.sniffer.xǁPCAPAsserterǁstop :: report.limits_reached, => None,
+nse.core.sniffer.xǁPCAPAsserterǁstop :: report.output_mode, => None,
+nse.core.sniffer.xǁPCAPAsserterǁstop :: self.iface, => None,
+nse.core.sniffer.xǁPCAPAsserterǁstop_report :: raise CaptureStateError(f"capture on {self.iface} was never started") => raise CaptureStateError(None)
+nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self._signalled = False => self._signalled = None
+nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self.ended_by_limit = False => self.ended_by_limit = None
+nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self.socket_failed = False # the socket itself broke: nothing left to drain => self.socket_failed = None # the socket itself broke: nothing left to drain
+nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self.writer_failed = False => self.writer_failed = None
+nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self.written_bytes: int | None = None => self.written_bytes: int | None = ""
+nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: super().__init__(name=f"nse-capture-{iface}", daemon=True) => super().__init__(name=f"nse-capture-{iface}", )
+nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: super().__init__(name=f"nse-capture-{iface}", daemon=True) => super().__init__(name=f"nse-capture-{iface}", daemon=False)
+nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: super().__init__(name=f"nse-capture-{iface}", daemon=True) => super().__init__(name=f"nse-capture-{iface}", daemon=None)
+nse.core.sniffer.xǁ_CaptureLoopǁ_close_writer :: self.writer = None => self.writer = ""
+nse.core.sniffer.xǁ_CaptureLoopǁ_close_writer :: self.written_bytes = writer.bytes => self.written_bytes = None
+nse.core.sniffer.xǁ_CaptureLoopǁ_describe_link :: self.hardware_type = _hardware_type(sock) => self.hardware_type = _hardware_type(None)
+nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: break => return
+nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: break => return
+nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: def _finish(self, sock: Any, drain_budget: float = 1.0) -> None: => def _finish(self, sock: Any, drain_budget: float = 2.0) -> None:
+nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: if time.monotonic() >= deadline: => if time.monotonic() > deadline:
+nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: self.kernel = _read_stats(sock) => self.kernel = _read_stats(None)
+nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: self.stats_reason = f"PACKET_STATISTICS unavailable: {exc}" => self.stats_reason = None
+nse.core.sniffer.xǁ_CaptureLoopǁ_flush :: if writer is None or self.writer_failed or not writer.dirty: => if writer is None or self.writer_failed and not writer.dirty:
+nse.core.sniffer.xǁ_CaptureLoopǁ_flush :: self.writer_failed = True => self.writer_failed = False
+nse.core.sniffer.xǁ_CaptureLoopǁ_flush :: self.writer_failed = True => self.writer_failed = None
+nse.core.sniffer.xǁ_CaptureLoopǁ_flush :: self.writing = False => self.writing = None
+nse.core.sniffer.xǁ_CaptureLoopǁ_flush :: self.writing = False => self.writing = True
+nse.core.sniffer.xǁ_CaptureLoopǁ_loop :: if remaining <= 0: => if remaining < 0:
+nse.core.sniffer.xǁ_CaptureLoopǁ_loop :: raise OSError("socket reported an exceptional condition") => raise OSError("XXsocket reported an exceptional conditionXX")
+nse.core.sniffer.xǁ_CaptureLoopǁ_loop :: timeout = remaining if timeout is None else min(timeout, remaining) => timeout = remaining if (timeout is None) or True else min(timeout, remaining)
+nse.core.sniffer.xǁ_CaptureLoopǁ_loop :: timeout = remaining if timeout is None else min(timeout, remaining) => timeout = remaining if timeout is None else min(None, remaining)
+nse.core.sniffer.xǁ_CaptureLoopǁ_loop :: timeout = remaining if timeout is None else min(timeout, remaining) => timeout = remaining if timeout is None else min(remaining)
+nse.core.sniffer.xǁ_CaptureLoopǁ_loop :: timeout = remaining if timeout is None else min(timeout, remaining) => timeout = remaining if timeout is None else min(timeout, )
+nse.core.sniffer.xǁ_CaptureLoopǁ_loop :: timeout = remaining if timeout is None else min(timeout, remaining) => timeout = remaining if timeout is None else min(timeout, None)
+nse.core.sniffer.xǁ_CaptureLoopǁ_read_one :: self.truncated += 1 => self.truncated = 1
+nse.core.sniffer.xǁ_CaptureLoopǁ_store :: and self.stored_bytes + size > limits.max_stored_bytes => and self.stored_bytes + size >= limits.max_stored_bytes
+nse.core.sniffer.xǁ_CaptureLoopǁ_store :: self.storing = False => self.storing = None
+nse.core.sniffer.xǁ_CaptureLoopǁ_store :: self.storing = False => self.storing = None
+nse.core.sniffer.xǁ_CaptureLoopǁ_store :: self.storing = False => self.storing = True
+nse.core.sniffer.xǁ_CaptureLoopǁ_write :: if limit is not None and writer.bytes + PCAP_RECORD_HEADER_BYTES + len(raw) > limit: => if limit is not None and writer.bytes + PCAP_RECORD_HEADER_BYTES + len(raw) >= limit:
+nse.core.sniffer.xǁ_CaptureLoopǁ_write :: self.writer_failed = True => self.writer_failed = False
+nse.core.sniffer.xǁ_CaptureLoopǁ_write :: self.writer_failed = True => self.writer_failed = None
+nse.core.sniffer.xǁ_CaptureLoopǁ_write :: self.writing = False # keep the file a contiguous prefix of the capture => self.writing = None # keep the file a contiguous prefix of the capture
+nse.core.sniffer.xǁ_CaptureLoopǁ_write :: self.writing = False => self.writing = None
+nse.core.sniffer.xǁ_CaptureLoopǁclose_pipe :: if fd >= 0: => if fd > 0:
+nse.core.sniffer.xǁ_CaptureLoopǁclose_pipe :: if fd >= 0: => if fd >= 1:
+nse.core.sniffer.xǁ_CaptureLoopǁclose_pipe :: self._wake_r = self._wake_w = -1 => self._wake_r = self._wake_w = +1
+nse.core.sniffer.xǁ_CaptureLoopǁclose_pipe :: self._wake_r = self._wake_w = -1 => self._wake_r = self._wake_w = -2
+nse.core.sniffer.xǁ_CaptureLoopǁclose_pipe :: with contextlib.suppress(OSError): => with contextlib.suppress(None):
+nse.core.sniffer.xǁ_CaptureLoopǁrequest_stop :: if self._wake_w >= 0: => if self._wake_w > 0:
+nse.core.sniffer.xǁ_CaptureLoopǁrequest_stop :: if self._wake_w >= 0: => if self._wake_w >= 1:
+nse.core.sniffer.xǁ_CaptureLoopǁrequest_stop :: os.write(self._wake_w, b"x") => os.write(self._wake_w, b"X")
+nse.core.sniffer.xǁ_CaptureLoopǁrequest_stop :: os.write(self._wake_w, b"x") => os.write(self._wake_w, b"XXxXX")
+nse.core.sniffer.xǁ_CaptureLoopǁrequest_stop :: with self._fd_lock, contextlib.suppress(OSError): => with self._fd_lock, contextlib.suppress(None):
+nse.core.sniffer.xǁ_CaptureLoopǁrun :: _read_stats(sock) # reset: count only what arrives after readiness => _read_stats(None) # reset: count only what arrives after readiness
+nse.core.sniffer.xǁ_CaptureLoopǁrun :: self._describe_link(sock) => self._describe_link(None)
+nse.core.sniffer.xǁ_CaptureLoopǁrun :: self.socket_failed = True => self.socket_failed = False
+nse.core.sniffer.xǁ_CaptureLoopǁrun :: self.socket_failed = True => self.socket_failed = None
+nse.core.sniffer.xǁ_CaptureLoopǁrun :: self.start_error = RuntimeError("capture thread exited before readiness") => self.start_error = RuntimeError("XXcapture thread exited before readinessXX")
+nse.core.sniffer.xǁ_CaptureLoopǁrun :: self.start_error = exc => self.start_error = None
+nse.core.sniffer.xǁ_CaptureLoopǁrun :: self.stats_reason = f"PACKET_STATISTICS unavailable: {exc}" => self.stats_reason = None
+nse.core.sniffer.xǁ_CaptureLoopǁrun :: self.writer = _PcapFile(self.output, _linktype(sock)) => self.writer = _PcapFile(self.output, _linktype(None))
+nse.core.sniffer.xǁ_CaptureLoopǁrun :: sock: Any = None => sock: Any = ""
+nse.core.sniffer.xǁ_CaptureLoopǁrun :: with contextlib.suppress(Exception): => with contextlib.suppress(None):
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: header = struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 4, 0, 0, _PCAP_SNAPLEN, linktype) => header = struct.pack("<IHHIIII", _PCAP_MAGIC, 2, 4, 0, 0, _PCAP_SNAPLEN, linktype)
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: header = struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 4, 0, 0, _PCAP_SNAPLEN, linktype) => header = struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 4, 0, 1, _PCAP_SNAPLEN, linktype)
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: header = struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 4, 0, 0, _PCAP_SNAPLEN, linktype) => header = struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 4, 1, 0, _PCAP_SNAPLEN, linktype)
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: header = struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 4, 0, 0, _PCAP_SNAPLEN, linktype) => header = struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 5, 0, 0, _PCAP_SNAPLEN, linktype)
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: header = struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 4, 0, 0, _PCAP_SNAPLEN, linktype) => header = struct.pack("<IHHiIII", _PCAP_MAGIC, 3, 4, 0, 0, _PCAP_SNAPLEN, linktype)
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: raise _OutputError(exc.errno, f"cannot create PCAP file {path!r}: {exc}") from exc => raise _OutputError(None, f"cannot create PCAP file {path!r}: {exc}") from exc
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: raise _OutputError(exc.errno, f"cannot create PCAP file {path!r}: {exc}") from exc => raise _OutputError(exc.errno, ) from exc
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: raise _OutputError(exc.errno, f"cannot create PCAP file {path!r}: {exc}") from exc => raise _OutputError(exc.errno, None) from exc
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: raise _OutputError(exc.errno, f"cannot create PCAP file {path!r}: {exc}") from exc => raise _OutputError(f"cannot create PCAP file {path!r}: {exc}") from exc
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: raise _OutputError(exc.errno, f"cannot write PCAP header to {path!r}: {exc}") from exc => raise _OutputError(None, f"cannot write PCAP header to {path!r}: {exc}") from exc
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: raise _OutputError(exc.errno, f"cannot write PCAP header to {path!r}: {exc}") from exc => raise _OutputError(f"cannot write PCAP header to {path!r}: {exc}") from exc
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: self._file = open(path, "xb", buffering=_WRITE_BUFFER) # noqa: SIM115 - closed in close() => self._file = open(path, "xb", ) # noqa: SIM115 - closed in close()
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: self.dirty = False => self.dirty = None
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: self.dirty = False => self.dirty = True
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: self.path = path => self.path = None
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: with contextlib.suppress(OSError): => with contextlib.suppress(None):
+nse.core.sniffer.xǁ_PcapFileǁflush :: self.dirty = False => self.dirty = None
+nse.core.sniffer.xǁ_PcapFileǁflush :: self.dirty = False => self.dirty = True
+nse.core.sniffer.xǁ_PcapFileǁwrite :: self._file.write(struct.pack("<IIII", seconds, micros, length, length)) => self._file.write(struct.pack("<iiii", seconds, micros, length, length))
+nse.models.capture_report.x_record_sighting :: continue => break
+nse.models.capture_report.x_record_sighting :: for at in range(len(sightings) - 1, -1, -1): => for at in range(len(sightings) - 1, -1, -2):
+nse.models.capture_report.x_record_sighting :: for at in range(len(sightings) - 1, -1, -1): => for at in range(len(sightings) - 1, -2, -1):
+nse.models.capture_report.x_record_sighting :: if frame.boot_id is not None and frame.monotonic is not None and frame.boottime is not None: => if frame.boot_id is not None and frame.monotonic is not None or frame.boottime is not None:
+nse.models.capture_report.x_record_sighting :: if frame.boot_id is not None and frame.monotonic is not None and frame.boottime is not None: => if frame.boot_id is not None or frame.monotonic is not None and frame.boottime is not None:
+nse.models.capture_report.xǁCaptureReportǁbetween :: if first < index < last: => if first < index <= last:
+nse.models.capture_report.xǁCaptureReportǁbetween :: if first < index < last: => if first <= index < last:
+nse.models.capture_report.xǁCaptureReportǁbetween :: raise ValueError("a packet has no nse_index: it was not read by a capture report") => raise ValueError("XXa packet has no nse_index: it was not read by a capture reportXX")
+nse.models.experiment_report.x_canonical_json :: return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) => return json.dumps(None, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+nse.models.experiment_report.x_canonical_json :: return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) => return json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+nse.models.experiment_report.x_canonical_json :: return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) => return json.dumps(data, sort_keys=False, separators=(",", ":"), ensure_ascii=False)
+nse.models.experiment_report.x_canonical_json :: return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) => return json.dumps(data, sort_keys=None, separators=(",", ":"), ensure_ascii=False)
+nse.models.experiment_report.x_canonical_json :: return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) => return json.dumps(data, sort_keys=True, ensure_ascii=False)
+nse.models.experiment_report.x_canonical_json :: return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) => return json.dumps(data, sort_keys=True, separators=(",", ":"), )
+nse.models.experiment_report.x_canonical_json :: return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) => return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=None)
+nse.models.experiment_report.x_canonical_json :: return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) => return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+nse.models.experiment_report.x_canonical_json :: return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) => return json.dumps(data, sort_keys=True, separators=(",", "XX:XX"), ensure_ascii=False)
+nse.models.experiment_report.x_canonical_json :: return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) => return json.dumps(data, sort_keys=True, separators=("XX,XX", ":"), ensure_ascii=False)
+nse.models.experiment_report.x_canonical_json :: return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) => return json.dumps(data, sort_keys=True, separators=None, ensure_ascii=False)
+nse.models.experiment_report.xǁExperimentInputǁof :: request_sha256=sha256_text(canonical_json(request.model_dump(mode="json"))), => request_sha256=sha256_text(canonical_json(None)),
+nse.models.experiment_report.xǁExperimentInputǁof :: request_sha256=sha256_text(canonical_json(request.model_dump(mode="json"))), => request_sha256=sha256_text(canonical_json(request.model_dump(mode="JSON"))),
+nse.models.experiment_report.xǁExperimentInputǁof :: request_sha256=sha256_text(canonical_json(request.model_dump(mode="json"))), => request_sha256=sha256_text(canonical_json(request.model_dump(mode="XXjsonXX"))),
+nse.models.experiment_report.xǁExperimentInputǁof :: request_sha256=sha256_text(canonical_json(request.model_dump(mode="json"))), => request_sha256=sha256_text(canonical_json(request.model_dump(mode=None))),
+nse.models.experiment_report.xǁExperimentReportǁattach :: known.add(entry.path) => known.add(None)
+nse.models.experiment_report.xǁExperimentReportǁto_json :: data = self.model_dump(mode="json", by_alias=True) => data = self.model_dump(by_alias=True)
+nse.models.experiment_report.xǁExperimentReportǁto_json :: data = self.model_dump(mode="json", by_alias=True) => data = self.model_dump(mode="JSON", by_alias=True)
+nse.models.experiment_report.xǁExperimentReportǁto_json :: data = self.model_dump(mode="json", by_alias=True) => data = self.model_dump(mode="XXjsonXX", by_alias=True)
+nse.models.experiment_report.xǁExperimentReportǁto_json :: data = self.model_dump(mode="json", by_alias=True) => data = self.model_dump(mode=None, by_alias=True)
+nse.models.experiment_report.xǁExperimentReportǁto_json :: return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n" => return json.dumps(data, sort_keys=True, ensure_ascii=False) + "\n"
+nse.models.experiment_report.xǁExperimentReportǁto_json :: return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n" => return json.dumps(data, sort_keys=True, indent=2, ) + "\n"
+nse.models.experiment_report.xǁExperimentReportǁto_json :: return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n" => return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=None) + "\n"
+nse.models.experiment_report.xǁExperimentReportǁto_json :: return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n" => return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+nse.models.experiment_report.xǁExperimentReportǁto_json :: return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n" => return json.dumps(data, sort_keys=True, indent=3, ensure_ascii=False) + "\n"
+nse.models.experiment_report.xǁExperimentReportǁto_json :: return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n" => return json.dumps(data, sort_keys=True, indent=None, ensure_ascii=False) + "\n"
+nse.receivers.x__failure :: continue => break
+nse.receivers.x__failure :: for line in (result.stdout or b"").splitlines(): => for line in (result.stdout or b"XXXX").splitlines():
+nse.receivers.x__failure :: if isinstance(event, dict) and event.get("event") == "error": => if isinstance(event, dict) or event.get("event") == "error":
+nse.receivers.x__failure :: return f"exit status {result.returncode}" + (f": {stderr[-400:]}" if stderr else "") => return f"exit status {result.returncode}" + (f": {stderr[-400:]}" if (stderr) or True else "")
+nse.receivers.x__failure :: return f"exit status {result.returncode}" + (f": {stderr[-400:]}" if stderr else "") => return f"exit status {result.returncode}" + (f": {stderr[-400:]}" if stderr else "XXXX")
+nse.receivers.x__failure :: return f"exit status {result.returncode}" + (f": {stderr[-400:]}" if stderr else "") => return f"exit status {result.returncode}" + (f": {stderr[-401:]}" if stderr else "")
+nse.receivers.x__failure :: stderr = (result.stderr or b"").decode(errors="replace").strip() => stderr = (result.stderr or b"").decode(errors="REPLACE").strip()
+nse.receivers.x__failure :: stderr = (result.stderr or b"").decode(errors="replace").strip() => stderr = (result.stderr or b"").decode(errors="XXreplaceXX").strip()
+nse.receivers.x__failure :: stderr = (result.stderr or b"").decode(errors="replace").strip() => stderr = (result.stderr or b"XXXX").decode(errors="replace").strip()
+nse.receivers.x_dns :: port: int = 53, => port: int = 54,
+nse.receivers.x_dns :: ttl: int = 60, => ttl: int = 61,
+nse.receivers.x_stun :: def stun(address: str, port: int = 3478) -> ReceiverSpec: => def stun(address: str, port: int = 3479) -> ReceiverSpec:
+nse.receivers.x_tcp_echo :: def tcp_echo(address: str, port: int = 0, *, idle_timeout: float = 5.0) -> ReceiverSpec: => def tcp_echo(address: str, port: int = 0, *, idle_timeout: float = 6.0) -> ReceiverSpec:
+nse.receivers.x_tcp_echo :: return ReceiverSpec("tcp_echo", address, port, ("tcp",), idle_timeout=idle_timeout) => return ReceiverSpec("tcp_echo", address, port, ("tcp",), )
+nse.receivers.xǁReceiverSpecǁstart :: argv = [python or default_python(), "-I", "-S", "-c", _agents.source("receiver")] => argv = [python or default_python(), "-I", "-s", "-c", _agents.source("receiver")]
+nse.receivers.xǁReceiverSpecǁstart :: if line.startswith(b"{") and _READY in line => if line.startswith(b"{") or _READY in line
+nse.receivers.xǁReceiverSpecǁstart :: ready_timeout: float = 10.0, => ready_timeout: float = 11.0,
+nse.receivers.xǁReceiverǁ__init__ :: self.spec = spec => self.spec = None
+nse.receivers.xǁReceiverǁlog :: return _parse(self.process.output(), problems, final=False) => return _parse(self.process.output(), problems, final=None)
+nse.receivers.xǁReceiverǁlog :: return _parse(self.process.output(), problems, final=False) => return _parse(self.process.output(), problems, final=True)
+nse.receivers.xǁReceiverǁstop :: problems.append("the receiver's output could not be read to the end") => problems.append("XXthe receiver's output could not be read to the endXX")
+nse.receivers.xǁReceiverǁstop :: self._final = _parse(result.stdout or b"", problems, final=True) => self._final = _parse(result.stdout or b"XXXX", problems, final=True)
+nse.streams.x__on_capture_clock :: + (": " + "; ".join(clock.problems) if clock.problems else "") => + (": " + "; ".join(clock.problems) if (clock.problems) or True else "")
+nse.streams.x__on_capture_clock :: + (": " + "; ".join(clock.problems) if clock.problems else "") => + (": " + "; ".join(clock.problems) if clock.problems else "XXXX")
+nse.streams.x__on_capture_clock :: + (": " + "; ".join(clock.problems) if clock.problems else "") => + (": " + "XX; XX".join(clock.problems) if clock.problems else "")
+nse.streams.x__on_capture_clock :: + (": " + "; ".join(clock.problems) if clock.problems else "") => + ("XX: XX" + "; ".join(clock.problems) if clock.problems else "")
+nse.streams.x__on_capture_clock :: f"the clock map has no mapping for the stream's boot {stream.boot_id[:8]}" => f"the clock map has no mapping for the stream's boot {stream.boot_id[:9]}"
+nse.streams.x__on_capture_clock :: problems.append("the stream's log has no boot_id: it cannot be placed on the capture clock") => problems.append("XXthe stream's log has no boot_id: it cannot be placed on the capture clockXX")
+nse.streams.x__stderr :: return text[-400:] or f"exited with status {result.returncode}" => return text[+400:] or f"exited with status {result.returncode}"
+nse.streams.x__stderr :: return text[-400:] or f"exited with status {result.returncode}" => return text[-400:] and f"exited with status {result.returncode}"
+nse.streams.x__stderr :: return text[-400:] or f"exited with status {result.returncode}" => return text[-401:] or f"exited with status {result.returncode}"
+nse.streams.x__stderr :: text = (result.stderr or b"").decode(errors="replace").strip() => text = (result.stderr and b"").decode(errors="replace").strip()
+nse.streams.x__stderr :: text = (result.stderr or b"").decode(errors="replace").strip() => text = (result.stderr or b"").decode(errors="REPLACE").strip()
+nse.streams.x__stderr :: text = (result.stderr or b"").decode(errors="replace").strip() => text = (result.stderr or b"").decode(errors="XXreplaceXX").strip()
+nse.streams.x__stderr :: text = (result.stderr or b"").decode(errors="replace").strip() => text = (result.stderr or b"XXXX").decode(errors="replace").strip()
+nse.streams.x__unlogged_packets :: "no attempt is logged, so nothing says where the stream's packets went: " => "NO ATTEMPT IS LOGGED, SO NOTHING SAYS WHERE THE STREAM'S PACKETS WENT: "
+nse.streams.x__unlogged_packets :: "no attempt is logged, so nothing says where the stream's packets went: " => "XXno attempt is logged, so nothing says where the stream's packets went: XX"
+nse.streams.x__unlogged_packets :: "packets carrying its ID count whichever way they travelled" => "XXpackets carrying its ID count whichever way they travelledXX"
+nse.streams.x__unlogged_packets :: "packets carrying its ID count whichever way they travelled" => "packets carrying its id count whichever way they travelled"
+nse.streams.x__unlogged_packets :: below = [floor for logged, floor in floors.items() if logged < seq] => below = [floor for logged, floor in floors.items() if logged <= seq]
+nse.streams.x__unlogged_packets :: if seq is None or stream.attempt(seq) is not None: => if seq is None and stream.attempt(seq) is not None:
+nse.streams.x__unlogged_packets :: if seq is None or stream.attempt(seq) is not None: => if seq is None or stream.attempt(None) is not None:
+nse.streams.x__unlogged_packets :: index.requests(template.model_copy(update={"probe_id": probe_id, "source": None})), => index.requests(template.model_copy(update={"probe_id": probe_id, "SOURCE": None})),
+nse.streams.x__unlogged_packets :: index.requests(template.model_copy(update={"probe_id": probe_id, "source": None})), => index.requests(template.model_copy(update={"probe_id": probe_id, "XXsourceXX": None})),
+nse.streams.x_correlate :: "the capture cannot vouch for an absence" => "XXthe capture cannot vouch for an absenceXX"
+nse.streams.x_correlate :: "the capture is blind to this path" => "XXthe capture is blind to this pathXX"
+nse.streams.x_correlate :: and stream.attempt(seq) is None => and stream.attempt(None) is None
+nse.streams.x_correlate :: by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 0) + 1 => by_probe[receipt.probe_id] = by_probe.get(None, 0) + 1
+nse.streams.x_correlate :: by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 0) + 1 => by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 0) + 2
+nse.streams.x_correlate :: by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 0) + 1 => by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 0) - 1
+nse.streams.x_correlate :: by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 0) + 1 => by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 1) + 1
+nse.streams.x_correlate :: else "no capture report: an absence on the wire cannot be vouched for" => else "XXno capture report: an absence on the wire cannot be vouched forXX"
+nse.streams.x_correlate :: if (seq := _stream_seq(stream.stream_id, probe_id)) is not None ; and stream.attempt(seq) is None => if (seq := _stream_seq(stream.stream_id, probe_id)) is not None or stream.attempt(seq) is None
+nse.streams.x_correlate :: if capture is not None => if (capture is not None) and False
+nse.streams.x_correlate :: if capture is not None => if (capture is not None) or True
+nse.streams.x_correlate :: if capture is not None => if capture is None
+nse.streams.x_correlate :: if max_gap_periods < 1: => if max_gap_periods < 2:
+nse.streams.x_correlate :: if max_gap_periods < 1: => if max_gap_periods <= 1:
+nse.streams.x_correlate :: or (result.outcome == "refused" and result.stage == "send") => or (result.outcome == "refused" or result.stage == "send")
+nse.streams.x_correlate :: problems.append("no attempt of the stream could run: nothing was tested") => problems.append("XXno attempt of the stream could run: nothing was testedXX")
+nse.streams.x_correlate :: problems.append("stream log: not final (read it after stop() or wait())") => problems.append("XXstream log: not final (read it after stop() or wait())XX")
+nse.streams.x_correlate :: problems.append("the receiver's log is incomplete: " + "; ".join(receipts.problems)) => problems.append("THE RECEIVER'S LOG IS INCOMPLETE: " + "; ".join(receipts.problems))
+nse.streams.x_correlate :: problems.append("the receiver's log is incomplete: " + "; ".join(receipts.problems)) => problems.append("XXthe receiver's log is incomplete: XX" + "; ".join(receipts.problems))
+nse.streams.x_correlate :: problems.append("the receiver's log is incomplete: " + "; ".join(receipts.problems)) => problems.append("the receiver's log is incomplete: " + "XX; XX".join(receipts.problems))
+nse.streams.x_correlate :: raise ValueError("max_gap_periods must be at least 1") => raise ValueError("MAX_GAP_PERIODS MUST BE AT LEAST 1")
+nse.streams.x_correlate :: raise ValueError("max_gap_periods must be at least 1") => raise ValueError("XXmax_gap_periods must be at least 1XX")
+nse.streams.x_correlate :: raise ValueError("max_gap_periods must be at least 1") => raise ValueError(None)
+nse.streams.x_correlate :: receipts=tuple(r for r in receipts.receipts if r.probe_id is None), complete=True => receipts=tuple(r for r in receipts.receipts if r.probe_id is None), complete=False
+nse.streams.x_correlate :: unmarked = ReceiptLog(complete=True) => unmarked = None
+nse.streams.x_correlate :: unmarked = ReceiptLog(complete=True) => unmarked = ReceiptLog(complete=False)
+nse.streams.xǁRunningStreamǁ_parse :: extra_problems=["the stream's output exceeded the limit and was cut"] => extra_problems=["XXthe stream's output exceeded the limit and was cutXX"]
+nse.streams.xǁRunningStreamǁ_parse :: how = "was killed" if result is None else f"ended ({result.termination})" => how = "XXwas killedXX" if result is None else f"ended ({result.termination})"
+nse.streams.xǁRunningStreamǁ_parse :: how = "was killed" if result is None else f"ended ({result.termination})" => how = "was killed" if (result is None) or True else f"ended ({result.termination})"
+nse.streams.xǁRunningStreamǁ_parse :: identity=None if result is None else result.identity, => identity=None if (result is None) or True else result.identity,
+nse.streams.xǁRunningStreamǁ_parse :: identity=None if result is None else result.identity, => identity=None,
+nse.streams.xǁRunningStreamǁstop :: budget = self.stream.stimulus._budget() => budget = None
+nse.streams.xǁRunningStreamǁstop :: result = await self.process.terminate(grace=budget) => result = await self.process.terminate(grace=None)
+nse.streams.xǁRunningStreamǁstop :: self._final = self._parse(self.process.output("stdout"), final=True, result=result) => self._final = self._parse(self.process.output("stdout"), final=True, result=None)
+nse.streams.xǁRunningStreamǁwait :: result = await self.process.wait(timeout) => result = await self.process.wait(None)
+nse.streams.xǁRunningStreamǁwait :: self._final = self._parse(self.process.output("stdout"), final=True, result=result) => self._final = self._parse(self.process.output("stdout"), final=True, result=None)
+nse.streams.xǁStimulusStreamǁ__post_init__ :: if self.max_in_flight < 1: => if self.max_in_flight < 2:
+nse.streams.xǁStimulusStreamǁ__post_init__ :: if self.max_in_flight < 1: => if self.max_in_flight <= 1:
+nse.streams.xǁStimulusStreamǁ__post_init__ :: raise ValueError("a shape stimulus is sent once, not streamed") => raise ValueError("XXa shape stimulus is sent once, not streamedXX")
+nse.streams.xǁStimulusStreamǁ__post_init__ :: raise ValueError("count must be at least 1") => raise ValueError("COUNT MUST BE AT LEAST 1")
+nse.streams.xǁStimulusStreamǁ__post_init__ :: raise ValueError("count must be at least 1") => raise ValueError("XXcount must be at least 1XX")
+nse.streams.xǁStimulusStreamǁ__post_init__ :: raise ValueError("count must be at least 1") => raise ValueError(None)
+nse.streams.xǁStimulusStreamǁ__post_init__ :: raise ValueError("duration must be positive") => raise ValueError("DURATION MUST BE POSITIVE")
+nse.streams.xǁStimulusStreamǁ__post_init__ :: raise ValueError("duration must be positive") => raise ValueError("XXduration must be positiveXX")
+nse.streams.xǁStimulusStreamǁ__post_init__ :: raise ValueError("duration must be positive") => raise ValueError(None)
+nse.streams.xǁStimulusStreamǁ__post_init__ :: raise ValueError("max_in_flight must be at least 1") => raise ValueError("MAX_IN_FLIGHT MUST BE AT LEAST 1")
+nse.streams.xǁStimulusStreamǁ__post_init__ :: raise ValueError("max_in_flight must be at least 1") => raise ValueError("XXmax_in_flight must be at least 1XX")
+nse.streams.xǁStimulusStreamǁ__post_init__ :: raise ValueError("max_in_flight must be at least 1") => raise ValueError(None)
+nse.streams.xǁStimulusStreamǁ__post_init__ :: raise ValueError("period must be positive") => raise ValueError("PERIOD MUST BE POSITIVE")
+nse.streams.xǁStimulusStreamǁ__post_init__ :: raise ValueError("period must be positive") => raise ValueError("XXperiod must be positiveXX")
+nse.streams.xǁStimulusStreamǁ__post_init__ :: raise ValueError("period must be positive") => raise ValueError(None)
+nse.streams.xǁStimulusStreamǁcommand :: def command(self, python: str = "python3") -> tuple[list[str], str]: => def command(self, python: str = "PYTHON3") -> tuple[list[str], str]:
+nse.streams.xǁStimulusStreamǁcommand :: def command(self, python: str = "python3") -> tuple[list[str], str]: => def command(self, python: str = "XXpython3XX") -> tuple[list[str], str]:
+nse.streams.xǁStimulusStreamǁcommand :: return [python, "-I", "-S", "-c", _agents.source("stimulus"), plan], stream_id => return [python, "-I", "-s", "-c", _agents.source("stimulus"), plan], stream_id
+nse.streams.xǁStimulusStreamǁcommand :: return [python, "-I", "-S", "-c", _agents.source("stimulus"), plan], stream_id => return [python, "-i", "-S", "-c", _agents.source("stimulus"), plan], stream_id
+nse.streams.xǁStimulusStreamǁstart :: argv, identity=identity, max_output_bytes=_OUTPUT_LIMIT ; ) => argv, identity=identity, )
+nse.streams.xǁStimulusStreamǁstart :: f"stream of {self.stimulus.kind} could not start: {exc}", None ; ) from exc => f"stream of {self.stimulus.kind} could not start: {exc}", ) from exc
+nse.streams.xǁStimulusStreamǁstart :: ready_timeout: float = 10.0, => ready_timeout: float = 11.0,

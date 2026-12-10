@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import signal
@@ -64,6 +65,22 @@ async def test_a_dns_receiver_binds_one_port_for_both_transports(local_sandbox: 
 
 
 @pytest.mark.asyncio
+async def test_the_receiver_runs_as_the_identity_it_was_given(local_sandbox: Any) -> None:
+    identities = []
+
+    class Recording:
+        async def start_process(self, argv: Any, *, identity: Any = None, **kw: Any) -> Any:
+            identities.append(identity)
+            return await local_sandbox.start_process(argv, **kw)
+
+    who = object()
+    spec = receivers.udp_echo("127.0.0.1")
+    async with await spec.start(Recording(), identity=who) as echo:  # type: ignore[arg-type]
+        assert echo.spec is spec
+    assert identities == [who]
+
+
+@pytest.mark.asyncio
 async def test_a_receiver_that_cannot_bind_does_not_start(local_sandbox: Any) -> None:
     with pytest.raises(ReceiverStartError, match="bind failed") as info:
         await receivers.udp_echo("192.0.2.1", 9).start(local_sandbox)
@@ -95,6 +112,19 @@ async def test_a_receiver_that_dies_says_why(local_sandbox: Any, tmp_path: Path)
     python = _fake_python(tmp_path, "echo broken >&2; exit 2")
     with pytest.raises(ReceiverStartError, match="exit status 2: broken"):
         await receivers.udp_echo("127.0.0.1").start(local_sandbox, python=python)
+
+
+@pytest.mark.asyncio
+async def test_a_receiver_stopped_mid_line_has_an_incomplete_log(
+    local_sandbox: Any, tmp_path: Path
+) -> None:
+    ready = '{"event": "ready", "bound": [{"address": "127.0.0.1", "port": 9}]}'
+    cut = _line(1)[:30].decode()
+    python = _fake_python(tmp_path, f"echo '{ready}'; printf '%s' '{cut}'; exec sleep 30")
+    echo = await receivers.udp_echo("127.0.0.1").start(local_sandbox, python=python)
+    assert echo.log().complete  # while it runs, the line may still be being written
+    final = await echo.stop()
+    assert final.problems == ("the log ends with an incomplete line",)
 
 
 # --------------------------------------------------------------------------- the log
@@ -143,15 +173,18 @@ def test_the_log_parser_reports_gaps_unreadable_lines_and_cut_lines() -> None:
     garbage = _parse(_line(1) + b"{not json\n" + _line(2, source="x"), [], final=True)
     assert not garbage.complete
     assert len(garbage.problems) == 2
+    long_line = _line(2, source="x")[:-1]
+    assert garbage.problems[1].startswith(f"unreadable log line {long_line[:80]!r}: ")
     assert [r.seq for r in garbage.receipts] == [1]
     running = _parse(_line(1) + _line(2)[:20], [], final=False)
     assert running.complete
     assert len(running.receipts) == 1
     cut = _parse(_line(1) + _line(2)[:20], [], final=True)
     assert not cut.complete
-    assert "incomplete line" in cut.problems[0]
-    blank = _parse(b"\n" + _line(1), [], final=True)
+    assert cut.problems == ("the log ends with an incomplete line",)
+    blank = _parse(b"\n" + _line(1) + b"\n" + _line(2), [], final=True)
     assert blank.complete
+    assert [r.seq for r in blank.receipts] == [1, 2]
 
 
 def test_receipt_log_lookups() -> None:
@@ -208,6 +241,36 @@ def test_invalid_receivers_are_refused(build: Any) -> None:
         build()
 
 
+@pytest.mark.parametrize(
+    ("build", "message"),
+    [
+        (lambda: receivers.udp_echo("localhost"), "'localhost' is not an IP address"),
+        (
+            lambda: receivers.ReceiverSpec("udp_echo", "127.0.0.1", 0, ()),
+            "invalid transports ()",
+        ),
+        (
+            lambda: receivers.dns("127.0.0.1", a=("2001:db8::1",)),
+            "A answers must be IPv4 and AAAA answers IPv6",
+        ),
+    ],
+)
+def test_a_refusal_says_what_is_wrong(build: Any, message: str) -> None:
+    with pytest.raises(ValueError) as info:
+        build()
+    assert str(info.value) == message
+
+
+def test_the_port_range_ends_at_65535() -> None:
+    assert receivers.udp_echo("127.0.0.1", 65535).port == 65535
+    with pytest.raises(ValueError, match="invalid port 65536"):
+        receivers.udp_echo("127.0.0.1", 65536)
+    assert receivers.ReceiverSpec("udp_echo", "127.0.0.1", 0, ("udp",), record_bytes=64)
+    with pytest.raises(ValueError) as info:
+        receivers.ReceiverSpec("udp_echo", "127.0.0.1", 0, ("udp",), record_bytes=63)
+    assert str(info.value) == "record_bytes must be at least 64, to keep the probe ID"
+
+
 # --------------------------------------------------------------------------- the agent itself
 
 
@@ -255,6 +318,21 @@ def test_malformed_dns_queries_are_logged_not_answered(query: bytes) -> None:
 
 def test_stun_ignores_what_is_not_a_binding_request() -> None:
     assert agent.stun_response(b"\x00\x01", ("127.0.0.1", 1)) == (None, "none")
+
+
+def test_the_agent_reads_every_setting_the_spec_sends() -> None:
+    """#61: a plan key the agent does not read falls back to its default in silence."""
+    spec = dataclasses.replace(
+        receivers.dns("127.0.0.1", 0, ttl=7), record_bytes=99, idle_timeout=0.5
+    )
+    plan = spec.plan()
+    server = agent.Receiver(plan)
+    assert server.record_bytes == 99
+    assert server.idle_timeout == 0.5
+    reply, _ = agent.dns_response(_query(1), plan["dns"])
+    assert reply is not None
+    ttl = reply[-10:-6]  # the answer's TTL, before RDLENGTH and the address
+    assert ttl == (7).to_bytes(4, "big")
 
 
 def test_the_receiver_closes_idle_connections() -> None:
