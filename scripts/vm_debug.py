@@ -3,11 +3,10 @@ from pathlib import Path
 from nse import vm
 
 img = sys.argv[1]
-def drop(a, *items):
+def drop(a, item):
     out = list(a)
-    for i in items:
-        j = out.index(i)
-        del out[j - 1 : j + 1] if i.startswith("PIIX4") else out[j : j + 1]
+    j = out.index(item)
+    del out[j - 1 : j + 1]
     return out
 variants = {
     "as-is": lambda a: a,
