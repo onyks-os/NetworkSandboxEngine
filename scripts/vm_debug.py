@@ -9,11 +9,9 @@ def drop(a, item):
     del out[j - 1 : j + 1]
     return out
 variants = {
-    "as-is": lambda a: a,
-    "no-nodefaults": lambda a: [x for x in a if x != "-nodefaults"],
-    "mem1536": lambda a: ["1536" if x == "1024" else x for x in a],
-    "no-s3": lambda a: drop(a, "PIIX4_PM.disable_s3=0"),
-    "cpu-max": lambda a: ["max" if x == "host" else x for x in a],
+    "nodefaults+vga": lambda a: a + ["-vga", "std"],
+    "nodefaults+vga-none-explicit": lambda a: a + ["-device", "VGA"],
+    "no-nodefaults+nic-none": lambda a: [x for x in a if x != "-nodefaults"] + ["-vga", "none"],
 }
 procs = {}
 for name, change in variants.items():
