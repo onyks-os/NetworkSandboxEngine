@@ -209,6 +209,14 @@ def test_invalid_receivers_are_refused(build: Any) -> None:
         build()
 
 
+def test_the_port_range_ends_at_65535() -> None:
+    assert receivers.udp_echo("127.0.0.1", 65535).port == 65535
+    with pytest.raises(ValueError, match="invalid port 65536"):
+        receivers.udp_echo("127.0.0.1", 65536)
+    with pytest.raises(ValueError, match="record_bytes must be at least 64"):
+        receivers.ReceiverSpec("udp_echo", "127.0.0.1", 0, ("udp",), record_bytes=63)
+
+
 # --------------------------------------------------------------------------- the agent itself
 
 

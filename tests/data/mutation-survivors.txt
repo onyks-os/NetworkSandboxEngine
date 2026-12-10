@@ -319,7 +319,6 @@ nse.receivers.x_dns :: ttl: int = 60, => ttl: int = 61,
 nse.receivers.x_stun :: def stun(address: str, port: int = 3478) -> ReceiverSpec: => def stun(address: str, port: int = 3479) -> ReceiverSpec:
 nse.receivers.x_tcp_echo :: def tcp_echo(address: str, port: int = 0, *, idle_timeout: float = 5.0) -> ReceiverSpec: => def tcp_echo(address: str, port: int = 0, *, idle_timeout: float = 6.0) -> ReceiverSpec:
 nse.receivers.x_tcp_echo :: return ReceiverSpec("tcp_echo", address, port, ("tcp",), idle_timeout=idle_timeout) => return ReceiverSpec("tcp_echo", address, port, ("tcp",), )
-nse.receivers.xǁReceiverSpecǁ__post_init__ :: raise ValueError("record_bytes must be at least 64, to keep the probe ID") => raise ValueError("RECORD_BYTES MUST BE AT LEAST 64, TO KEEP THE PROBE ID")
 nse.receivers.xǁReceiverǁ__init__ :: self.spec = spec => self.spec = None
 nse.receivers.xǁReceiverǁlog :: return _parse(self.process.output(), problems, final=False) => return _parse(self.process.output(), problems, final=None)
 nse.receivers.xǁReceiverǁlog :: return _parse(self.process.output(), problems, final=False) => return _parse(self.process.output(), problems, final=True)
