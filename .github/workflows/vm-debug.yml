@@ -1,0 +1,26 @@
+name: vm-debug
+on:
+  push:
+    branches: [ vm-debug ]
+permissions:
+  contents: read
+jobs:
+  boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+    - run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+        sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils genisoimage
+        U=https://cloud.debian.org/images/cloud/trixie/20261103-2651
+        curl -fsSL "$U/debian-13-genericcloud-amd64-20261103-2651.qcow2" -o "$RUNNER_TEMP/base.qcow2"
+        python -m pip install -q -e .
+        qemu-system-x86_64 --version | head -1; grep -m1 "model name" /proc/cpuinfo; nproc; free -m | head -2
+    - run: python scripts/vm_debug.py "$RUNNER_TEMP/base.qcow2"
