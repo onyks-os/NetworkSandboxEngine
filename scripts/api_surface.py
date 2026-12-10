@@ -45,6 +45,7 @@ DECLARED = (
     "nse.seeded_faults",
     "nse.stimuli",
     "nse.streams",
+    "nse.vm",
 )
 
 Surface = dict[str, dict[str, Any]]

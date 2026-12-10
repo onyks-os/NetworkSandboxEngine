@@ -1,0 +1,595 @@
+"""nse.vm without QEMU (#56): a fake guest agent and a fake QMP on UNIX sockets.
+
+The fake agent runs guest-exec locally, so status, output, timeouts and kills
+are real processes; files are real files. The fake QMP creates the pcap file
+filter-dump would, and the fake beacon agent appends the frames QEMU would
+have seen. tests/test_vm_integration.py does the same against a real guest.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import shlex
+import shutil
+import socket
+import struct
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from nse import vm
+from nse.core import beacons
+from nse.formats.beacon import clocked_frame
+
+BOOT = "0f0e0d0c-0b0a-0908-0706-050403020100"
+
+
+class Server(threading.Thread):
+    """Newline-delimited JSON on a UNIX socket, one connection at a time."""
+
+    def __init__(
+        self, path: Path, handle: Callable[[socket.socket, bytes], None], greeting: bytes = b""
+    ) -> None:
+        super().__init__(daemon=True)
+        self.listener = socket.socket(socket.AF_UNIX)
+        self.listener.bind(str(path))
+        self.listener.listen()
+        self.handle, self.greeting = handle, greeting
+        self.conn: socket.socket | None = None
+
+    def run(self) -> None:
+        while True:
+            try:
+                conn, _ = self.listener.accept()
+            except OSError:
+                return
+            self.conn = conn
+            if self.greeting:
+                conn.sendall(self.greeting)
+            buffer = b""
+            with conn:
+                while True:
+                    try:
+                        block = conn.recv(1 << 20)
+                    except OSError:
+                        break
+                    if not block:
+                        break
+                    buffer += block
+                    while b"\n" in buffer:
+                        line, buffer = buffer.split(b"\n", 1)
+                        self.handle(conn, line)
+
+    def emit(self, message: dict[str, Any]) -> None:
+        assert self.conn is not None
+        self.conn.sendall(json.dumps(message).encode() + b"\n")
+
+    def close(self) -> None:
+        self.listener.close()
+
+
+def _pcap_record(frame: bytes) -> bytes:
+    now = time.time()
+    return struct.pack("<IIII", int(now), int(now % 1 * 1e6), len(frame), len(frame)) + frame
+
+
+class FakeGuest:
+    """The guest agent and QMP of one fake machine."""
+
+    def __init__(self, control: Path) -> None:
+        self.processes: dict[int, subprocess.Popen[bytes]] = {}
+        self.files: dict[int, Any] = {}
+        self.hmp: list[str] = []
+        self.links: dict[str, bool] = {}
+        self.pcap: Path | None = None
+        self.stale = True  # the first agent connection finds an old reply first
+        self.beacon_frames = 2
+        self.suspend_error = False
+        self.process = subprocess.Popen(["sleep", "60"])
+        self.qmp = Server(control / "qmp", self._qmp, b'{"QMP": {"version": {}}}\n')
+        self.qga = Server(control / "qga", self._qga)
+        self.qmp.start()
+        self.qga.start()
+
+    # ------------------------------------------------------------------ QMP
+
+    def _qmp(self, conn: socket.socket, line: bytes) -> None:
+        request = json.loads(line)
+        name, args = request["execute"], request.get("arguments", {})
+        reply: dict[str, Any] = {"return": {}, "id": request["id"]}
+        self.qmp.emit({"event": "NOISE"})  # events arrive between replies
+        if name == "object-add":
+            self.pcap = Path(args["file"])
+            self.pcap.write_bytes(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+        elif name == "query-status":
+            reply["return"] = {"status": "running"}
+        elif name == "set_link":
+            self.links[args["name"]] = args["up"]
+        elif name == "human-monitor-command":
+            self.hmp.append(args["command-line"])
+            reply["return"] = "Error: refused\r\n" if "bad" in args["command-line"] else ""
+        elif name == "system_wakeup":
+            conn.sendall(json.dumps(reply).encode() + b"\n")
+            self.qmp.emit({"event": "WAKEUP"})
+            return
+        elif name == "device_del":
+            conn.sendall(json.dumps(reply).encode() + b"\n")
+            self.qmp.emit({"event": "DEVICE_DELETED", "data": {"device": args["id"]}})
+            return
+        elif name == "boom":
+            reply = {
+                "error": {"class": "GenericError", "desc": "no such command"},
+                "id": request["id"],
+            }
+        conn.sendall(json.dumps(reply).encode() + b"\n")
+
+    # ------------------------------------------------------------------ guest agent
+
+    def _qga(self, conn: socket.socket, line: bytes) -> None:
+        if line.startswith(b"\xff"):
+            token = json.loads(line[1:])["arguments"]["id"]
+            if self.stale:
+                self.stale = False
+                conn.sendall(b'{"return": 1}\n\xff{"return": 2}\n')
+            conn.sendall(b"\xff" + json.dumps({"return": token}).encode() + b"\n")
+            return
+        request = json.loads(line)
+        name, args = request["execute"], request.get("arguments", {})
+        conn.sendall(b'{"return": {}, "id": 7}\n')  # someone else's reply
+        try:
+            result = self._agent(name, args)
+        except OSError as exc:
+            reply: dict[str, Any] = {"error": {"class": "GenericError", "desc": str(exc)}}
+        else:
+            if result is _NO_REPLY:
+                return
+            reply = {"return": result}
+        reply["id"] = request["id"]
+        conn.sendall(json.dumps(reply).encode() + b"\n")
+
+    def _agent(self, name: str, args: dict[str, Any]) -> Any:
+        if name == "guest-ping":
+            return {}
+        if name == "guest-exec":
+            argv = [args["path"], *args.get("arg", [])]
+            if argv[:2] == ["/bin/sh", "-c"] and "python3 -I -S -c" in argv[2]:
+                argv = ["/bin/sh", "-c", f"echo '{json.dumps(self._beacon(argv[2]))}'"]
+            elif argv[:2] == ["/bin/sh", "-c"] and "/sys/class/net/" in argv[2]:
+                argv = ["/bin/sh", "-c", "echo eth0"]
+            process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.processes[process.pid] = process
+            return {"pid": process.pid}
+        if name == "guest-exec-status":
+            process = self.processes[args["pid"]]
+            if process.poll() is None:
+                return {"exited": False}
+            out, err = process.communicate()
+            status: dict[str, Any] = {
+                "exited": True,
+                "out-data": base64.b64encode(out).decode(),
+                "err-data": base64.b64encode(err).decode(),
+            }
+            if b"TRUNCATE" in out:
+                status["out-truncated"] = True
+            if process.returncode < 0:
+                status["signal"] = -process.returncode
+            else:
+                status["exitcode"] = process.returncode
+            return status
+        if name == "guest-file-open":
+            handle = len(self.files) + 1
+            self.files[handle] = open(args["path"], args["mode"])  # noqa: SIM115 - closed below
+            return handle
+        if name == "guest-file-write":
+            return {"count": self.files[args["handle"]].write(base64.b64decode(args["buf-b64"]))}
+        if name == "guest-file-read":
+            data = self.files[args["handle"]].read(args["count"])
+            return {"count": len(data), "buf-b64": base64.b64encode(data).decode(), "eof": not data}
+        if name == "guest-file-close":
+            self.files.pop(args["handle"]).close()
+            return {}
+        if name == "guest-suspend-ram":
+            if self.suspend_error:
+                raise OSError("suspend not supported")
+            self.qmp.emit({"event": "SUSPEND"})
+            return _NO_REPLY
+        if name == "guest-shutdown":
+            if args["mode"] == "reboot":
+                self.qmp.emit({"event": "RESET"})
+            else:
+                self.process.terminate()
+            return _NO_REPLY
+        raise OSError(f"unknown command {name}")
+
+    def _beacon(self, command: str) -> dict[str, Any]:
+        plan = json.loads(shlex.split(command)[-1])
+        now = time.clock_gettime(time.CLOCK_BOOTTIME)
+        mac = bytes.fromhex("525400000000")
+        frames = [
+            clocked_frame(
+                plan["label"], plan["token"], BOOT, int(now * 1e9), int(now * 1e9), source_mac=mac
+            ),
+            clocked_frame(
+                plan["label"],
+                plan["token"],
+                BOOT,
+                int(now * 1e9),
+                int(now * 1e9),
+                follow_up=True,
+                source_mac=mac,
+            ),
+        ]
+        if self.pcap is not None:
+            with self.pcap.open("ab") as pcap:
+                for frame in frames[: self.beacon_frames]:
+                    pcap.write(_pcap_record(frame))
+        return {
+            "event": "beacon", "label": plan["label"], "token": plan["token"], "iface": plan["iface"],
+            "sent_at": time.time(), "mac": "52:54:00:00:00:00", "boot_id": BOOT,
+            "monotonic_before": now, "boottime_before": now, "monotonic_after": now, "boottime_after": now,
+        }  # fmt: skip
+
+    def close(self) -> None:
+        self.qmp.close()
+        self.qga.close()
+        for process in [self.process, *self.processes.values()]:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+        for file in self.files.values():
+            file.close()
+
+
+_NO_REPLY = object()
+
+
+@pytest.fixture
+def machine(tmp_path: Path) -> Iterator[tuple[vm.Machine, FakeGuest]]:
+    m = vm.Machine("fake", tmp_path / "base.qcow2", tmp_path, nics=["user", "user"])
+    control = tmp_path / "control"
+    control.mkdir()
+    guest = FakeGuest(control)
+    m._control = control
+    m._qmp = vm._QMP(control / "qmp")
+    m.process = guest.process
+    (tmp_path / "fake").mkdir()
+    yield m, guest
+    guest.close()
+    m.close()
+
+
+# --------------------------------------------------------------------------- images
+
+
+def test_verify_image_by_digest_and_by_checksums(tmp_path: Path) -> None:
+    image = tmp_path / "base.qcow2"
+    image.write_bytes(b"image")
+    sha512 = hashlib.sha512(b"image").hexdigest()
+    assert vm.verify_image(image, digest=f"sha512:{sha512.upper()}") == f"sha512:{sha512}"
+    sums = tmp_path / "SHA256SUMS"
+    sums.write_text(f"{hashlib.sha256(b'image').hexdigest()} *base.qcow2\nffff other.qcow2\n")
+    assert vm.verify_image(image, checksums=sums).startswith("sha256:")
+
+
+@pytest.mark.parametrize(
+    ("sums", "match"),
+    [
+        ("", "0 times"),
+        ("aa base.qcow2\nbb base.qcow2\n", "2 times"),
+        ("abcd base.qcow2\n", "unrecognised digest"),
+        (f"{'0' * 128} base.qcow2\n", "expected"),
+    ],
+)
+def test_verify_image_refuses(tmp_path: Path, sums: str, match: str) -> None:
+    image = tmp_path / "base.qcow2"
+    image.write_bytes(b"image")
+    (tmp_path / "SUMS").write_text(sums)
+    with pytest.raises(vm.MachineError, match=match):
+        vm.verify_image(image, checksums=tmp_path / "SUMS")
+
+
+def test_verify_image_needs_exactly_one_reference(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="exactly one"):
+        vm.verify_image(tmp_path / "x")
+    with pytest.raises(ValueError, match="exactly one"):
+        vm.verify_image(tmp_path / "x", digest="sha512:00", checksums=tmp_path / "y")
+    with pytest.raises(ValueError, match="algorithm"):
+        vm.verify_image(tmp_path / "x", digest="md6:00")
+
+
+# --------------------------------------------------------------------------- command line
+
+
+def test_the_command_line_keeps_control_off_the_network(tmp_path: Path) -> None:
+    code, template = tmp_path / "code.fd", tmp_path / "vars.fd"
+    code.write_bytes(b"c")
+    template.write_bytes(b"v")
+    m = vm.Machine(
+        "box", tmp_path / "base.qcow2", tmp_path, nics=["user", "socket,mcast=230.0.0.1:1234"],
+        firmware=(code, template), qemu_args=["-device", "virtio-rng-pci"],
+    )  # fmt: skip
+    m.work.mkdir()
+    m._control = tmp_path / "c"
+    argv = m.command()
+    joined = " ".join(argv)
+    assert "-nodefaults" in argv
+    assert "-device VGA" in " ".join(argv)  # or the guest may reset in a loop
+    assert argv[-2:] == ["-device", "virtio-rng-pci"]
+    assert "-netdev user,id=net0" in joined
+    assert "-netdev socket,mcast=230.0.0.1:1234,id=net1" in joined
+    assert f"id=nic1,mac={m.macs[1]}" in joined
+    assert m.macs[0] != m.macs[1]
+    assert "name=org.qemu.guest_agent.0" in joined
+    assert f"unix:{tmp_path / 'c' / 'qmp'}" in joined
+    assert (m.work / "firmware-vars.fd").read_bytes() == b"v"
+    assert "seed.iso" not in joined
+
+
+@pytest.mark.skipif(
+    not (shutil.which("genisoimage") or shutil.which("xorriso")), reason="no ISO tool"
+)
+def test_user_data_becomes_a_cidata_seed(tmp_path: Path) -> None:
+    m = vm.Machine("box", tmp_path / "base.qcow2", tmp_path, user_data="#cloud-config\n")
+    m.work.mkdir()
+    m._control = tmp_path / "c"
+    assert f"file={m.work / 'seed.iso'},if=virtio,format=raw,readonly=on" in m.command()
+    assert b"CIDATA" in (m.work / "seed.iso").read_bytes().upper()
+    assert "local-hostname: box" in (m.work / "meta-data").read_text()
+
+
+def test_start_reports_what_qemu_said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    image = tmp_path / "base.qcow2"
+    image.write_bytes(b"not an image at all")
+    m = vm.Machine("box", image, tmp_path, qemu="false")
+    info = json.dumps({"format": "raw"})
+    monkeypatch.setattr(vm, "_run", lambda argv: info if argv[1] == "info" else "")
+    with pytest.raises(vm.MachineError, match="QEMU did not start"):
+        m.start()
+    assert m._control is None
+    assert not m.booted
+
+
+def test_start_checks_the_image_first(tmp_path: Path) -> None:
+    image = tmp_path / "base.qcow2"
+    image.write_bytes(b"image")
+    m = vm.Machine("box", image, tmp_path, digest="sha512:" + "0" * 128)
+    with pytest.raises(vm.MachineError, match="expected"):
+        m.start()
+    assert not (tmp_path / "box").exists()
+
+
+def test_run_reports_the_tool_error() -> None:
+    with pytest.raises(vm.MachineError, match="exited 1"):
+        vm._run(["sh", "-c", "echo nope >&2; exit 1"])
+
+
+def test_nothing_works_before_start(tmp_path: Path) -> None:
+    m = vm.Machine("box", tmp_path / "base.qcow2", tmp_path)
+    for call in (lambda: m.qmp("query-status"), lambda: m.wait_for_qmp_event("X", 1),
+                 lambda: m.mark("x"), lambda: m._agent("guest-ping")):  # fmt: skip
+        with pytest.raises(vm.MachineError):
+            call()
+    with pytest.raises(vm.MachineError, match="no capture"):
+        m.stop_capture()
+    m.close()  # idempotent on a machine that never started
+
+
+# --------------------------------------------------------------------------- commands
+
+
+def test_execute_succeed_fail(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, _guest = machine
+    assert m.succeed("echo one", "echo two") == "one\ntwo\n"
+    assert m.execute("echo out; echo err >&2; exit 3") == (3, "out\n")
+    assert m.execute("kill -9 $$") == (137, "")
+    assert m.execute("sleep 5", check_return=False) == (-1, "")
+    assert m.fail("echo no; false") == "no\n"
+    with pytest.raises(vm.MachineError, match="exited 1: err"):
+        m.succeed("echo err >&2; false")
+    with pytest.raises(vm.MachineError, match="should have failed"):
+        m.fail("true")
+    with pytest.raises(vm.MachineError, match="truncated"):
+        m.succeed("echo TRUNCATE")
+
+
+def test_a_command_past_its_timeout_is_killed(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, guest = machine
+    with pytest.raises(TimeoutError, match=r"after 0\.3s"):
+        m.execute("sleep 30", timeout=0.3)
+    sleeper = next(p for p in guest.processes.values() if p.args == ["/bin/sh", "-c", "sleep 30"])
+    assert sleeper.wait(5) == -9
+
+
+def test_waits(machine: tuple[vm.Machine, FakeGuest], tmp_path: Path) -> None:
+    m, _guest = machine
+    flag = tmp_path / "flag"
+    threading.Timer(0.5, flag.touch).start()
+    m.wait_for_file(str(flag), timeout=10)
+    assert m.wait_until_succeeds(f"test -e {flag} && echo ok", 5) == "ok\n"
+    assert m.wait_until_fails("false", 5) == ""
+    with pytest.raises(TimeoutError, match="still exits 1"):
+        m.wait_until_succeeds("false", 0.5)
+
+
+def test_wait_for_unit(
+    machine: tuple[vm.Machine, FakeGuest], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, _guest = machine
+    states = iter(["activating\n", "active\n"])
+    monkeypatch.setattr(m, "succeed", lambda command: next(states))
+    m.wait_for_unit("x.service", timeout=5)
+    monkeypatch.setattr(m, "succeed", lambda command: "failed\n")
+    with pytest.raises(vm.MachineError, match="failed"):
+        m.wait_for_unit("x.service", timeout=5)
+    monkeypatch.setattr(m, "succeed", lambda command: "inactive\n")
+    with pytest.raises(TimeoutError, match="inactive"):
+        m.wait_for_unit("x.service", timeout=0)
+
+
+def test_wait_for_open_port_asks_ss(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, _guest = machine
+    seen: list[str] = []
+    monkeypatch.setattr(m, "wait_until_succeeds", lambda command, timeout: seen.append(command))
+    m.wait_for_open_port(22)
+    assert seen == ["ss -Htln 'sport = :22' | grep -q ."]
+
+
+def test_copy_both_ways(machine: tuple[vm.Machine, FakeGuest], tmp_path: Path) -> None:
+    m, _guest = machine
+    blob = os.urandom(vm._CHUNK * 2 + 5)
+    (tmp_path / "in").write_bytes(blob)
+    m.copy_from_host(tmp_path / "in", str(tmp_path / "guest" / "deep" / "blob"))
+    m.copy_from_machine(str(tmp_path / "guest" / "deep" / "blob"), tmp_path / "out")
+    assert (tmp_path / "out").read_bytes() == blob
+    with pytest.raises(vm.MachineError, match="guest-file-open"):
+        m.copy_from_machine(str(tmp_path / "missing"), tmp_path / "out2")
+
+
+def test_an_agent_error_is_a_machine_error(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, _guest = machine
+    with pytest.raises(vm.MachineError, match="unknown command guest-nope"):
+        m._agent("guest-nope")
+
+
+def test_wait_for_agent_gives_up_when_qemu_is_gone(tmp_path: Path) -> None:
+    m = vm.Machine("box", tmp_path / "base.qcow2", tmp_path)
+    m._control = tmp_path
+    m.process = subprocess.Popen(["true"])
+    m.process.wait()
+    with pytest.raises(vm.MachineError, match="QEMU exited"):
+        m.wait_for_agent(5)
+    m.process = subprocess.Popen(["sleep", "5"])
+    with pytest.raises(TimeoutError, match="silent"):
+        m.wait_for_agent(0)
+    m.close()
+
+
+# --------------------------------------------------------------------------- monitor and power
+
+
+def test_qmp_events_and_monitor(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, guest = machine
+    assert m.qmp("query-status") == {"status": "running"}
+    assert m.wait_for_qmp_event("NOISE", 1) == {"event": "NOISE"}
+    assert m.wait_for_qmp_event(lambda e: e["event"] == "NOISE", 1)["event"] == "NOISE"
+    with pytest.raises(TimeoutError, match="no NEVER QMP event"):
+        m.wait_for_qmp_event("NEVER", 0.2)
+    with pytest.raises(vm.MachineError, match="no such command"):
+        m.qmp("boom")
+    assert m.send_monitor_command("info network") == ""
+    with pytest.raises(vm.MachineError, match="refused"):
+        m._hmp("bad thing")
+    m.block()
+    assert guest.links == {"nic0": False, "nic1": False}
+    m.unblock(1)
+    assert guest.links == {"nic0": False, "nic1": True}
+    with pytest.raises(ValueError, match="no nic2"):
+        m.block(2)
+
+
+def test_suspend_wakeup_reboot_shutdown(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, guest = machine
+    m.suspend(5)
+    m.wakeup(5)
+    m.reboot(5)
+    guest.suspend_error = True
+    with pytest.raises(vm.MachineError, match="suspend not supported"):
+        m.suspend(5)
+    m.shutdown(5)
+    assert not m.booted
+
+
+def test_wait_for_shutdown_times_out(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, _guest = machine
+    with pytest.raises(TimeoutError, match="still running"):
+        m.wait_for_shutdown(0.1)
+    m.crash()
+    assert not m.booted
+
+
+def test_swap_network(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, guest = machine
+    m.swap_network(1, "user,net=10.0.9.0/24")
+    assert m.nics[1] == "user,net=10.0.9.0/24"
+    assert m._netdevs[1] != "net1"
+    assert guest.hmp == [
+        f"netdev_add user,net=10.0.9.0/24,id={m._netdevs[1]}",
+        f"device_add virtio-net-pci,netdev={m._netdevs[1]},id=nic1,mac={m.macs[1]}",
+    ]
+    m.start_capture(1)
+    with pytest.raises(vm.MachineError, match="stop the capture"):
+        m.swap_network(1, "user")
+
+
+# --------------------------------------------------------------------------- capture
+
+
+def test_a_capture_bracketed_by_beacons(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, guest = machine
+    start = m.start_capture()
+    assert start.label == "start"
+    assert start.clock is not None
+    assert start.clock.boot_id == BOOT
+    with pytest.raises(vm.MachineError, match="already running"):
+        m.start_capture()
+    assert guest.pcap is not None
+    with guest.pcap.open("ab") as pcap:
+        pcap.write(_pcap_record(b"\xff" * 12 + b"\x08\x00" + b"x" * 46))
+    middle = m.mark("middle")
+    report, packets = m.stop_capture()
+    assert [b.label for b in report.beacons_expected] == ["start", "middle", "stop"]
+    assert report.beacons_missing == []
+    assert report.window_complete is True
+    assert len(packets) == 1
+    assert middle.token in {s.token for s in report.beacons_seen}
+    assert m._capture is None
+
+
+def test_a_missing_closing_beacon_makes_the_window_incomplete(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, guest = machine
+    m.start_capture()
+    guest.beacon_frames = 0  # QEMU never forwarded it
+    real_monotonic = time.monotonic
+    calls = iter(range(1000))
+    monkeypatch.setattr(time, "monotonic", lambda: real_monotonic() + 5 * next(calls))
+    report, _packets = m.stop_capture()
+    assert report.beacons_missing == ["stop"]
+    assert report.window_complete is False
+
+
+def test_a_beacon_that_cannot_be_sent_stops_the_capture(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, _guest = machine
+    monkeypatch.setattr(
+        beacons, "agent_report", lambda out: (_ for _ in ()).throw(ValueError("no root"))
+    )
+    with pytest.raises(vm.MachineError, match="beacon 'start' not sent"):
+        m.start_capture()
+    assert m._capture is None
+    with pytest.raises(vm.MachineError, match="no capture"):
+        m.mark("x")
+
+
+def test_no_interface_with_the_mac(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, _guest = machine
+    real = m.succeed
+    monkeypatch.setattr(
+        m, "succeed", lambda *c, **k: "" if "/sys/class/net" in c[0] else real(*c, **k)
+    )
+    with pytest.raises(vm.MachineError, match="no interface with MAC"):
+        m.start_capture()

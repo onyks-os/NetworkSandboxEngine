@@ -1,0 +1,753 @@
+# Copyright (c) 2026 onyks
+# Licensed under the MIT License.
+
+"""
+QEMU machines for network tests: control off the network, capture outside the guest.
+
+A :class:`Machine` boots a disposable guest from a base image (a copy-on-write
+overlay, an optional cloud-init seed) and controls it over the QEMU guest agent
+on virtio-serial, never over the network under test, so the capture never holds
+control traffic. Its method names follow the NixOS test driver's ``Machine``::
+
+    from nse import vm
+
+    with vm.Machine("client", image, workdir, nics=["user"], user_data=CLOUD_CONFIG) as m:
+        m.start()
+        m.wait_until_succeeds("cloud-init status --wait")
+        m.start_capture()
+        m.succeed("curl -s http://example.org/ || true")
+        report, packets = m.stop_capture()
+        assert report.window_complete
+
+The capture is QEMU's ``filter-dump`` on the NIC's backend: what the guest sent
+and received, below anything that runs inside it. :meth:`Machine.start_capture`
+and :meth:`Machine.stop_capture` bracket it with beacons sent from inside the
+guest, so an empty capture of a working NIC can be told apart from a capture
+that saw nothing; :meth:`Machine.mark` adds more, and their clocks give a
+:class:`~nse.models.clock.ClockMap` that stays valid across
+:meth:`Machine.suspend`.
+
+Needs QEMU with KVM, ``qemu-img``, ``genisoimage`` or ``xorriso`` for a seed,
+and in the guest ``qemu-guest-agent`` with ``guest-exec`` allowed, plus
+``python3`` for beacons. Only the standard library and NSE are imported, and
+nothing needs root on the host.
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import hashlib
+import json
+import os
+import secrets
+import shlex
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+from nse.core import beacons
+from nse.models.capture_report import Beacon, CaptureReport
+
+__all__ = ["Machine", "MachineError", "verify_image"]
+
+_CHUNK = 1 << 20  # bytes per guest-file read or write
+_MAX_REPLY = 64 << 20
+
+
+class MachineError(RuntimeError):
+    """QEMU, its monitor or the guest agent refused, or a guest command failed."""
+
+
+def verify_image(
+    path: str | os.PathLike[str],
+    *,
+    digest: str | None = None,
+    checksums: str | os.PathLike[str] | None = None,
+) -> str:
+    """Check an image against *digest* (``"sha512:<hex>"``) or a ``SHA*SUMS`` file.
+
+    Exactly one of the two. The checksums file must list the image's file name
+    once; its algorithm is read from the digest's length. Returns
+    ``"<algorithm>:<hex>"``; ``MachineError`` on a mismatch.
+    """
+    image = Path(path)
+    if (digest is None) == (checksums is None):
+        raise ValueError("give exactly one of digest and checksums")
+    if checksums is not None:
+        entries = [
+            parts[0].lower()
+            for line in Path(checksums).read_text().splitlines()
+            if len(parts := line.split()) == 2 and parts[1].lstrip("*") == image.name
+        ]
+        if len(entries) != 1:
+            raise MachineError(f"{checksums} lists {image.name} {len(entries)} times, not once")
+        algorithm = {64: "sha256", 128: "sha512"}.get(len(entries[0]))
+        if algorithm is None:
+            raise MachineError(f"{checksums}: unrecognised digest for {image.name}")
+        digest = f"{algorithm}:{entries[0]}"
+    assert digest is not None
+    algorithm, _, expected = digest.partition(":")
+    if algorithm not in hashlib.algorithms_guaranteed or not expected:
+        raise ValueError(f"digest must be '<algorithm>:<hex>', not {digest!r}")
+    hasher = hashlib.new(algorithm)
+    with image.open("rb") as source:
+        while block := source.read(_CHUNK):
+            hasher.update(block)
+    actual = hasher.hexdigest()
+    if actual != expected.lower():
+        raise MachineError(f"{image} has {algorithm} {actual}, expected {expected}")
+    return f"{algorithm}:{actual}"
+
+
+class _Lines:
+    """Newline-delimited JSON over a UNIX socket, with timeouts that do not break it."""
+
+    def __init__(self, path: Path, timeout: float) -> None:
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(timeout)
+        try:
+            self.sock.connect(str(path))
+        except OSError:
+            self.sock.close()
+            raise
+        self.buffer = bytearray()
+
+    def send(self, data: bytes) -> None:
+        self.sock.sendall(data)
+
+    def read(self, timeout: float | None) -> bytes:
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while b"\n" not in self.buffer:
+            if deadline is not None:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError("no reply")
+                self.sock.settimeout(left)
+            else:
+                self.sock.settimeout(None)
+            try:
+                block = self.sock.recv(65536)
+            except TimeoutError:
+                continue  # the deadline check above raises
+            if not block:
+                raise MachineError("the control channel closed")
+            self.buffer += block
+            if len(self.buffer) > _MAX_REPLY:
+                raise MachineError("reply too large")
+        line, _, rest = self.buffer.partition(b"\n")
+        self.buffer[:] = rest
+        return bytes(line)
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+class _QMP:
+    """One QMP session; events that arrive meanwhile are kept for wait_event."""
+
+    def __init__(self, path: Path) -> None:
+        self.lines = _Lines(path, 10)
+        self.events: list[dict[str, Any]] = []
+        self.count = 0
+        self.lines.read(10)  # greeting
+        self.command("qmp_capabilities")
+
+    def command(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
+        self.count += 1
+        request: dict[str, Any] = {"execute": name, "id": self.count}
+        if arguments:
+            request["arguments"] = arguments
+        self.lines.send(json.dumps(request).encode() + b"\n")
+        while True:
+            reply = json.loads(self.lines.read(60))
+            if "event" in reply:
+                self.events.append(reply)
+            elif reply.get("id") == self.count:
+                if "error" in reply:
+                    raise MachineError(f"QMP {name}: {reply['error'].get('desc', reply['error'])}")
+                return reply.get("return")
+
+    def wait_event(self, match: Callable[[dict[str, Any]], bool], timeout: float) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout
+        while True:
+            for index, event in enumerate(self.events):
+                if match(event):
+                    return self.events.pop(index)
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("no matching QMP event")
+            with contextlib.suppress(TimeoutError):
+                reply = json.loads(self.lines.read(left))
+                if "event" in reply:
+                    self.events.append(reply)
+
+
+def _agent(path: Path, command: str, arguments: dict[str, Any] | None, *, reply: bool) -> Any:
+    """One guest-agent call, synchronised with guest-sync-delimited first."""
+    lines = _Lines(path, 10)
+    try:
+        token = secrets.randbits(52)
+        sync = {"execute": "guest-sync-delimited", "arguments": {"id": token}}
+        lines.send(b"\xff" + json.dumps(sync).encode() + b"\n")
+        while True:  # drop whatever an earlier, abandoned call left in the channel
+            line = lines.read(10)
+            if b"\xff" in line and json.loads(line.rsplit(b"\xff", 1)[1]).get("return") == token:
+                break
+        request: dict[str, Any] = {"execute": command, "id": token}
+        if arguments is not None:
+            request["arguments"] = arguments
+        lines.send(json.dumps(request).encode() + b"\n")
+        if not reply:  # guest-shutdown and guest-suspend-*: no reply on success, an error at once
+            deadline = time.monotonic() + 2
+            try:
+                while (
+                    answer := json.loads(lines.read(max(deadline - time.monotonic(), 0.01)))
+                ).get("id") != token:
+                    pass
+            except (TimeoutError, MachineError):
+                return None
+            if "error" in answer:
+                raise MachineError(f"guest agent {command}: {answer['error'].get('desc', answer)}")
+            return None
+        while True:
+            answer = json.loads(lines.read(60))
+            if answer.get("id") != token:
+                continue
+            if "error" in answer:
+                raise MachineError(f"guest agent {command}: {answer['error'].get('desc', answer)}")
+            return answer["return"]
+    finally:
+        lines.close()
+
+
+class Machine:
+    """One disposable QEMU guest, controlled over the guest agent.
+
+    *image* is the base disk; it is never written: the guest runs on an overlay
+    in ``workdir/name``, which also holds the console log, QEMU's log and the
+    captures. *digest* or *checksums* checks the image first (see
+    :func:`verify_image`). Each entry of *nics* is a ``-netdev`` backend
+    without its id (``"user"``, ``"socket,mcast=230.0.0.1:1234"``, ...); NIC
+    *i* is ``nic<i>`` with MAC :attr:`macs` ``[i]``. *user_data* becomes a
+    cloud-init seed. *firmware* is ``(code, vars_template)`` for UEFI; the
+    template is copied. *qemu_args* are appended to the command line.
+
+    :meth:`close` (or leaving the ``with`` block) kills QEMU and deletes the
+    overlay, seed and sockets; logs and captures stay.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        image: str | os.PathLike[str],
+        workdir: str | os.PathLike[str],
+        *,
+        nics: Sequence[str] = ("user",),
+        memory: int = 1024,
+        cpus: int = 2,
+        user_data: str | None = None,
+        firmware: tuple[str | os.PathLike[str], str | os.PathLike[str]] | None = None,
+        digest: str | None = None,
+        checksums: str | os.PathLike[str] | None = None,
+        qemu: str = "qemu-system-x86_64",
+        qemu_args: Sequence[str] = (),
+    ) -> None:
+        self.name = name
+        self.image = Path(image).resolve()
+        self.work = Path(workdir) / name
+        self.nics = list(nics)
+        unique = secrets.token_bytes(2).hex()
+        self.macs = [f"52:54:00:{unique[:2]}:{unique[2:]}:{i:02x}" for i in range(len(nics))]
+        self.memory, self.cpus = memory, cpus
+        self.user_data, self.firmware = user_data, firmware
+        self.digest, self.checksums = digest, checksums
+        self.qemu, self.qemu_args = qemu, list(qemu_args)
+        self.process: subprocess.Popen[bytes] | None = None
+        self._control: Path | None = None
+        self._qmp: _QMP | None = None
+        self._netdevs = [f"net{i}" for i in range(len(nics))]
+        self._capture: tuple[int, Path, list[Beacon]] | None = None
+        self._captures = 0
+
+    # ------------------------------------------------------------------ lifecycle
+
+    @property
+    def booted(self) -> bool:
+        return self.process is not None and self.process.poll() is None
+
+    def start(self) -> None:
+        """Boot the guest and connect to its monitor; a no-op if it is running.
+
+        Does not wait for the guest: the first command waits for its agent.
+        """
+        if self.booted:
+            return
+        if self.digest is not None or self.checksums is not None:
+            verify_image(self.image, digest=self.digest, checksums=self.checksums)
+        self.work.mkdir(parents=True, exist_ok=True)
+        self._control = Path(tempfile.mkdtemp(prefix="nse-vm-"))  # short: AF_UNIX paths
+        info = json.loads(_run(["qemu-img", "info", "--output=json", str(self.image)]))
+        disk = self.work / "disk.qcow2"
+        disk.unlink(missing_ok=True)
+        _run(
+            [
+                "qemu-img",
+                "create",
+                "-q",
+                "-f",
+                "qcow2",
+                "-F",
+                info["format"],
+                "-b",
+                str(self.image),
+                str(disk),
+            ]
+        )
+        with (self.work / "qemu.log").open("ab") as log:
+            self.process = subprocess.Popen(
+                self.command(), stdout=log, stderr=log, stdin=subprocess.DEVNULL
+            )
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                self._qmp = _QMP(self._control / "qmp")
+                return
+            except (OSError, MachineError, TimeoutError):
+                if not self.booted or time.monotonic() > deadline:
+                    self.close()
+                    raise MachineError(
+                        f"{self.name}: QEMU did not start: {self._log_tail()}"
+                    ) from None
+                time.sleep(0.1)
+
+    def command(self) -> list[str]:
+        """The QEMU command line :meth:`start` runs (it writes the seed and firmware copy)."""
+        assert self._control is not None, "start() builds the command"
+        argv = [
+            self.qemu, "-name", self.name, "-nodefaults", "-display", "none",
+            # Without a display device Debian's kernel resets before its first line
+            # on QEMU 10.2 under nested KVM (GitHub's AMD runners): a boot loop.
+            "-device", "VGA",
+            "-machine", "pc,accel=kvm", "-cpu", "host", "-m", str(self.memory), "-smp", str(self.cpus),
+            "-global", "PIIX4_PM.disable_s3=0",  # suspend()
+            "-drive", f"file={self.work / 'disk.qcow2'},if=virtio",
+            "-device", "virtio-serial",
+            "-chardev", f"socket,path={self._control / 'qga'},server=on,wait=off,id=qga",
+            "-device", "virtserialport,chardev=qga,name=org.qemu.guest_agent.0",
+            "-qmp", f"unix:{self._control / 'qmp'},server=on,wait=off",
+            "-serial", f"file:{self.work / 'console.log'}",
+        ]  # fmt: skip
+        for i, backend in enumerate(self.nics):
+            argv += ["-netdev", f"{backend},id={self._netdevs[i]}"]
+            argv += [
+                "-device",
+                f"virtio-net-pci,netdev={self._netdevs[i]},id=nic{i},mac={self.macs[i]}",
+            ]
+        if self.user_data is not None:
+            argv += ["-drive", f"file={self._seed()},if=virtio,format=raw,readonly=on"]
+        if self.firmware is not None:
+            code, template = self.firmware
+            variables = self.work / "firmware-vars.fd"
+            shutil.copyfile(template, variables)
+            argv += ["-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={code}"]
+            argv += ["-drive", f"if=pflash,format=raw,unit=1,file={variables}"]
+        return argv + self.qemu_args
+
+    def _seed(self) -> Path:
+        assert self.user_data is not None
+        (self.work / "user-data").write_text(self.user_data)
+        (self.work / "meta-data").write_text(
+            f"instance-id: {self.name}-{secrets.token_hex(4)}\nlocal-hostname: {self.name}\n"
+        )
+        seed = self.work / "seed.iso"
+        seed.unlink(missing_ok=True)
+        tool = shutil.which("genisoimage") or shutil.which("xorriso")
+        if tool is None:
+            raise MachineError("a cloud-init seed needs genisoimage or xorriso")
+        prefix = [tool] if tool.endswith("genisoimage") else [tool, "-as", "mkisofs"]
+        _run([*prefix, "-quiet", "-output", str(seed), "-volid", "cidata", "-joliet", "-rock",
+              str(self.work / "user-data"), str(self.work / "meta-data")])  # fmt: skip
+        return seed
+
+    def wait_for_agent(self, timeout: float = 900) -> None:
+        """Wait until the guest agent answers; ``MachineError`` if QEMU exits first."""
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                self._agent("guest-ping")
+                return
+            except (OSError, MachineError, TimeoutError, ValueError):
+                if not self.booted:
+                    raise MachineError(f"{self.name}: QEMU exited: {self._log_tail()}") from None
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"{self.name}: guest agent silent for {timeout}s") from None
+                time.sleep(1)
+
+    def shutdown(self, timeout: float = 900) -> None:
+        """Power the guest off from inside and wait for QEMU to exit."""
+        self._agent("guest-shutdown", {"mode": "powerdown"}, reply=False)
+        self.wait_for_shutdown(timeout)
+
+    def reboot(self, timeout: float = 120) -> None:
+        """Reboot from inside; returns when QEMU has reset, before the guest is up."""
+        self._agent("guest-shutdown", {"mode": "reboot"}, reply=False)
+        self.wait_for_qmp_event("RESET", timeout)
+
+    def crash(self) -> None:
+        """Kill QEMU at once, as pulling the plug."""
+        if self.process is not None and self.process.poll() is None:
+            self.process.kill()
+            self.process.wait(10)
+
+    def wait_for_shutdown(self, timeout: float = 900) -> None:
+        if self.process is not None:
+            try:
+                self.process.wait(timeout)
+            except subprocess.TimeoutExpired:
+                raise TimeoutError(f"{self.name}: still running after {timeout}s") from None
+
+    def suspend(self, timeout: float = 60) -> None:
+        """Suspend the guest to RAM; it sleeps until :meth:`wakeup`.
+
+        ``CLOCK_BOOTTIME`` keeps counting in the guest, so beacons sent before
+        and after still belong to one :class:`~nse.models.clock.ClockMap` boot.
+        """
+        self._agent("guest-suspend-ram", reply=False)
+        self.wait_for_qmp_event("SUSPEND", timeout)
+
+    def wakeup(self, timeout: float = 60) -> None:
+        """Wake a suspended guest and wait for its agent."""
+        self.qmp("system_wakeup")
+        self.wait_for_qmp_event("WAKEUP", timeout)
+        self.wait_for_agent(timeout)
+
+    def close(self) -> None:
+        """Kill QEMU and delete the overlay, seed and sockets; logs and captures stay."""
+        self.crash()
+        if self._qmp is not None:
+            self._qmp.lines.close()
+            self._qmp = None
+        if self._control is not None:
+            shutil.rmtree(self._control, ignore_errors=True)
+            self._control = None
+        for name in ("disk.qcow2", "seed.iso", "firmware-vars.fd"):
+            (self.work / name).unlink(missing_ok=True)
+        self._capture = None
+
+    def __enter__(self) -> Machine:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    # ------------------------------------------------------------------ commands
+
+    def execute(
+        self,
+        command: str,
+        check_return: bool = True,
+        check_output: bool = True,
+        timeout: float | None = 900,
+    ) -> tuple[int, str]:
+        """Run *command* with ``/bin/sh -c`` as root; its status and stdout.
+
+        With *check_return* false, returns ``(-1, "")`` without waiting. Past
+        *timeout* the command is killed and ``TimeoutError`` raised.
+        """
+        status, out, _err = self._exec(command, check_return, check_output, timeout)
+        return status, out
+
+    def _exec(
+        self, command: str, wait: bool = True, capture: bool = True, timeout: float | None = 900
+    ) -> tuple[int, str, str]:
+        self.wait_for_agent()
+        pid = self._agent(
+            "guest-exec", {"path": "/bin/sh", "arg": ["-c", command], "capture-output": capture}
+        )["pid"]
+        if not wait:
+            return -1, "", ""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        delay = 0.05
+        while True:
+            status = self._agent("guest-exec-status", {"pid": pid})
+            if status.get("exited"):
+                break
+            if deadline is not None and time.monotonic() > deadline:
+                with contextlib.suppress(MachineError, OSError, TimeoutError):
+                    self._agent("guest-exec", {"path": "/bin/kill", "arg": ["-KILL", str(pid)]})
+                raise TimeoutError(f"{self.name}: {command!r} still running after {timeout}s")
+            time.sleep(delay)
+            delay = min(delay * 2, 1.0)
+        if status.get("out-truncated") or status.get("err-truncated"):
+            raise MachineError(f"{self.name}: the guest agent truncated the output of {command!r}")
+        out, err = (
+            base64.b64decode(status.get(key, "")).decode(errors="replace")
+            for key in ("out-data", "err-data")
+        )
+        code = status["exitcode"] if "exitcode" in status else 128 + status.get("signal", 0)
+        return code, out, err
+
+    def succeed(self, *commands: str, timeout: float | None = None) -> str:
+        """Run each command; their stdout, or ``MachineError`` at the first that fails."""
+        output = ""
+        for command in commands:
+            status, out, err = self._exec(command, timeout=timeout)
+            if status != 0:
+                raise MachineError(f"{self.name}: {command!r} exited {status}: {err[-2000:]}")
+            output += out
+        return output
+
+    def fail(self, *commands: str, timeout: float | None = None) -> str:
+        """Run each command; their stdout, or ``MachineError`` at the first that succeeds."""
+        output = ""
+        for command in commands:
+            status, out, _err = self._exec(command, timeout=timeout)
+            if status == 0:
+                raise MachineError(f"{self.name}: {command!r} succeeded but should have failed")
+            output += out
+        return output
+
+    def wait_until_succeeds(self, command: str, timeout: float = 900) -> str:
+        return self._retry(command, True, timeout)
+
+    def wait_until_fails(self, command: str, timeout: float = 900) -> str:
+        return self._retry(command, False, timeout)
+
+    def _retry(self, command: str, success: bool, timeout: float) -> str:
+        deadline = time.monotonic() + timeout
+        while True:
+            left = max(deadline - time.monotonic(), 1)
+            status, out, err = self._exec(command, timeout=left)
+            if (status == 0) == success:
+                return out
+            if time.monotonic() > deadline:
+                raise TimeoutError(
+                    f"{self.name}: {command!r} still exits {status} after {timeout}s: {err[-2000:]}"
+                )
+            time.sleep(1)
+
+    def wait_for_unit(self, unit: str, timeout: float = 900) -> None:
+        """Wait until a systemd unit is active; ``MachineError`` if it fails."""
+        command = f"systemctl show --property=ActiveState --value {shlex.quote(unit)}"
+        deadline = time.monotonic() + timeout
+        while (state := self.succeed(command).strip()) != "active":
+            if state == "failed":
+                raise MachineError(f"{self.name}: unit {unit} failed")
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"{self.name}: unit {unit} is {state} after {timeout}s")
+            time.sleep(1)
+
+    def wait_for_file(self, path: str, timeout: float = 900) -> None:
+        self.wait_until_succeeds(f"test -e {shlex.quote(path)}", timeout)
+
+    def wait_for_open_port(self, port: int, timeout: float = 900) -> None:
+        """Wait until something listens on TCP *port* in the guest (``ss``)."""
+        self.wait_until_succeeds(f"ss -Htln 'sport = :{int(port)}' | grep -q .", timeout)
+
+    def copy_from_host(self, source: str | os.PathLike[str], target: str) -> None:
+        """Copy one host file to *target* in the guest, creating its directory."""
+        self.succeed(f"mkdir -p {shlex.quote(os.path.dirname(target) or '.')}")
+        handle = self._agent("guest-file-open", {"path": target, "mode": "wb"})
+        try:
+            with open(source, "rb") as data:
+                while block := data.read(_CHUNK):
+                    self._agent(
+                        "guest-file-write",
+                        {"handle": handle, "buf-b64": base64.b64encode(block).decode()},
+                    )
+        finally:
+            self._agent("guest-file-close", {"handle": handle})
+
+    def copy_from_machine(self, source: str, target: str | os.PathLike[str]) -> None:
+        """Copy one guest file to *target* on the host."""
+        self.wait_for_agent()
+        handle = self._agent("guest-file-open", {"path": source, "mode": "rb"})
+        try:
+            with open(target, "wb") as data:
+                while True:
+                    block = self._agent("guest-file-read", {"handle": handle, "count": _CHUNK})
+                    data.write(base64.b64decode(block.get("buf-b64", "")))
+                    if block.get("eof") or not block.get("count"):
+                        break
+        finally:
+            self._agent("guest-file-close", {"handle": handle})
+
+    # ------------------------------------------------------------------ monitor
+
+    def qmp(self, command: str, arguments: dict[str, Any] | None = None) -> Any:
+        """One QMP command; its ``return``, or ``MachineError``."""
+        if self._qmp is None:
+            raise MachineError(f"{self.name}: not started")
+        return self._qmp.command(command, arguments)
+
+    def send_monitor_command(self, command: str) -> str:
+        """One human-monitor (HMP) command, over QMP; its output."""
+        return str(self.qmp("human-monitor-command", {"command-line": command}))
+
+    def wait_for_qmp_event(
+        self, match: str | Callable[[dict[str, Any]], bool], timeout: float = 600
+    ) -> dict[str, Any]:
+        """The first QMP event since start() not yet returned that *match* accepts.
+
+        *match* is an event name or a predicate on the event.
+        """
+        if self._qmp is None:
+            raise MachineError(f"{self.name}: not started")
+        accept = (lambda event: event.get("event") == match) if isinstance(match, str) else match
+        try:
+            return self._qmp.wait_event(accept, timeout)
+        except TimeoutError:
+            raise TimeoutError(f"{self.name}: no {match} QMP event in {timeout}s") from None
+
+    def block(self, nic: int | None = None) -> None:
+        """Take a NIC's link down (all NICs if None), as unplugging its cable."""
+        for i in self._nic_indexes(nic):
+            self.qmp("set_link", {"name": f"nic{i}", "up": False})
+
+    def unblock(self, nic: int | None = None) -> None:
+        for i in self._nic_indexes(nic):
+            self.qmp("set_link", {"name": f"nic{i}", "up": True})
+
+    def swap_network(self, nic: int, backend: str, timeout: float = 30) -> None:
+        """Unplug NIC *nic* and plug a new one, same MAC, into *backend*.
+
+        The guest sees the link go and a new one come, as a laptop moving
+        between networks. A capture on that NIC must be stopped first.
+        """
+        self._nic_indexes(nic)
+        if self._capture is not None and self._capture[0] == nic:
+            raise MachineError(f"{self.name}: stop the capture on nic{nic} before swapping it")
+        self.qmp("device_del", {"id": f"nic{nic}"})
+        self.wait_for_qmp_event(
+            lambda e: (
+                e.get("event") == "DEVICE_DELETED"
+                and e.get("data", {}).get("device") == f"nic{nic}"
+            ),
+            timeout,
+        )
+        self.qmp("netdev_del", {"id": self._netdevs[nic]})
+        self._netdevs[nic] = f"net{nic}x{secrets.token_hex(2)}"
+        self.nics[nic] = backend
+        self._hmp(f"netdev_add {backend},id={self._netdevs[nic]}")
+        self._hmp(
+            f"device_add virtio-net-pci,netdev={self._netdevs[nic]},id=nic{nic},mac={self.macs[nic]}"
+        )
+
+    def _hmp(self, command: str) -> None:
+        output = self.send_monitor_command(command).strip()
+        if output:  # HMP reports errors as text, with a successful QMP reply
+            raise MachineError(f"{self.name}: {command}: {output}")
+
+    def _nic_indexes(self, nic: int | None) -> range:
+        if nic is None:
+            return range(len(self.nics))
+        if not 0 <= nic < len(self.nics):
+            raise ValueError(f"{self.name} has no nic{nic}")
+        return range(nic, nic + 1)
+
+    # ------------------------------------------------------------------ capture
+
+    def start_capture(self, nic: int = 0) -> Beacon:
+        """Start QEMU's ``filter-dump`` on NIC *nic*, then send a beacon from the guest.
+
+        Returns that beacon. Only one capture runs at a time.
+        """
+        self._nic_indexes(nic)
+        if self._capture is not None:
+            raise MachineError(f"{self.name}: a capture is already running")
+        self._captures += 1
+        path = self.work / f"capture-{self._captures}.pcap"
+        self.qmp(
+            "object-add",
+            {
+                "qom-type": "filter-dump",
+                "id": "nse-capture",
+                "netdev": self._netdevs[nic],
+                "file": str(path),
+            },
+        )
+        self._capture = (nic, path, [])
+        try:
+            return self.mark("start")
+        except BaseException:
+            with contextlib.suppress(MachineError, OSError, TimeoutError):
+                self.qmp("object-del", {"id": "nse-capture"})
+            self._capture = None
+            raise
+
+    def mark(self, label: str) -> Beacon:
+        """Send a beacon from the guest on the captured NIC; the capture must see it."""
+        if self._capture is None:
+            raise MachineError(f"{self.name}: no capture is running")
+        nic, _path, expected = self._capture
+        mac = self.macs[nic]
+        iface = self.succeed(
+            f'for d in /sys/class/net/*; do [ "$(cat $d/address)" = {mac} ] && basename $d; done; true'
+        ).strip()
+        if not iface:
+            raise MachineError(f"{self.name}: no interface with MAC {mac} in the guest")
+        argv, _token = beacons.agent_command(iface, label)
+        status, out, err = self._exec(shlex.join(argv), timeout=60)
+        try:
+            beacon = beacons.agent_report(out)
+        except ValueError as exc:
+            raise MachineError(
+                f"{self.name}: beacon {label!r} not sent ({status}): {exc} {err[-500:]}"
+            ) from None
+        expected.append(beacon)
+        return beacon
+
+    def stop_capture(
+        self, *, required_bytes: int | None = None, keep: Callable[[Any], bool] | None = None
+    ) -> tuple[CaptureReport, list[Any]]:
+        """Send the closing beacon, stop the capture, and read it with
+        :meth:`CaptureReport.from_pcap` (same *required_bytes* and *keep*).
+
+        QEMU writes frames as it forwards them; the closing beacon is awaited
+        in the file for up to 10 s before the filter is removed. If it is
+        still missing, the report says so and the window is not complete.
+        """
+        if self._capture is None:
+            raise MachineError(f"{self.name}: no capture is running")
+        _nic, path, expected = self._capture
+        try:
+            end = self.mark("stop")
+            token = bytes.fromhex(end.token)
+            deadline = time.monotonic() + 10
+            while (
+                path.read_bytes().count(token) < 2 and time.monotonic() < deadline
+            ):  # frame + follow-up
+                time.sleep(0.05)
+        finally:
+            self._capture = None
+            self.qmp("object-del", {"id": "nse-capture"})
+        return CaptureReport.from_pcap(
+            path, required_bytes=required_bytes, expected_beacons=expected, keep=keep
+        )
+
+    # ------------------------------------------------------------------ internals
+
+    def _agent(
+        self, command: str, arguments: dict[str, Any] | None = None, *, reply: bool = True
+    ) -> Any:
+        if self._control is None:
+            raise MachineError(f"{self.name}: not started")
+        return _agent(self._control / "qga", command, arguments, reply=reply)
+
+    def _log_tail(self) -> str:
+        with contextlib.suppress(OSError):
+            return (self.work / "qemu.log").read_text(errors="replace")[-2000:]
+        return ""
+
+
+def _run(argv: list[str]) -> str:
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=120, check=False)
+    if result.returncode:
+        raise MachineError(f"{argv[0]} exited {result.returncode}: {result.stderr.strip()[-2000:]}")
+    return result.stdout

@@ -29,8 +29,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   `collect_oracle_errors`, `reduce_verdicts`, `beacons`, and `mac_address`
   (the 2.x `nse.core.scapy_injector._get_mac_address`). The public API is
   these names plus `nse.agents`, `nse.classifier`, `nse.formats.beacon`,
-  `nse.formats.pcap`, `nse.receivers`, `nse.seeded_faults`, `nse.stimuli` and
-  `nse.streams`;
+  `nse.formats.pcap`, `nse.receivers`, `nse.seeded_faults`, `nse.stimuli`,
+  `nse.streams` and `nse.vm`;
   `scripts/api_surface.py` records it in `tests/data/api-3.0.0.json`. The old
   import paths still work, and the 2.1.2 snapshot is no longer checked.
 - A nightly canary (`.github/workflows/ttp-canary.yml`) runs TTP's zero-leak
@@ -44,6 +44,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   is not run), runs the caller's oracle, and reports leaks detected / planted
   and false alarms on the controls. An oracle that returns `None`, anything
   but a bool, or raises makes that fault `inconclusive`. NSE ships no faults.
+- `nse.vm` (extra `nse[vm]`, no Python dependency): a `Machine` boots a
+  disposable QEMU/KVM guest on an overlay of a verified image
+  (`verify_image`), with an optional cloud-init seed and UEFI firmware. It is
+  controlled over the guest agent and QMP, never over the network under test,
+  with the NixOS test driver's method names (`succeed`, `fail`,
+  `wait_until_succeeds`, `wait_for_unit`, `copy_from_host`, `block`, ...),
+  plus `suspend()`/`wakeup()` and `swap_network()`. `start_capture()` and
+  `stop_capture()` capture a NIC outside the guest with QEMU's `filter-dump`,
+  bracketed by beacons sent from inside it, and return
+  `CaptureReport.from_pcap()`: a capture that missed a beacon is not a
+  complete window. Beacons from `mark()` give a `ClockMap` that stays valid
+  across a suspend.
 
 ### Removed
 

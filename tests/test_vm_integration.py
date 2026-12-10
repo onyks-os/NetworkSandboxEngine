@@ -1,0 +1,140 @@
+"""nse.vm on a real QEMU guest (#56).
+
+Needs KVM and a Debian genericcloud image: NSE_VM_IMAGE names it and
+NSE_VM_CHECKSUMS its SHA512SUMS. cloud-init installs the guest agent over the
+user network, so the guest needs the Internet. One guest, one test: booting is
+the expensive part. NSE_VM_REQUIRE=1 (CI) turns a skip into a failure.
+"""
+
+from __future__ import annotations
+
+import os
+import struct
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from nse import vm
+from nse.models.clock import ClockMap
+
+IMAGE = os.environ.get("NSE_VM_IMAGE")
+CHECKSUMS = os.environ.get("NSE_VM_CHECKSUMS")
+REQUIRED = os.environ.get("NSE_VM_REQUIRE") == "1"
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
+        not REQUIRED and not (IMAGE and CHECKSUMS),
+        reason="NSE_VM_IMAGE and NSE_VM_CHECKSUMS not set",
+    ),
+    pytest.mark.skipif(
+        not REQUIRED and not os.access("/dev/kvm", os.R_OK | os.W_OK), reason="needs KVM"
+    ),
+]
+
+CLOUD_CONFIG = """#cloud-config
+package_update: true
+packages: [qemu-guest-agent]
+runcmd:
+  - [systemctl, start, qemu-guest-agent]
+"""
+SEND_UDP = "python3 -c \"import socket; socket.socket(2, 2).sendto(b'nse-vm', ('10.0.2.2', 9))\""
+
+
+def _udp_to_gateway(packets: list[Any]) -> int:
+    return sum(
+        1
+        for p in packets
+        if bytes(p)[12:14] == b"\x08\x00"
+        and bytes(p)[30:34] == bytes([10, 0, 2, 2])
+        and struct.unpack("!H", bytes(p)[36:38])[0] == 9
+    )
+
+
+def test_a_guest_end_to_end(tmp_path: Path) -> None:
+    assert IMAGE
+    assert CHECKSUMS
+    assert vm.verify_image(IMAGE, checksums=CHECKSUMS).startswith("sha512:")
+    with vm.Machine("guest", IMAGE, tmp_path, user_data=CLOUD_CONFIG, checksums=CHECKSUMS) as m:
+        m.start()
+        m.wait_for_agent(900)
+        m.wait_for_unit("qemu-guest-agent")
+
+        assert m.succeed("echo one", "echo two") == "one\ntwo\n"
+        assert m.execute("echo out; echo err >&2; exit 3") == (3, "out\n")
+        m.fail("false")
+        with pytest.raises(vm.MachineError, match="exited 1"):
+            m.succeed("false")
+        with pytest.raises(TimeoutError):
+            m.execute("sleep 30", timeout=2)
+        m.wait_for_file("/etc/os-release")
+        m.wait_for_open_port(22)
+
+        blob = os.urandom(3 * 1024 * 1024 + 7)  # crosses the 1 MiB chunks
+        (tmp_path / "in").write_bytes(blob)
+        m.copy_from_host(tmp_path / "in", "/root/new/dir/blob")
+        m.copy_from_machine("/root/new/dir/blob", tmp_path / "out")
+        assert (tmp_path / "out").read_bytes() == blob
+
+        # The capture sees what the guest sends and the beacons that bracket it.
+        m.start_capture()
+        m.succeed(SEND_UDP)
+        report, packets = m.stop_capture()
+        assert report.beacons_missing == []
+        assert len(report.beacons_seen) >= 2
+        assert report.window_complete is True, report.errors
+        assert _udp_to_gateway(packets) == 1
+        assert not any(b"guest-exec" in bytes(p) for p in packets)  # control stays off the NIC
+
+        # An empty window is still vouched for by its beacons.
+        m.start_capture()
+        report, packets = m.stop_capture(keep=lambda p: bytes(p)[12:14] == b"\x08\x00")
+        assert report.window_complete is True
+        assert _udp_to_gateway(packets) == 0
+
+        iface = m.succeed(f"grep -l {m.macs[0]} /sys/class/net/*/address").split("/")[4]
+        m.block()
+        m.wait_until_succeeds(f"test $(cat /sys/class/net/{iface}/carrier) = 0", 30)
+        m.unblock()
+        m.wait_until_succeeds(f"test $(cat /sys/class/net/{iface}/carrier) = 1", 30)
+
+        assert "nic0" in m.send_monitor_command("info network")
+        assert m.qmp("query-status")["status"] == "running"
+
+        # Suspend: the guest's CLOCK_BOOTTIME keeps counting, so one ClockMap boot
+        # spans beacons sent before and after.
+        m.start_capture()
+        before = m.mark("before")
+        m.suspend()
+        assert m.qmp("query-status")["status"] == "suspended"
+        time.sleep(3)
+        m.wakeup()
+        after = m.mark("after")
+        report, _packets = m.stop_capture()
+        assert report.window_complete is True, report.errors
+        assert before.clock
+        assert after.clock
+        assert before.clock.boot_id == after.clock.boot_id
+        clock = ClockMap.from_beacons(report.beacons_seen)
+        first = clock.to_capture(before.clock.boot_id, before.clock.boottime_before)
+        last = clock.to_capture(after.clock.boot_id, after.clock.boottime_before)
+        assert first is not None
+        assert last is not None
+        assert last.time - first.time > 3
+
+        # Move the guest to another network, as a laptop between two places.
+        m.swap_network(0, "user,net=10.0.9.0/24")
+        m.wait_until_succeeds("ip -4 addr | grep -q 'inet 10.0.9.'", 120)
+
+        boot = m.succeed("cat /proc/sys/kernel/random/boot_id")
+        m.reboot()
+        m.wait_for_agent(300)
+        assert m.succeed("cat /proc/sys/kernel/random/boot_id") != boot
+
+        m.shutdown(120)
+        assert m.process is not None
+        assert m.process.returncode == 0
+    assert not (tmp_path / "guest" / "disk.qcow2").exists()
+    assert (tmp_path / "guest" / "console.log").exists()

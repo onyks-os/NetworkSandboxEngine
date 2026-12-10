@@ -3522,6 +3522,9 @@
   },
   "streams": {
    "kind": "module"
+  },
+  "vm": {
+   "kind": "module"
   }
  },
  "nse.agents": {
@@ -5631,6 +5634,687 @@
     }
    ],
    "returns": "Correlation"
+  }
+ },
+ "nse.vm": {
+  "Machine": {
+   "attributes": [
+    "booted",
+    "image",
+    "macs",
+    "name",
+    "nics",
+    "process",
+    "work"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "__init__": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "name"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "image"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "workdir"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "nics"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "memory"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "cpus"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "user_data"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "firmware"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "digest"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "checksums"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "qemu"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "qemu_args"
+      }
+     ],
+     "returns": "None"
+    },
+    "block": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "nic"
+      }
+     ],
+     "returns": "None"
+    },
+    "close": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "None"
+    },
+    "command": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "list[str]"
+    },
+    "copy_from_host": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "source"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "target"
+      }
+     ],
+     "returns": "None"
+    },
+    "copy_from_machine": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "source"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "target"
+      }
+     ],
+     "returns": "None"
+    },
+    "crash": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "None"
+    },
+    "execute": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "command"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "check_return"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "check_output"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "tuple[int, str]"
+    },
+    "fail": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "var_positional",
+       "name": "commands"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "timeout"
+      }
+     ],
+     "returns": "str"
+    },
+    "mark": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "label"
+      }
+     ],
+     "returns": "Beacon"
+    },
+    "qmp": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "command"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "arguments"
+      }
+     ],
+     "returns": "Any"
+    },
+    "reboot": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "None"
+    },
+    "send_monitor_command": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "command"
+      }
+     ],
+     "returns": "str"
+    },
+    "shutdown": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "None"
+    },
+    "start": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "None"
+    },
+    "start_capture": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "nic"
+      }
+     ],
+     "returns": "Beacon"
+    },
+    "stop_capture": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "required_bytes"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "keep"
+      }
+     ],
+     "returns": "tuple[CaptureReport, list[Any]]"
+    },
+    "succeed": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "var_positional",
+       "name": "commands"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "timeout"
+      }
+     ],
+     "returns": "str"
+    },
+    "suspend": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "None"
+    },
+    "swap_network": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "nic"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "backend"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "None"
+    },
+    "unblock": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "nic"
+      }
+     ],
+     "returns": "None"
+    },
+    "wait_for_agent": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "None"
+    },
+    "wait_for_file": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "path"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "None"
+    },
+    "wait_for_open_port": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "port"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "None"
+    },
+    "wait_for_qmp_event": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "match"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "dict[str, Any]"
+    },
+    "wait_for_shutdown": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "None"
+    },
+    "wait_for_unit": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "unit"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "None"
+    },
+    "wait_until_fails": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "command"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "str"
+    },
+    "wait_until_succeeds": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "command"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "str"
+    },
+    "wakeup": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "None"
+    }
+   }
+  },
+  "MachineError": {
+   "attributes": [],
+   "bases": [
+    "RuntimeError"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "__package__": {
+   "kind": "meta",
+   "package": false
+  },
+  "verify_image": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "path"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "digest"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "checksums"
+    }
+   ],
+   "returns": "str"
   }
  }
 }
