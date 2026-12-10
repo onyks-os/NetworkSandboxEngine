@@ -37,6 +37,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   suite against NSE `main`. It is not a required check: a failure opens or
   comments on one issue. Before a release it must be green on the release
   commit.
+- A weekly mutation gate (`.github/workflows/mutation.yml`,
+  `scripts/mutation_gate.py`) runs mutmut on the verdict-path modules and
+  fails on any survivor not in `tests/data/mutation-survivors.txt`, the
+  survivors a person has read and found not to turn a FAIL into a PASS. Not a
+  required check: a failure opens, or comments on, one issue.
 - `nse.seeded_faults`: a `Fault` is a named change to a ruleset's text and the
   verdict it must produce (a leak, or none for a control). `run(faults,
   ruleset, oracle)` plants each one, proves it applied (its target text is in

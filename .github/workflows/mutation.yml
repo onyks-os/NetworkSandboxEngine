@@ -1,0 +1,65 @@
+name: Mutation gate
+
+# mutmut on the verdict-path modules against the unit suite (#61). A survivor
+# nobody has reviewed fails the job: only a person can tell whether it turns a
+# FAIL into a PASS. Weekly and on demand; not a required check. On main, a
+# failure opens, or comments on, one issue.
+
+on:
+  schedule:
+    - cron: "41 2 * * 1"
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths: [ .github/workflows/mutation.yml, scripts/mutation_gate.py ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: No unreviewed survivor on the verdict path
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: write
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+        cache: 'pip'
+
+    - name: Install NSE and mutmut
+      run: python -m pip install -e ".[dev]" "mutmut==3.10.0"
+
+    - name: Run the gate
+      run: python scripts/mutation_gate.py "$RUNNER_TEMP/mutants" --report "$RUNNER_TEMP/mutation.md"
+
+    - name: Open or refresh the mutation issue
+      if: failure() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        title="Unreviewed mutation survivors on the verdict path"
+        body="$(printf '%s\n\n' "$RUN_URL"; head -c 60000 "$RUNNER_TEMP/mutation.md" 2>/dev/null || echo 'The gate did not produce a report; see the run.')"
+        number=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+        if [ -n "$number" ]; then
+          gh issue comment "$number" --body "$body"
+        else
+          gh issue create --title "$title" --label quality --body "$body
+
+        Read each survivor. If it can turn a FAIL into a PASS, kill it with a test. Otherwise run \`python scripts/mutation_gate.py DIR --update\` and commit tests/data/mutation-survivors.txt."
+        fi

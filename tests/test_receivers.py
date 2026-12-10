@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import signal
@@ -255,6 +256,21 @@ def test_malformed_dns_queries_are_logged_not_answered(query: bytes) -> None:
 
 def test_stun_ignores_what_is_not_a_binding_request() -> None:
     assert agent.stun_response(b"\x00\x01", ("127.0.0.1", 1)) == (None, "none")
+
+
+def test_the_agent_reads_every_setting_the_spec_sends() -> None:
+    """#61: a plan key the agent does not read falls back to its default in silence."""
+    spec = dataclasses.replace(
+        receivers.dns("127.0.0.1", 0, ttl=7), record_bytes=99, idle_timeout=0.5
+    )
+    plan = spec.plan()
+    server = agent.Receiver(plan)
+    assert server.record_bytes == 99
+    assert server.idle_timeout == 0.5
+    reply, _ = agent.dns_response(_query(1), plan["dns"])
+    assert reply is not None
+    ttl = reply[-10:-6]  # the answer's TTL, before RDLENGTH and the address
+    assert ttl == (7).to_bytes(4, "big")
 
 
 def test_the_receiver_closes_idle_connections() -> None:
