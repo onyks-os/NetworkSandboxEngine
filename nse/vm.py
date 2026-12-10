@@ -331,6 +331,9 @@ class Machine:
         assert self._control is not None, "start() builds the command"
         argv = [
             self.qemu, "-name", self.name, "-nodefaults", "-display", "none",
+            # Without a display device Debian's kernel resets before its first line
+            # on QEMU 10.2 under nested KVM (GitHub's AMD runners): a boot loop.
+            "-device", "VGA",
             "-machine", "pc,accel=kvm", "-cpu", "host", "-m", str(self.memory), "-smp", str(self.cpus),
             "-global", "PIIX4_PM.disable_s3=0",  # suspend()
             "-drive", f"file={self.work / 'disk.qcow2'},if=virtio",

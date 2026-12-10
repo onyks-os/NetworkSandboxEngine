@@ -321,6 +321,7 @@ def test_the_command_line_keeps_control_off_the_network(tmp_path: Path) -> None:
     argv = m.command()
     joined = " ".join(argv)
     assert "-nodefaults" in argv
+    assert "-device VGA" in " ".join(argv)  # or the guest may reset in a loop
     assert argv[-2:] == ["-device", "virtio-rng-pci"]
     assert "-netdev user,id=net0" in joined
     assert "-netdev socket,mcast=230.0.0.1:1234,id=net1" in joined
