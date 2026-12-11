@@ -218,7 +218,7 @@ async def test_a_packet_on_the_wire_contradicts_a_probe_that_produced_none(
 
 @pytest.mark.asyncio
 async def test_observe_passes_identity_and_capture_options(capture: SimpleNamespace) -> None:
-    from nse.models.process import ProcessIdentity
+    from nse import ProcessIdentity
 
     stimulus = FakeStimulus(_result())
     identity = ProcessIdentity(uid=1000, gid=1000)

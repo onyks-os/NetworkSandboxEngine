@@ -18,9 +18,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from nse import reduce_verdicts
 from nse.cli import runner as runner_module
 from nse.cli.runner import SuiteOutcome, run_suite
-from nse.core.verdicts import reduce_verdicts
 from nse.models.artifacts import artifact_entry
 from nse.models.experiment_report import (
     CanaryObservation,

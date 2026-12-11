@@ -22,6 +22,7 @@ from scapy.packet import Raw
 from nse import (
     CaptureReport,
     Endpoint,
+    Gap,
     Receipt,
     ReceiptLog,
     StimulusStream,
@@ -33,7 +34,7 @@ from nse import (
 )
 from nse.core import probe_packets
 from nse.models.process import EffectiveIdentity, ProcessResult
-from nse.models.stream import Fate, Gap
+from nse.models.stream import Fate
 from nse.streams import RunningStream
 
 PREFIX = "0123456789abcdef"

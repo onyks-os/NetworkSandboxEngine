@@ -28,11 +28,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from nse import IdentityError, ProcessExitedError, ProcessStartError
 from nse.core import process as process_module
 from nse.core.process import (
-    IdentityError,
-    ProcessExitedError,
-    ProcessStartError,
     ProtectedNamespaceError,
     namespace_processes,
     signal_namespace,
@@ -706,7 +704,7 @@ async def test_pidfd_works_with_and_without_the_python_wrappers(
 
 
 async def test_a_listener_is_ready_only_once_it_has_bound() -> None:
-    from nse.core.mock_listener import start_listener
+    from nse import start_listener
 
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))

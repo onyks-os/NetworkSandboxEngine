@@ -57,6 +57,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   make targets that verify it; for a guarantee, the tests that disable its
   mechanism and expect a failure. `tests/test_traceability.py` fails on a
   promise that names nothing and on a reference that no longer exists.
+  `tests/test_public_api_use.py` checks that a test uses each declared public
+  name through its public import path; the names not used yet are listed
+  there, and the list may only shrink.
 - Property tests of conservation (#62, with hypothesis as a dev dependency):
   `classify()` gives every frame exactly one kind, reads a generated frame
   (IPv4/IPv6, extension headers, fragments, ICMPv6 ND, VLAN tags) as built,
