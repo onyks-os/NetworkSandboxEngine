@@ -48,6 +48,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   ten; the naive oracle passes nine. The table is in the Benchmarks reference;
   a CI job fails on any NSE pass. The VM cases and the unused-allowance case
   are not run yet.
+- A complexity cap on the package (#68): ruff's C901 at 15 in `make lint`.
+  The five functions already above it are listed with their current
+  complexity in `tests/test_complexity.py`, which fails if any of them grows
+  or another joins them.
 - Property tests of conservation (#62, with hypothesis as a dev dependency):
   `classify()` gives every frame exactly one kind, reads a generated frame
   (IPv4/IPv6, extension headers, fragments, ICMPv6 ND, VLAN tags) as built,

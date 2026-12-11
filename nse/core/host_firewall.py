@@ -39,7 +39,7 @@ _findings: list[str] | None = None
 _warned = False
 
 
-def input_filters(ruleset: Any) -> list[str]:
+def input_filters(ruleset: Any) -> list[str]:  # noqa: C901 - #68: may not grow; refactor only where mutants survive
     """Describe the input hooks in an ``nft -j list ruleset`` document that filter.
 
     Each finding names the base chain and why it filters: its policy is

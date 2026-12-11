@@ -250,7 +250,7 @@ class RunningStream:
         return log
 
 
-def correlate(
+def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants survive
     stream: StreamLog,
     packets: Iterable[Any] | None,
     receipts: ReceiptLog | None = None,

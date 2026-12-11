@@ -99,8 +99,21 @@ line-length = 100
 target-version = "py310"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "C4", "RUF", "PT"]
+select = ["E", "F", "I", "UP", "B", "SIM", "C4", "RUF", "PT", "C90"]
 ignore = ["E501", "PT011"]
+
+# The complexity cap (#68) is for the package. Tests, examples, scripts and
+# benchmarks are not on it.
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["C901"]
+"examples/**" = ["C901"]
+"scripts/**" = ["C901"]
+"benchmarks/**" = ["C901"]
+
+# No new function above 15. The five above it carry `noqa: C901` naming #68 and
+# may not grow; they are refactored only where mutants survive in them.
+[tool.ruff.lint.mccabe]
+max-complexity = 15
 
 [tool.mypy]
 python_version = "3.10"

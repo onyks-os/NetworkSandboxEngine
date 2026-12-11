@@ -177,7 +177,7 @@ class StreamLog(BaseModel):
         )
 
 
-def parse_log(
+def parse_log(  # noqa: C901 - #68: may not grow; refactor only where mutants survive
     output: bytes,
     stream_id: str,
     *,
