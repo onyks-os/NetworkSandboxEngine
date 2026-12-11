@@ -171,12 +171,18 @@ def test_nse_and_tshark_agree_with_every_label() -> None:
     assert contents.error is None, contents.error
     assert contents.link_type is not None
     assert len(contents.records) == len(labels)
-    command = [tshark, "-r", str(CORPUS), "-n", "-o", "ip.defragment:FALSE"]
+    # The pcap goes in on stdin: Ubuntu's AppArmor profile keeps tshark out of the
+    # runner's workspace.
+    command = [tshark, "-r", "-", "-n", "-o", "ip.defragment:FALSE"]
     command += ["-o", "ipv6.defragment:FALSE", "-T", "fields", "-E", "occurrence=a"]
     command += [arg for name in TSHARK_FIELDS for arg in ("-e", name)]
-    done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=60)
-    assert done.returncode == 0, f"tshark failed ({done.returncode}): {done.stderr.strip()}"
-    out = done.stdout
+    done = subprocess.run(
+        command, input=CORPUS.read_bytes(), capture_output=True, check=False, timeout=60
+    )
+    assert done.returncode == 0, (
+        f"tshark failed ({done.returncode}): {done.stderr.decode().strip()}"
+    )
+    out = done.stdout.decode()
     rows = [dict(zip(TSHARK_FIELDS, line.split("\t"), strict=True)) for line in out.splitlines()]
     assert len(rows) == len(labels)
 
