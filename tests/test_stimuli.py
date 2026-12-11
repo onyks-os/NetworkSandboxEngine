@@ -262,6 +262,7 @@ async def test_icmp_echo_through_a_ping_socket(local_sandbox: Any, host: str) ->
 
 
 @pytest.mark.asyncio
+@pytest.mark.integration
 @pytest.mark.skipif(os.geteuid() != 0, reason="raw sockets need root here")
 @pytest.mark.parametrize("host", LOOPBACKS)
 async def test_icmp_echo_through_a_raw_socket(local_sandbox: Any, host: str) -> None:

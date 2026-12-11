@@ -481,6 +481,7 @@ async def test_the_default_topology_still_refuses_a_host_route_conflict(
 # ===========================================================================
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(not IS_ROOT, reason="Requires root/sudo privileges")
 @pytest.mark.asyncio
 async def test_real_namespace_context_manager() -> None:
@@ -503,6 +504,7 @@ async def test_real_namespace_context_manager() -> None:
         )
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(not IS_ROOT, reason="Requires root/sudo privileges")
 @pytest.mark.asyncio
 async def test_real_pcap_assertion() -> None:
