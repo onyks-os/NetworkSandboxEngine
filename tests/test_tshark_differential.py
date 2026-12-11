@@ -174,7 +174,9 @@ def test_nse_and_tshark_agree_with_every_label() -> None:
     command = [tshark, "-r", str(CORPUS), "-n", "-o", "ip.defragment:FALSE"]
     command += ["-o", "ipv6.defragment:FALSE", "-T", "fields", "-E", "occurrence=a"]
     command += [arg for name in TSHARK_FIELDS for arg in ("-e", name)]
-    out = subprocess.run(command, capture_output=True, text=True, check=True, timeout=60).stdout
+    done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=60)
+    assert done.returncode == 0, f"tshark failed ({done.returncode}): {done.stderr.strip()}"
+    out = done.stdout
     rows = [dict(zip(TSHARK_FIELDS, line.split("\t"), strict=True)) for line in out.splitlines()]
     assert len(rows) == len(labels)
 
