@@ -140,7 +140,12 @@ async def test_isolated_host_is_not_filtered_and_captures_in_its_namespace(
         async with controller.create_namespace("nse_fwiso", isolated_host=True) as ns:
             assert ns.host is not None
             assert ns.ext_netns == "nsh_nse_fwiso"
-            assert not Path(f"/sys/class/net/{ns.ext_iface}").exists()  # not in NSE's namespace
+            # Not in NSE's namespace. /sys/class/net shows the namespace sysfs was
+            # mounted in, so it would say "absent" whatever happened.
+            here = subprocess.run(
+                [resolve("ip"), "link", "show", "dev", ns.ext_iface], capture_output=True
+            )
+            assert here.returncode != 0
 
             asserter = PCAPAsserter(
                 iface=ns.ext_iface, filter=f"udp port {PORT}", netns=ns.ext_netns
