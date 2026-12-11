@@ -63,9 +63,19 @@ jobs:
     - name: Bootstrap Environment
       run: make setup
 
+    # The decoding check (#64) needs tshark, an independent decoder. It skips
+    # where tshark is missing; NSE_REQUIRE_TSHARK makes that a failure here.
+    - name: Install tshark
+      run: |
+        sudo apt-get update
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark
+        tshark --version | head -1
+
     # The floor lives in the Makefile so `make verify` locally and CI cannot
     # disagree about what "covered enough" means.
     - name: Run unit tests with the coverage ratchet
+      env:
+        NSE_REQUIRE_TSHARK: "1"
       run: make coverage
 
   runtime-compatibility:
