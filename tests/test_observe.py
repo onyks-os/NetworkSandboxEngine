@@ -15,7 +15,7 @@ from scapy.layers.inet import IP, UDP
 from scapy.layers.l2 import Ether
 from scapy.packet import Raw
 
-from nse import stimuli
+from nse import UNKNOWN, InconclusiveError, stimuli
 from nse.core import probe_packets, sniffer
 from nse.models.stimulus import Endpoint, Receipt, ReceiptLog, StimulusResult
 
@@ -163,9 +163,11 @@ async def test_an_absence_the_capture_cannot_vouch_for_is_unknown(
     capture.healthy, capture.complete = healthy, complete
     capture.packets = [REQUEST] if healthy else []
     seen = await stimuli.observe(SANDBOX, FakeStimulus(_result()), settle=0)  # type: ignore[arg-type]
-    assert seen.on_wire is (True if healthy else None)  # what was seen still counts
-    assert seen.reply_on_wire is None
-    assert seen.received is None
+    assert seen.on_wire is (True if healthy else UNKNOWN)  # what was seen still counts
+    assert seen.reply_on_wire is UNKNOWN
+    assert seen.received is UNKNOWN
+    with pytest.raises(InconclusiveError):  # the trap the docs used to warn about
+        assert not seen.received
     assert seen.receipts is None
     assert capture.stopped == (1 if healthy else 0)  # a broken capture's list is never read
     assert "unknown" in seen.describe()
@@ -177,7 +179,7 @@ async def test_an_incomplete_receiver_log_cannot_say_not_received(
 ) -> None:
     receiver = FakeReceiver(ReceiptLog(complete=False, problems=("gap",)))
     seen = await stimuli.observe(SANDBOX, FakeStimulus(_result()), receiver=receiver, settle=0)  # type: ignore[arg-type]
-    assert seen.received is None
+    assert seen.received is UNKNOWN
     found = FakeReceiver(ReceiptLog(receipts=(_receipt(),), complete=False))
     seen = await stimuli.observe(SANDBOX, FakeStimulus(_result()), receiver=found, settle=0)  # type: ignore[arg-type]
     assert seen.received is True  # what is in the log was received
@@ -342,8 +344,8 @@ async def test_an_unseen_canary_makes_every_absence_unknown(capture: SimpleNames
     assert not window.vouched
     assert not window.conclusive
     assert window[0].on_wire is True  # what was seen still counts
-    assert window[1].on_wire is None  # but no absence is vouched for
-    assert window[1].reply_on_wire is None
+    assert window[1].on_wire is UNKNOWN  # but no absence is vouched for
+    assert window[1].reply_on_wire is UNKNOWN
     assert len(window) == 2
     assert [o.result.probe_id for o in window] == [PROBE, "1" * 24]
     assert "canary: NOT seen" in window[1].describe()

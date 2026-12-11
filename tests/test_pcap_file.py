@@ -15,7 +15,7 @@ from scapy.layers.inet import IP, UDP
 from scapy.layers.l2 import Ether
 from scapy.packet import Raw
 
-from nse import Beacon, CaptureReport, StimulusStream, correlate, stimuli
+from nse import UNKNOWN, Beacon, CaptureReport, StimulusStream, correlate, stimuli
 from nse.core import probe_packets
 from nse.formats import beacon as beacon_format
 from nse.formats import pcap
@@ -286,7 +286,7 @@ def test_correlate_accepts_an_absence_only_from_a_complete_file(tmp_path: Path) 
     )
     blind = correlate(log, cut_packets, capture=cut)
     assert not blind.conclusive
-    assert blind.fates[1].on_wire is None  # never "not sent"
+    assert blind.fates[1].on_wire is UNKNOWN  # never "not sent"
 
 
 # --------------------------------------------------------------------------- bounded memory

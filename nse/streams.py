@@ -50,6 +50,7 @@ from nse.core.paths import BinaryNotFoundError
 from nse.core.process import ManagedProcess, ProcessExitedError, ProcessStartError
 from nse.models.capture_report import CaptureReport
 from nse.models.clock import ClockMap
+from nse.models.fact import UNKNOWN, Fact
 from nse.models.process import ProcessIdentity, ProcessResult
 from nse.models.stimulus import ReceiptLog
 from nse.models.stream import (
@@ -347,23 +348,23 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
             continue
         result = attempt.result
         if index is None:
-            on_wire: bool | None = None
+            on_wire: Fact = UNKNOWN
         elif _after(index.requests(result), floors.get(seq)):
             on_wire = True
         else:
-            on_wire = False if capture_conclusive else None
-        received: bool | None = None
+            on_wire = False if capture_conclusive else UNKNOWN
+        received: Fact = UNKNOWN
         if receipts is not None:
             if by_probe.get(result.probe_id) or unmarked.matching(result):
                 received = True
             elif receipts.complete:
                 received = False
-        if received and on_wire is False:
+        if received is True and on_wire is False:
             contradictions.append(
                 f"seq {seq}: the receiver logged it but the capture did not see it: "
                 "the capture is blind to this path"
             )
-        if on_wire and (
+        if on_wire is True and (
             result.outcome == "could_not_run"
             or (result.outcome == "refused" and result.stage == "send")
         ):
@@ -481,15 +482,15 @@ def _unlogged(
     contradictions: list[str],
 ) -> Fate:
     """The fate of a sequence number missing from the log: what the instruments saw of it."""
-    received = True if by_probe.get(f"{stream.stream_id}{seq:08x}") else None
-    on_wire: bool | None = True if seen else None
-    if received and not seen and capture_conclusive:
+    received: Fact = True if by_probe.get(f"{stream.stream_id}{seq:08x}") else UNKNOWN
+    on_wire: Fact = True if seen else UNKNOWN
+    if received is True and not seen and capture_conclusive:
         on_wire = False
         contradictions.append(
             f"seq {seq}: the receiver logged it but the capture did not see it: "
             "the capture is blind to this path"
         )
-    if (seen or received) and stream.complete and stream.cut is None:
+    if (seen or received is True) and stream.complete and stream.cut is None:
         contradictions.append(
             f"seq {seq}: {'the capture saw' if seen else 'the receiver logged'} it, but the "
             "stream's complete log has no such attempt"
@@ -548,12 +549,12 @@ def _on_capture_clock(
     return placed, ((times[0], times[-1]) if times else (None, None))
 
 
-def _status(outcome: str, on_wire: bool | None, received: bool | None) -> FateStatus:
+def _status(outcome: str, on_wire: Fact, received: Fact) -> FateStatus:
     # The strongest evidence wins: what a receiver logged or a capture saw
     # happened, whatever the process says.
-    if received:
+    if received is True:
         return "received"
-    if on_wire:
+    if on_wire is True:
         return "on_wire"
     if outcome == "could_not_run":
         return "not_sent"

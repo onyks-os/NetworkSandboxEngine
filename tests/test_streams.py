@@ -20,6 +20,7 @@ from scapy.layers.inet6 import IPv6
 from scapy.packet import Raw
 
 from nse import (
+    UNKNOWN,
     CaptureReport,
     Endpoint,
     Gap,
@@ -405,8 +406,8 @@ def test_every_status_is_reached_and_a_complete_window_is_conclusive() -> None:
 
 def test_without_a_capture_nothing_is_said_about_the_wire() -> None:
     joined = correlate(_log(*_even(3)), None)
-    assert {f.on_wire for f in joined.fates} == {None}
-    assert {f.received for f in joined.fates} == {None}
+    assert {f.on_wire for f in joined.fates} == {UNKNOWN}
+    assert {f.received for f in joined.fates} == {UNKNOWN}
     assert not joined.conclusive
     assert not any(f.conclusive for f in joined.fates)
     assert "INCONCLUSIVE: no capture" in joined.describe()
@@ -425,7 +426,7 @@ def test_a_capture_that_cannot_vouch_leaves_absences_unknown(
     capture: CaptureReport | None,
 ) -> None:
     joined = correlate(_log(*_even(2)), [_packet(1)], capture=capture)
-    assert [f.on_wire for f in joined.fates] == [True, None]
+    assert [f.on_wire for f in joined.fates] == [True, UNKNOWN]
     assert [f.status for f in joined.fates] == ["on_wire", "sent_not_seen"]
     assert not joined.fates[1].conclusive
     assert not joined.conclusive
@@ -445,13 +446,13 @@ def test_a_missing_beacon_makes_the_correlation_inconclusive() -> None:
     assert blind.window_complete is False
     joined = correlate(_log(*_even(2)), [], capture=blind)
     assert not joined.conclusive
-    assert [f.on_wire for f in joined.fates] == [None, None]
+    assert [f.on_wire for f in joined.fates] == [UNKNOWN, UNKNOWN]
 
 
 def test_an_incomplete_receiver_log_proves_no_absence() -> None:
     receipts = ReceiptLog(complete=False, problems=("output cut",))
     joined = correlate(_log(*_even(1)), [_packet(1)], receipts, capture=_capture())
-    assert joined.fates[0].received is None
+    assert joined.fates[0].received is UNKNOWN
     assert joined.fates[0].status == "on_wire"
     assert not joined.fates[0].conclusive
     assert any("output cut" in p for p in joined.problems)
@@ -681,7 +682,7 @@ def test_a_packet_of_an_attempt_the_log_lacks_is_reported_on_the_wire() -> None:
         "on_wire",
         None,
         True,
-        None,
+        UNKNOWN,
     )
     assert orphan.orphan
     assert not orphan.conclusive
@@ -729,7 +730,7 @@ def test_an_orphan_only_the_receiver_logged() -> None:
         "the capture is blind to this path",
     )
     unknown = correlate(_cut_log(*_even(3)), None, receipts)
-    assert unknown.orphans[0].on_wire is None
+    assert unknown.orphans[0].on_wire is UNKNOWN
     assert unknown.contradictions == ()
     complete = correlate(_log(*_even(3)), None, receipts)
     assert "the receiver logged it, but the stream's complete log" in complete.contradictions[0]

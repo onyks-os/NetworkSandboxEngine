@@ -24,6 +24,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   could hide the next case's leak (#86). Wrap a flush in cleanup in
   `contextlib.suppress(RuntimeError)` if its failure must not mask the error
   being handled.
+- A fact the instrument cannot vouch for is `nse.UNKNOWN`, not `None`:
+  `Observation.on_wire`, `received` and `reply_on_wire`, `Fate.on_wire` and
+  `received`, and `StimulusResult.connected`. `UNKNOWN` raises
+  `nse.InconclusiveError` when read as a bool. Before, `assert not
+  seen.on_wire` passed on `None`, so a capture that could not see the probe
+  read as one that saw it blocked; the docs only warned against it. `is True`
+  and `is False` work as before; replace `is None` on these fields with
+  `is UNKNOWN`. In JSON, `UNKNOWN` is still `null`.
 
 ### Added
 

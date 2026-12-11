@@ -6,16 +6,18 @@ failing, not the firewall working. `nse.observe()` runs a
 [stimulus](stimuli.md) with a capture armed and, optionally, a
 [receiver](receivers.md) listening, and reports four facts separately:
 
-| Fact | Source | `True` | `False` | `None` (unknown) |
+| Fact | Source | `True` | `False` | `UNKNOWN` |
 | --- | --- | --- | --- | --- |
 | `sent` | the sending process | the send call succeeded | it did not | never |
 | `on_wire` | the capture | the probe's packet was seen | a complete, healthy capture did not see it | the capture was incomplete or unhealthy and did not see it |
 | `received` | the receiver's log | the receiver logged the probe | a complete log does not have it | no receiver, or an incomplete log without it |
 | `reply_on_wire` | the capture | a reply was seen | as for `on_wire` | as for `on_wire` |
 
-`None` is the instrument saying it cannot vouch for the absence. A test must
-never read it as `False`: `assert not seen.on_wire` passes on `None`, so assert
-`seen.on_wire is False`.
+`nse.UNKNOWN` is the instrument saying it cannot vouch for the absence. It is
+neither true nor false: reading it as a bool raises `nse.InconclusiveError`, so
+`assert not seen.on_wire` fails on it instead of passing. Assert
+`seen.on_wire is False` to say what you mean, and test for the third case with
+`seen.on_wire is UNKNOWN`. A stimulus's `connected` (TCP) works the same way.
 
 ---
 
@@ -52,8 +54,8 @@ async def test_nobody_cannot_reach_the_host() -> None:
     assert control.received is True, control.describe()
     assert control.reply_on_wire is True, control.describe()
 
-    assert blocked.on_wire is False, blocked.describe()    # not None: a complete window
-    assert blocked.received is False, blocked.describe()   # not None: a complete log
+    assert blocked.on_wire is False, blocked.describe()    # not UNKNOWN: a complete window
+    assert blocked.received is False, blocked.describe()   # not UNKNOWN: a complete log
     assert blocked.contradictions() == [], blocked.describe()
 ```
 
@@ -110,7 +112,7 @@ assert seen.on_wire is False, seen.describe()
 ```
 
 Unless the canary was seen on the wire, no absence is `False`: `on_wire`,
-`reply_on_wire` and the other unseen facts become `None`, and `describe()`
+`reply_on_wire` and the other unseen facts become `UNKNOWN`, and `describe()`
 says `canary: NOT seen`. A capture that stopped reading, or never watched the
 traffic's link, cannot vouch for a silence it did not observe. The
 [beacons](beacons.md) prove the same thing at the link level, and the two

@@ -27,6 +27,7 @@ from .models.capture_report import (
 )
 from .models.clock import BootClock, ClockMap, MappedTime
 from .models.experiment_report import ExperimentReport, PositiveControl
+from .models.fact import UNKNOWN, InconclusiveError, Unknown
 from .models.process import EffectiveIdentity, ProcessIdentity, ProcessResult
 from .models.stimulus import Endpoint, Receipt, ReceiptLog, ShapeSpec, StimulusResult
 from .models.stream import Correlation, Fate, Gap, StreamAttempt, StreamLog
@@ -45,6 +46,7 @@ except PackageNotFoundError:  # pragma: no cover - running from a bare checkout
     __version__ = "0.0.0.dev0"
 
 __all__ = [
+    "UNKNOWN",
     "Beacon",
     "BeaconSighting",
     "BootClock",
@@ -62,6 +64,7 @@ __all__ = [
     "Gap",
     "HarvestState",
     "IdentityError",
+    "InconclusiveError",
     "ListenerStartError",
     "ManagedProcess",
     "MappedTime",
@@ -98,6 +101,7 @@ __all__ = [
     "TopologyType",
     "TraceEvent",
     "TraceHarvester",
+    "Unknown",
     "Window",
     "__version__",
     "agents",

@@ -97,7 +97,8 @@ so. An orphan has no start time: `between()` keeps one that may have started
 in the slice, and is then inconclusive. Each `Fate` also keeps the attempt's `StimulusResult` and the
 two facts it rests on, `on_wire` and `received`. As in
 [`observe()`](observing-a-stimulus.md), each is `True`, `False` (a complete
-instrument did not see it) or `None` (it cannot say). `fate.conclusive` is
+instrument did not see it) or `UNKNOWN` (it cannot say; it raises if read as
+a bool). `fate.conclusive` is
 `True` only when the status rests on facts the instruments can vouch for.
 
 `joined.counts()`, `joined.with_status("on_wire", "received")` and

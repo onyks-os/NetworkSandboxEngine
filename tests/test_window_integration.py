@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from nse import receivers, stimuli
+from nse import UNKNOWN, receivers, stimuli
 from nse.core.netns_controller import NamespaceSandbox, NetnsController
 from nse.core.paths import resolve
 from nse.core.rule_engine import RuleEngine
@@ -135,7 +135,7 @@ async def test_a_capture_that_cannot_see_the_canary_vouches_for_nothing(
     )
     assert seen.canary is not None
     assert seen.canary.on_wire is False
-    assert seen.on_wire is None, seen.describe()  # never "not sent"
+    assert seen.on_wire is UNKNOWN, seen.describe()  # never "not sent"
     assert "canary: NOT seen" in seen.describe()
 
 
