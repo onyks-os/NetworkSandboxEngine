@@ -52,6 +52,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   The five functions already above it are listed with their current
   complexity in `tests/test_complexity.py`, which fails if any of them grows
   or another joins them.
+- Traceability (#69): the README's oracle-contract guarantees (G-1 to G-6)
+  and Features (F-1 to F-9) have IDs, and each names the tests, CI jobs or
+  make targets that verify it; for a guarantee, the tests that disable its
+  mechanism and expect a failure. `tests/test_traceability.py` fails on a
+  promise that names nothing and on a reference that no longer exists.
 - Property tests of conservation (#62, with hypothesis as a dev dependency):
   `classify()` gives every frame exactly one kind, reads a generated frame
   (IPv4/IPv6, extension headers, fragments, ICMPv6 ND, VLAN tags) as built,
