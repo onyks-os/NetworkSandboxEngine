@@ -144,14 +144,26 @@ class RuleEngine:
                 raise RuleValidationError(errors)
 
     def flush(self, netns_name: str) -> None:
-        """Remove all nftables rules from a namespace (safe cleanup)."""
+        """Remove all nftables rules from a namespace.
+
+        Raises :class:`RuntimeError` when ``nft`` fails: the old ruleset is then
+        still loaded, and a rule left from an earlier case could hide the leak
+        the next one looks for (#86). In cleanup, where a failure must not mask
+        the real error, suppress it explicitly.
+        """
         cmd = [*self.exec_prefix(netns_name), resolve("nft"), "flush", "ruleset"]
-        subprocess.run(
+        result = subprocess.run(
             cmd,
             capture_output=True,
+            text=True,
             check=False,
             timeout=10.0,
         )
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"nft flush ruleset failed in {netns_name} (exit status {result.returncode}): "
+                f"{result.stderr.strip()}; the previous ruleset is still loaded"
+            )
 
 
 class _temp_rules_file:

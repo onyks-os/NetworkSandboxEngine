@@ -18,6 +18,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   containment while the capture was blind (#70). `window_complete=None` (no
   drop counters) still returns the list. To read a bounded or incomplete
   capture, use `stop_report()`.
+- `RuleEngine.flush()` raises `RuntimeError` when `nft flush ruleset` fails.
+  Before, it ignored the exit status, so a failed flush before `load()` left
+  the previous ruleset loaded without a word, and a rule from an earlier case
+  could hide the next case's leak (#86). Wrap a flush in cleanup in
+  `contextlib.suppress(RuntimeError)` if its failure must not mask the error
+  being handled.
 
 ### Added
 
