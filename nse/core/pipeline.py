@@ -286,7 +286,7 @@ class _Experiment:
         return _without_canaries(self.events, self.canary_trace_ids)
 
 
-async def _execute(
+async def _execute(  # noqa: C901 - #68: may not grow; refactor only where mutants survive
     request: TestRequest,
     controller: NetnsController,
     run: TestRun,

@@ -675,7 +675,7 @@ async def _stop_created(
     await proc.wait()
 
 
-async def spawn_process(
+async def spawn_process(  # noqa: C901 - #68: may not grow; refactor only where mutants survive
     prefix: Sequence[str],
     argv: Sequence[str | os.PathLike[str]],
     *,
