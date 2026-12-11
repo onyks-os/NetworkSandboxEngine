@@ -102,7 +102,7 @@ async def test_parser_understands_every_line_of_a_real_trace() -> None:
     on a new nftables release" from a silent blindness into a red build, which is
     why CI runs it on more than one image.
     """
-    from nse.core.trace_harvester import TraceHarvester
+    from nse import TraceHarvester
 
     observed: list[TraceHarvester] = []
     original_init = TraceHarvester.__init__

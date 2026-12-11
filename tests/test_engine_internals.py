@@ -22,6 +22,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from nse import PacketSpec, RuleEngine, RuleValidationError, mac_address
 from nse.core.mock_listener import run_tcp_server, run_udp_server
 from nse.core.naming import (
     NETNS_SWEEP_PREFIXES,
@@ -31,15 +32,9 @@ from nse.core.naming import (
 )
 from nse.core.netns_controller import NetnsController, _run
 from nse.core.paths import resolve
-from nse.core.rule_engine import (
-    RuleEngine,
-    RuleValidationError,
-    _parse_nft_errors,
-    _temp_rules_file,
-)
-from nse.core.scapy_injector import _build_scapy_script, mac_address
+from nse.core.rule_engine import _parse_nft_errors, _temp_rules_file
+from nse.core.scapy_injector import _build_scapy_script
 from nse.core.utils import is_in_container
-from nse.models.test_request import PacketSpec
 
 
 @pytest.fixture
@@ -1000,7 +995,7 @@ def test_servers_select_the_ipv6_family_for_ipv6_hosts() -> None:
 
 def test_harvest_state_healthiness() -> None:
     """Only these two states mean the oracle did its job; the rest are failures."""
-    from nse.core.trace_harvester import HarvestState
+    from nse import HarvestState
 
     assert HarvestState.STOPPED.is_healthy
     assert HarvestState.RUNNING.is_healthy

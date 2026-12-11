@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
+from nse import NamespaceSandbox
 from nse.core import beacons
-from nse.core.netns_controller import NamespaceSandbox
 
 TOKEN = "00112233445566778899aabbccddeeff"
 

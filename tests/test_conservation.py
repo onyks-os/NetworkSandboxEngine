@@ -33,10 +33,10 @@ from scapy.layers.l2 import Dot1Q, Ether
 from scapy.layers.sctp import SCTP
 from scapy.packet import Packet, Raw
 
-from nse import classify, stimuli
+from nse import StimulusResult, classify, stimuli
+from nse.classifier import PacketKind
 from nse.core import probe_packets, sniffer
-from nse.formats.ip import PacketKind
-from nse.models.stimulus import Endpoint, StimulusResult
+from nse.models.stimulus import Endpoint
 
 KINDS = set(typing.get_args(PacketKind))
 FIELDS = (

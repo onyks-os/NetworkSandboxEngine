@@ -22,6 +22,7 @@ from scapy.packet import Raw
 from nse import (
     BeaconSighting,
     ClockMap,
+    Fate,
     SenderClock,
     StimulusStream,
     StreamLog,
@@ -34,7 +35,6 @@ from nse._agents import stimulus as stream_agent
 from nse.agents import write_agents
 from nse.core import beacons, probe_packets
 from nse.formats import beacon as beacon_format
-from nse.models.stream import Fate
 
 BOOT = "6f1c2b3a-4d5e-4f60-8a9b-0c1d2e3f4a5b"
 OTHER_BOOT = "00000000-0000-4000-8000-000000000000"

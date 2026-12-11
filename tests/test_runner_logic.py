@@ -18,12 +18,12 @@ from pathlib import Path
 
 import pytest
 
+from nse import collect_oracle_errors
 from nse.cli.runner import (
     CaseOutcome,
     SuiteConfigError,
     SuiteOutcome,
     build_case,
-    collect_oracle_errors,
     evaluate_case,
     load_suite,
     reduce_verdicts,
