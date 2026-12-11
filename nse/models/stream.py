@@ -22,6 +22,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from nse.models.fact import UNKNOWN, Fact
 from nse.models.stimulus import StimulusResult
 
 #: How far one attempt of a stream got, from least to most evidence of travel.
@@ -368,12 +369,12 @@ class Fate(BaseModel):
         description="None when the log lacks this attempt; it may still be on_wire or "
         "received (an orphan) when a packet or a receipt carries its probe ID."
     )
-    on_wire: bool | None = Field(
+    on_wire: Fact = Field(
         description="The capture has it (True), a complete capture does not (False), "
-        "or the capture cannot say (None)."
+        "or the capture cannot say (UNKNOWN, which raises if read as a bool)."
     )
-    received: bool | None = Field(
-        description="As for on_wire, from the receiver's log; None without a receiver."
+    received: Fact = Field(
+        description="As for on_wire, from the receiver's log; UNKNOWN without a receiver."
     )
     capture_time: float | None = Field(
         default=None,
@@ -392,7 +393,7 @@ class Fate(BaseModel):
         if self.status == "received":
             return True
         if self.status == "on_wire":
-            return self.received is not None
+            return self.received is not UNKNOWN
         return self.on_wire is False and self.received is not True
 
     @property
@@ -402,7 +403,7 @@ class Fate(BaseModel):
     @property
     def orphan(self) -> bool:
         """Seen on the wire or by the receiver, with no attempt in the stream's log."""
-        return self.attempt is None and bool(self.on_wire or self.received)
+        return self.attempt is None and (self.on_wire is True or self.received is True)
 
     @property
     def covers(self) -> bool:

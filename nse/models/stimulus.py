@@ -21,6 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from nse.models.fact import UNKNOWN, Fact
 from nse.models.process import EffectiveIdentity
 
 Outcome = Literal["sent", "answered", "no_reply", "refused", "could_not_run"]
@@ -153,8 +154,10 @@ class StimulusResult(BaseModel):
     )
     reply: bytes | None = Field(default=None, description="The reply, for an answered stimulus.")
     reply_source: Endpoint | None = None
-    connected: bool | None = Field(
-        default=None, description="TCP only: whether the handshake completed."
+    connected: Fact = Field(
+        default=UNKNOWN,
+        description="TCP only: whether the handshake completed; UNKNOWN when the stimulus "
+        "is not TCP or did not get that far (it raises if read as a bool).",
     )
     dns: DnsAnswer | None = Field(default=None, description="The parsed reply of a DNS query.")
     mapped_address: Endpoint | None = Field(

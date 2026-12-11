@@ -74,6 +74,11 @@ keeps sent, on the wire, received and reply seen apart. See
       show_root_heading: true
       show_source: true
 
+::: nse.models.fact
+    options:
+      show_root_heading: true
+      show_source: true
+
 ::: nse.core.probe_packets
     options:
       show_root_heading: true

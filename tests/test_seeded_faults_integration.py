@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from nse import receivers, seeded_faults, stimuli
+from nse import UNKNOWN, receivers, seeded_faults, stimuli
 from nse.core.netns_controller import NamespaceSandbox, NetnsController
 from nse.core.rule_engine import RuleEngine
 from nse.core.utils import is_in_container
@@ -84,7 +84,7 @@ def _oracle(sandbox: NamespaceSandbox) -> Callable[[str], Awaitable[bool | None]
                 seen = await stimuli.observe(
                     sandbox, stimuli.udp(host, PORT), identity=NOBODY, receiver=echo
                 )
-            if control.received is not True or seen.on_wire is None:
+            if control.received is not True or seen.on_wire is UNKNOWN:
                 return None
             verdicts.append(seen.on_wire)
         return any(verdicts)

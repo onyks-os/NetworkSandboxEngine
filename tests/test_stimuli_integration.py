@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
-from nse import receivers, stimuli
+from nse import UNKNOWN, receivers, stimuli
 from nse.core.netns_controller import NamespaceSandbox, NetnsController
 from nse.core.rule_engine import RuleEngine
 from nse.core.utils import is_in_container
@@ -114,7 +114,7 @@ async def test_icmp_echo_from_an_identity_with_cap_net_raw(
         sandbox, stimuli.icmp_echo(HOST[family], timeout=2), identity=NOBODY_RAW
     )
     _assert_all_seen(seen, receipt=False)
-    assert seen.received is None  # no receiver: unknown, not False
+    assert seen.received is UNKNOWN  # no receiver: unknown, not False
 
 
 @pytest.mark.asyncio

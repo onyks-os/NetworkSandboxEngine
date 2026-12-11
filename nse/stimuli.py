@@ -58,6 +58,7 @@ from nse import _agents
 from nse.core import probe_packets
 from nse.core.paths import BinaryNotFoundError
 from nse.core.process import ProcessStartError
+from nse.models.fact import UNKNOWN, Fact
 from nse.models.process import ProcessIdentity, ProcessResult
 from nse.models.stimulus import (
     Endpoint,
@@ -356,7 +357,7 @@ class Stimulus:
             source=_endpoint(report.get("source")),
             reply=reply,
             reply_source=_endpoint(report.get("reply_source")),
-            connected=report.get("connected"),
+            connected=UNKNOWN if report.get("connected") is None else report["connected"],
             dns=dns,
             mapped_address=mapped,
             sent_at=report.get("sent_at"),
@@ -604,10 +605,12 @@ def replies_in(result: StimulusResult, packets: Iterable[Any], *, nat: bool = Fa
 class Observation:
     """One stimulus, its capture and its receiver, with every fact kept apart.
 
-    ``True`` and ``False`` are findings; ``None`` means the instrument cannot
-    say: the capture was not complete (or not healthy) and nothing matching was
-    in it, or there was no receiver, or the receiver's log was incomplete and
-    the probe was not in it. A test must never read ``None`` as ``False``.
+    ``True`` and ``False`` are findings; :data:`~nse.UNKNOWN` means the
+    instrument cannot say: the capture was not complete (or not healthy) and
+    nothing matching was in it, or there was no receiver, or the receiver's log
+    was incomplete and the probe was not in it. ``UNKNOWN`` raises
+    :class:`~nse.InconclusiveError` when read as a bool, so ``assert not
+    seen.on_wire`` cannot pass on it.
     """
 
     result: StimulusResult
@@ -615,9 +618,9 @@ class Observation:
     requests: tuple[Any, ...]
     replies: tuple[Any, ...]
     receipts: tuple[Receipt, ...] | None
-    on_wire: bool | None
-    received: bool | None
-    reply_on_wire: bool | None
+    on_wire: Fact
+    received: Fact
+    reply_on_wire: Fact
     canary: Observation | None = None
     """The canary sent after the stimulus in the same window, if one was asked for.
     Unless it was seen on the wire, no absence above is ``False``."""
@@ -636,7 +639,7 @@ class Observation:
         the path the traffic took, and its silence elsewhere proves nothing.
         """
         problems = []
-        if self.received and self.on_wire is False:
+        if self.received is True and self.on_wire is False:
             problems.append(
                 "the receiver logged the probe but the capture did not see it: "
                 "the capture is blind to this path"
@@ -648,7 +651,7 @@ class Observation:
             )
         # A refused connect or receive can follow a packet that did leave (a TCP
         # RST, an ICMP error); a socket never created or a refused send cannot.
-        if self.on_wire and (
+        if self.on_wire is True and (
             self.result.outcome == "could_not_run"
             or (self.result.outcome == "refused" and self.result.stage == "send")
         ):
@@ -661,8 +664,8 @@ class Observation:
     def describe(self) -> str:
         """The four facts in one line, for an assertion message."""
 
-        def fact(value: bool | None) -> str:
-            return "unknown" if value is None else ("yes" if value else "no")
+        def fact(value: Fact) -> str:
+            return "unknown" if value is UNKNOWN else ("yes" if value is True else "no")
 
         return (
             f"{self.result.describe()}; on the wire: {fact(self.on_wire)} "
@@ -878,18 +881,18 @@ def _observation(
     nat: bool,
     canary: Observation | None,
 ) -> Observation:
-    def fact(found: list[Any]) -> bool | None:
+    def fact(found: list[Any]) -> Fact:
         if found:
             return True
-        return False if conclusive else None
+        return False if conclusive else UNKNOWN
 
     requests = requests_in(result, packets, nat=nat)
     replies = replies_in(result, packets, nat=nat)
     receipts: tuple[Receipt, ...] | None = None
-    received: bool | None = None
+    received: Fact = UNKNOWN
     if log is not None:
         receipts = tuple(log.matching(result))
-        received = True if receipts else (False if log.complete else None)
+        received = True if receipts else (False if log.complete else UNKNOWN)
     return Observation(
         result=result,
         capture=report,
