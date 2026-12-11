@@ -227,12 +227,21 @@ def test_rule_engine_uses_nsenter_when_configured() -> None:
     assert engine.exec_prefix("nse_x") == [resolve("nsenter"), "--net=/var/run/netns/nse_x", "--"]
 
 
-def test_rule_engine_flush_is_best_effort() -> None:
-    with patch("subprocess.run", return_value=MagicMock(returncode=1)) as run:
+def test_rule_engine_flush_runs_in_the_namespace() -> None:
+    with patch("subprocess.run", return_value=MagicMock(returncode=0)) as run:
         RuleEngine().flush("nse_x")
     assert run.call_args[0][0][:4] == [resolve("ip"), "netns", "exec", "nse_x"]  # #61
     assert run.call_args[0][0][-2:] == ["flush", "ruleset"]
-    assert run.call_args.kwargs["check"] is False
+
+
+def test_a_failed_flush_raises() -> None:
+    # #86: the old ruleset stays loaded; a silent failure let it hide a leak.
+    failed = MagicMock(returncode=1, stderr="Error: Could not process rule\n")
+    with (
+        patch("subprocess.run", return_value=failed),
+        pytest.raises(RuntimeError, match=r"nse_x.*exit status 1.*Could not process rule"),
+    ):
+        RuleEngine().flush("nse_x")
 
 
 def test_rule_engine_validate_accepts_valid_rules() -> None:
