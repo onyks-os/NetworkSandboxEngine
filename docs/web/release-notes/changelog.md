@@ -61,6 +61,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   gives a result or a declared error. The unit suite runs them on the fixed
   profile; a `Parser fuzzing` workflow draws 5,000 fresh inputs per target on
   a PR touching a parser and 100,000 weekly, and opens an issue on a crash.
+- A differential check of NSE's decoding against tshark (#64): a labelled
+  corpus (`tests/data/decoding-corpus.*`, written by
+  `scripts/make_decoding_corpus.py`) holds each leak shape a stimulus sends,
+  benign background traffic, and the shapes that broke before (#14, #91).
+  The label, `classify()` and tshark must agree on every packet (kind,
+  addresses, protocol, ports, TCP flags, ICMP type, fragment, VLAN tags). CI
+  installs tshark so the check never skips there.
 - `nse.seeded_faults`: a `Fault` is a named change to a ruleset's text and the
   verdict it must produce (a leak, or none for a control). `run(faults,
   ruleset, oracle)` plants each one, proves it applied (its target text is in

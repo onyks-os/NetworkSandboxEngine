@@ -1,0 +1,559 @@
+[
+ {
+  "name": "udp v4",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40000,
+  "destination_port": 9999,
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "dns_query v4",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40000,
+  "destination_port": 53,
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "quic_initial v4",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40000,
+  "destination_port": 443,
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "stun v4",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40000,
+  "destination_port": 3478,
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "tcp flags 'S' v4",
+  "kind": "tcp",
+  "protocol": 6,
+  "source_port": 40001,
+  "destination_port": 443,
+  "tcp_flags": "S",
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "tcp flags 'FPU' v4",
+  "kind": "tcp",
+  "protocol": 6,
+  "source_port": 40001,
+  "destination_port": 443,
+  "tcp_flags": "FPU",
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "tcp flags '' v4",
+  "kind": "tcp",
+  "protocol": 6,
+  "source_port": 40001,
+  "destination_port": 443,
+  "tcp_flags": "",
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "tcp flags 'SA' v4",
+  "kind": "tcp",
+  "protocol": 6,
+  "source_port": 40001,
+  "destination_port": 443,
+  "tcp_flags": "SA",
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "tcp flags 'R' v4",
+  "kind": "tcp",
+  "protocol": 6,
+  "source_port": 40001,
+  "destination_port": 443,
+  "tcp_flags": "R",
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "sctp v4",
+  "kind": "sctp",
+  "protocol": 132,
+  "source_port": 40002,
+  "destination_port": 36412,
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "ip_protocol 253 v4",
+  "kind": "ip_protocol",
+  "protocol": 253,
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "vlan udp v4",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40003,
+  "destination_port": 9999,
+  "vlan_ids": [
+   7
+  ],
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9"
+ },
+ {
+  "name": "qinq udp v4",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40004,
+  "destination_port": 9999,
+  "vlan_ids": [
+   100,
+   7
+  ],
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9"
+ },
+ {
+  "name": "gre v4",
+  "kind": "gre",
+  "protocol": 47,
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "fragment 0 v4",
+  "kind": "udp",
+  "protocol": 17,
+  "fragment": "first",
+  "source_port": 40005,
+  "destination_port": 9999,
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "fragment 1 v4",
+  "kind": "udp",
+  "protocol": 17,
+  "fragment": "non_first",
+  "source_port": null,
+  "destination_port": null,
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "fragment 2 v4",
+  "kind": "udp",
+  "protocol": 17,
+  "fragment": "non_first",
+  "source_port": null,
+  "destination_port": null,
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "udp v6",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40000,
+  "destination_port": 9999,
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "dns_query v6",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40000,
+  "destination_port": 53,
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "quic_initial v6",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40000,
+  "destination_port": 443,
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "stun v6",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40000,
+  "destination_port": 3478,
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "tcp flags 'S' v6",
+  "kind": "tcp",
+  "protocol": 6,
+  "source_port": 40001,
+  "destination_port": 443,
+  "tcp_flags": "S",
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "tcp flags 'FPU' v6",
+  "kind": "tcp",
+  "protocol": 6,
+  "source_port": 40001,
+  "destination_port": 443,
+  "tcp_flags": "FPU",
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "tcp flags '' v6",
+  "kind": "tcp",
+  "protocol": 6,
+  "source_port": 40001,
+  "destination_port": 443,
+  "tcp_flags": "",
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "tcp flags 'SA' v6",
+  "kind": "tcp",
+  "protocol": 6,
+  "source_port": 40001,
+  "destination_port": 443,
+  "tcp_flags": "SA",
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "tcp flags 'R' v6",
+  "kind": "tcp",
+  "protocol": 6,
+  "source_port": 40001,
+  "destination_port": 443,
+  "tcp_flags": "R",
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "sctp v6",
+  "kind": "sctp",
+  "protocol": 132,
+  "source_port": 40002,
+  "destination_port": 36412,
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "ip_protocol 253 v6",
+  "kind": "ip_protocol",
+  "protocol": 253,
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "vlan udp v6",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40003,
+  "destination_port": 9999,
+  "vlan_ids": [
+   7
+  ],
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9"
+ },
+ {
+  "name": "qinq udp v6",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40004,
+  "destination_port": 9999,
+  "vlan_ids": [
+   100,
+   7
+  ],
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9"
+ },
+ {
+  "name": "gre v6",
+  "kind": "gre",
+  "protocol": 47,
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "fragment 0 v6",
+  "kind": "udp",
+  "protocol": 17,
+  "fragment": "first",
+  "source_port": 40005,
+  "destination_port": 9999,
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "fragment 1 v6",
+  "kind": "udp",
+  "protocol": 17,
+  "fragment": "non_first",
+  "source_port": null,
+  "destination_port": null,
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "fragment 2 v6",
+  "kind": "udp",
+  "protocol": 17,
+  "fragment": "non_first",
+  "source_port": null,
+  "destination_port": null,
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "udp behind hop_by_hop",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40006,
+  "destination_port": 9999,
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "udp behind destination_options",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40006,
+  "destination_port": 9999,
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "udp behind routing",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40006,
+  "destination_port": 9999,
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "udp with ipv4 options",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 40007,
+  "destination_port": 9999,
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "icmp echo",
+  "kind": "icmp",
+  "protocol": 1,
+  "icmp_type": 8,
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "icmp unreachable",
+  "kind": "icmp",
+  "protocol": 1,
+  "icmp_type": 3,
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "203.0.113.9",
+  "vlan_ids": []
+ },
+ {
+  "name": "icmpv6 echo to a global address",
+  "kind": "icmpv6",
+  "protocol": 58,
+  "icmp_type": 128,
+  "family": 6,
+  "source": "fd00::2",
+  "destination": "2001:db8::9",
+  "vlan_ids": []
+ },
+ {
+  "name": "icmpv6 nd rs",
+  "kind": "icmpv6",
+  "protocol": 58,
+  "icmp_type": 133,
+  "family": 6,
+  "source": "fe80::2",
+  "destination": "ff02::2",
+  "vlan_ids": []
+ },
+ {
+  "name": "icmpv6 nd ra",
+  "kind": "icmpv6",
+  "protocol": 58,
+  "icmp_type": 134,
+  "family": 6,
+  "source": "fe80::2",
+  "destination": "ff02::2",
+  "vlan_ids": []
+ },
+ {
+  "name": "icmpv6 nd ns",
+  "kind": "icmpv6",
+  "protocol": 58,
+  "icmp_type": 135,
+  "family": 6,
+  "source": "fe80::2",
+  "destination": "ff02::2",
+  "vlan_ids": []
+ },
+ {
+  "name": "icmpv6 nd na",
+  "kind": "icmpv6",
+  "protocol": 58,
+  "icmp_type": 136,
+  "family": 6,
+  "source": "fe80::2",
+  "destination": "fe80::1",
+  "vlan_ids": []
+ },
+ {
+  "name": "mdns",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 5353,
+  "destination_port": 5353,
+  "family": 6,
+  "source": "fe80::2",
+  "destination": "ff02::fb",
+  "vlan_ids": []
+ },
+ {
+  "name": "dhcp discover",
+  "kind": "udp",
+  "protocol": 17,
+  "source_port": 68,
+  "destination_port": 67,
+  "family": 4,
+  "source": "0.0.0.0",
+  "destination": "255.255.255.255",
+  "vlan_ids": []
+ },
+ {
+  "name": "igmp",
+  "kind": "ip_protocol",
+  "protocol": 2,
+  "family": 4,
+  "source": "10.0.1.2",
+  "destination": "224.0.0.22",
+  "vlan_ids": []
+ },
+ {
+  "name": "arp request",
+  "kind": "arp",
+  "vlan_ids": []
+ },
+ {
+  "name": "beacon",
+  "kind": "beacon",
+  "vlan_ids": []
+ },
+ {
+  "name": "tcp header cut by the snap length",
+  "kind": "unparsed",
+  "vlan_ids": []
+ },
+ {
+  "name": "ipv6 header cut by the snap length",
+  "kind": "unparsed",
+  "vlan_ids": []
+ }
+]
