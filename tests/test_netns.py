@@ -481,6 +481,14 @@ async def test_the_default_topology_still_refuses_a_host_route_conflict(
 # ===========================================================================
 
 
+def _link_here(iface: str) -> bool:
+    """Whether *iface* is in this process's namespace. /sys/class/net would show the
+    namespace sysfs was mounted in, which under scripts/isolated-netns.sh is another one."""
+    shown = subprocess.run([resolve("ip"), "link", "show", "dev", iface], capture_output=True)
+    return shown.returncode == 0
+
+
+@pytest.mark.integration
 @pytest.mark.skipif(not IS_ROOT, reason="Requires root/sudo privileges")
 @pytest.mark.asyncio
 async def test_real_namespace_context_manager() -> None:
@@ -490,9 +498,9 @@ async def test_real_namespace_context_manager() -> None:
         res = await ns.exec("ip link show lo")
         assert res.returncode == 0
         assert b"UP" in res.stdout
-        assert os.path.exists(f"/sys/class/net/{ns.ext_iface}")
+        assert _link_here(ns.ext_iface)
 
-    assert not os.path.exists(f"/sys/class/net/{ns.ext_iface}")
+    assert not _link_here(ns.ext_iface)
 
     with pytest.raises(subprocess.CalledProcessError):
         await asyncio.to_thread(
@@ -503,6 +511,7 @@ async def test_real_namespace_context_manager() -> None:
         )
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(not IS_ROOT, reason="Requires root/sudo privileges")
 @pytest.mark.asyncio
 async def test_real_pcap_assertion() -> None:
