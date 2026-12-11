@@ -42,6 +42,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   fails on any survivor not in `tests/data/mutation-survivors.txt`, the
   survivors a person has read and found not to turn a FAIL into a PASS. Not a
   required check: a failure opens, or comments on, one issue.
+- The blind-instrument benchmark (`benchmarks/blind_instrument/run.py`): ten
+  ways to break the capture while a leak crosses the link, each watched by NSE
+  and by a naive sniff-and-assert oracle. NSE refuses or is inconclusive in all
+  ten; the naive oracle passes nine. The table is in the Benchmarks reference;
+  a CI job fails on any NSE pass. The VM cases and the unused-allowance case
+  are not run yet.
 - `nse.seeded_faults`: a `Fault` is a named change to a ruleset's text and the
   verdict it must produce (a leak, or none for a control). `run(faults,
   ruleset, oracle)` plants each one, proves it applied (its target text is in

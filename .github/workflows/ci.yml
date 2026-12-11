@@ -204,6 +204,44 @@ jobs:
     - name: Assert a blind parser fails the run
       run: sudo -E bash scripts/isolated-netns.sh make test-blind
 
+  blind-instrument:
+    # The claim of the Blind instrument table in docs/web/reference/benchmarks.md
+    # (#58): each case breaks the measurement, not the system under test, while a
+    # leak crosses the link. Any NSE PASS fails the job, and so does a case whose
+    # leak did not reach the receiver it is meant to reach.
+    name: NSE does not pass a blind instrument
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v7
+
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+
+    - name: Install System Dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y nftables iproute2 conntrack
+
+    - name: Bootstrap Environment
+      run: make setup
+
+    # In its own network namespace, for the reason given in the integration job.
+    - name: Run the blind-instrument benchmark
+      run: >-
+        sudo -E bash scripts/isolated-netns.sh
+        .venv/bin/python benchmarks/blind_instrument/run.py
+        --write docs/web/reference/benchmarks.md
+
+    - name: Show the table
+      if: always()
+      run: >-
+        sed -n '/blind-instrument:start/,/blind-instrument:end/p'
+        docs/web/reference/benchmarks.md >> "$GITHUB_STEP_SUMMARY"
+
   # An editable install imports from the checkout, so it cannot show what the
   # wheel and sdist contain. These are the artifacts a consumer installs, each
   # in a clean virtualenv outside the checkout, on every supported Python.
