@@ -1,5 +1,6 @@
 """Keep test ownership journals isolated from the machine's real NSE state."""
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -11,9 +12,12 @@ from nse.core.resource_network import Inspection, NetworkResources
 from nse.core.resource_registry import Resource
 
 # Property tests (#62) run the same examples on every machine: a CI failure
-# reproduces locally, and a green run is not luck of the draw.
+# reproduces locally, and a green run is not luck of the draw. fuzz.yml (#63)
+# picks a random, longer profile with NSE_HYPOTHESIS_PROFILE.
 settings.register_profile("nse", derandomize=True, max_examples=300, deadline=None)
-settings.load_profile("nse")
+settings.register_profile("fuzz", max_examples=5_000, deadline=None)
+settings.register_profile("fuzz-long", max_examples=100_000, deadline=None)
+settings.load_profile(os.environ.get("NSE_HYPOTHESIS_PROFILE", "nse"))
 
 
 @pytest.fixture(autouse=True)
