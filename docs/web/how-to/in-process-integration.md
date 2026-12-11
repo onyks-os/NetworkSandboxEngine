@@ -391,11 +391,10 @@ would log it and capture **unfiltered**; NSE compiles the filter itself first.
 instrument was not healthy (the backend crashed, for example because the
 interface was deleted; the loop did not stop in time; start had failed) and
 when its own report calls the window incomplete (`window_complete` is `False`:
-kernel drops, a limit reached, an expected beacon missing, a short snaplen).
-The error's `report` says which. An empty list only ever means *a working
-capture saw the whole window and nothing in it*, or, when the kernel gives no
-drop counters (`window_complete` is `None`), that it saw nothing and could not
-tell whether it missed anything. Calling `stop()` before
+kernel drops, a limit reached, an expected beacon missing, a short snaplen),
+or cannot show it complete (`window_complete` is `None`: the kernel gave no
+drop counters). The error's `report` says which. An empty list only ever means
+*a working capture saw the whole window and nothing in it*. Calling `stop()` before
 `start()`, or `start()` twice, raises `CaptureStateError`. A capture is single
 use; `stop()` and `stop_report()` may be called repeatedly and in any order.
 
