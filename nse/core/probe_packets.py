@@ -251,12 +251,24 @@ def quic_initial(probe_id: str) -> bytes:
 def _layers(packet: Any) -> tuple[Any, Any] | None:
     """(network layer, layer above it) of a captured packet, or None."""
     from scapy.layers.inet import IP
-    from scapy.layers.inet6 import IPv6
+    from scapy.layers.inet6 import (
+        IPv6,
+        IPv6ExtHdrDestOpt,
+        IPv6ExtHdrFragment,
+        IPv6ExtHdrHopByHop,
+        IPv6ExtHdrRouting,
+    )
 
+    extensions = (IPv6ExtHdrHopByHop, IPv6ExtHdrDestOpt, IPv6ExtHdrRouting, IPv6ExtHdrFragment)
     for network in (IP, IPv6):
         if packet.haslayer(network):
             layer = packet.getlayer(network)
-            return layer, layer.payload
+            upper = layer.payload
+            # The transport header comes after IPv6's extension headers (#91); a
+            # non-first fragment holds data after them, which matches nothing.
+            while isinstance(upper, extensions):
+                upper = upper.payload
+            return layer, upper
     return None
 
 

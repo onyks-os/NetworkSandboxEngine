@@ -4,10 +4,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from hypothesis import settings
 
 from nse.core import host_firewall, resource_registry
 from nse.core.resource_network import Inspection, NetworkResources
 from nse.core.resource_registry import Resource
+
+# Property tests (#62) run the same examples on every machine: a CI failure
+# reproduces locally, and a green run is not luck of the draw.
+settings.register_profile("nse", derandomize=True, max_examples=300, deadline=None)
+settings.load_profile("nse")
 
 
 @pytest.fixture(autouse=True)

@@ -63,6 +63,9 @@ dev = [
     "build>=1.0.0",
     "twine>=7.0.0",
     "pip-audit>=2.7.0",
+    # Property tests of the conservation invariant (#62): every captured packet
+    # is classified, counted as not understood, or filtered by a declared filter.
+    "hypothesis>=6.100",
 ]
 
 [project.scripts]
