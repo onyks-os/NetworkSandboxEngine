@@ -592,6 +592,10 @@ def _parse_line(line: str) -> TraceEvent | None:
 
     m = _PACKET_RE.match(line)
     if m:
+        try:
+            packet = _packet_fields(line)
+        except ValueError:  # a port that is not a number: not understood (#93)
+            return None
         return TraceEvent(
             type="hook",
             trace_id=m.group("trace_id"),
@@ -600,7 +604,7 @@ def _parse_line(line: str) -> TraceEvent | None:
             chain=_unquote(m.group("chain")),
             hook=m.group("iif") or "",
             raw_message=line,
-            **_packet_fields(line),
+            **packet,
             timestamp=now,
         )
 

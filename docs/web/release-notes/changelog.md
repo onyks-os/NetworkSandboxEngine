@@ -55,6 +55,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   window that holds the probe never makes `observe()` say it was not on the
   wire. A fixed profile (`derandomize=True`, 300 examples) runs the same
   cases everywhere.
+- Fuzzing of the parsers of untrusted bytes (#63): the pcap reader and
+  `CaptureReport.from_pcap`, the `nft monitor trace` line parser,
+  `classify()` and the beacon decoder get random and damaged input, and each
+  gives a result or a declared error. The unit suite runs them on the fixed
+  profile; a `Parser fuzzing` workflow draws 5,000 fresh inputs per target on
+  a PR touching a parser and 100,000 weekly, and opens an issue on a crash.
 - `nse.seeded_faults`: a `Fault` is a named change to a ruleset's text and the
   verdict it must produce (a leak, or none for a control). `run(faults,
   ruleset, oracle)` plants each one, proves it applied (its target text is in
@@ -81,6 +87,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   routing, or the fragment header of a fragmented probe) was not recognised
   by `requests_in()`, `replies_in()` or a stream's index, so `observe()` called
   it not on the wire in a complete window (#91).
+- A trace line with a port that is not a decimal number raised from the line
+  parser and ended the whole trace harvest as "crashed". It is now a line
+  not understood, counted and quoted like any other (#93).
 
 ### Removed
 
