@@ -48,6 +48,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   ten; the naive oracle passes nine. The table is in the Benchmarks reference;
   a CI job fails on any NSE pass. The VM cases and the unused-allowance case
   are not run yet.
+- Property tests of conservation (#62, with hypothesis as a dev dependency):
+  `classify()` gives every frame exactly one kind, reads a generated frame
+  (IPv4/IPv6, extension headers, fragments, ICMPv6 ND, VLAN tags) as built,
+  and calls a frame cut anywhere `unparsed` or tells the truth about it; a
+  window that holds the probe never makes `observe()` say it was not on the
+  wire. A fixed profile (`derandomize=True`, 300 examples) runs the same
+  cases everywhere.
 - `nse.seeded_faults`: a `Fault` is a named change to a ruleset's text and the
   verdict it must produce (a leak, or none for a control). `run(faults,
   ruleset, oracle)` plants each one, proves it applied (its target text is in
@@ -67,6 +74,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   `CaptureReport.from_pcap()`: a capture that missed a beacon is not a
   complete window. Beacons from `mark()` give a `ClockMap` that stays valid
   across a suspend.
+
+### Fixed
+
+- An IPv6 probe behind an extension header (hop-by-hop, destination options,
+  routing, or the fragment header of a fragmented probe) was not recognised
+  by `requests_in()`, `replies_in()` or a stream's index, so `observe()` called
+  it not on the wire in a complete window (#91).
 
 ### Removed
 
