@@ -52,7 +52,7 @@ Key architectural properties:
 * **Traffic through a window of time**: `nse.streams.StimulusStream` sends a numbered stimulus at a fixed rate while a rule reload or a restart happens, and `correlate()` says for each attempt whether it was not sent, refused, sent but not seen, on the wire or received. A stream that paused, a capture that missed a [beacon](https://onyks-os.github.io/nse/how-to/beacons/) frame or an incomplete log makes the window inconclusive, never clean. See [streams](https://onyks-os.github.io/nse/how-to/streams/).
 * **Phases on another machine**: a stream run over ssh in a VM records its boot and its clocks, so a suspend shows as a gap and a reboot cuts its log: judged up to its last attempt once the boot ID is shown to have changed, with the packets of attempts it never logged still reported. `CaptureReport.from_pcap()` reads a capture NSE did not take, in bounded memory, refuses any damage, and calls the window complete only when every expected beacon is there; `between()` gives the packets read between two beacons, in frame order. The agents can be written out as files, for a machine without NSE. Clocked beacons map the guest's clock onto the capture's, with an uncertainty that makes an attempt across a phase edge inconclusive. See [observing outside the sandbox](https://onyks-os.github.io/nse/how-to/observing-outside-the-sandbox/).
 * **Packet shapes and a classifier that admits ignorance**: fragments (overlapping or alone), IPv6 extension headers, odd TCP flags, SCTP, GRE and any protocol number, sent through a raw socket as the identity under test. `nse.classify()` reads what each captured packet is and says `unparsed` when it cannot, which counts as inconclusive. A shape's absence is claimed only after its positive control was classified as itself. See [packet shapes](https://onyks-os.github.io/nse/how-to/packet-shapes/).
-* **No pass while the measurement is blind**: the [blind-instrument benchmark](https://onyks-os.github.io/nse/reference/benchmarks/#blind-instrument) breaks the measurement ten ways (the capture dies, starts late, drops, watches the wrong link, filters the leak out, ...) while a real leak crosses the link. NSE refuses or calls every one inconclusive; an oracle that sniffs and asserts nothing was seen passes nine. CI fails on any NSE pass.
+* **No pass while the measurement is blind**: the [blind-instrument benchmark](https://onyks-os.github.io/nse/reference/benchmarks/#blind-instrument) breaks the measurement thirteen ways (the capture dies, starts late, drops, watches the wrong link, filters the leak out, the guest's clock skips a suspend, an allow-list is wider than needed, ...) while a real leak crosses the link. NSE never passes: it finds the leak, refuses, or calls the case inconclusive. An oracle that sniffs and asserts nothing was seen passes twelve. CI fails on any NSE pass.
 * **Small, auditable surface**: One package, no web server, no JavaScript, with a test coverage floor of 90% enforced in CI.
 
 ### What a run changes on the host
@@ -588,7 +588,7 @@ did not write. Results as of 3.0.0:
 | Check | What makes it independent | Result | Runs |
 | :--- | :--- | :--- | :--- |
 | Differential decoding (#64) | tshark decodes the same 52 labelled frames | 0 disagreements | every push |
-| Blind instrument (#58) | the kernel and a receiver outside the sandbox confirm a real leak while the capture is broken | NSE passes 0 of 10 cases; a naive oracle passes 9 | every push, not required |
+| Blind instrument (#58) | the kernel and a receiver outside the sandbox or VM confirm a real leak while the capture is broken | NSE passes 0 of 13 cases; a naive oracle passes 12 | every push (11 netns cases, not required); weekly (2 VM cases) |
 | Mutation (#61) | mutmut changes the verdict path mechanically | 2,588 mutants, 0 that turn a FAIL into a PASS | weekly |
 | Fuzzing (#63) | Hypothesis generates the input bytes | 100,000 random inputs per parser; 1 crash found and fixed (#93) | weekly; 300 fixed inputs on every push |
 | Consumer canary (#65) | TTP's zero-leak suite, written for TTP and not for NSE | 54 of 54 pass | nightly |
@@ -599,10 +599,8 @@ What these checks do not cover:
   classified by the same model, and no human or model of another family has
   reviewed the verdict path.
 * **TTP is written by the same model.** No user outside TTP is known (#60).
-* **Some cases are not covered yet.** The mutation run uses the unit suite
-  only, so the capture's socket loop was judged by reading. The VM cases of
-  the blind-instrument benchmark and an unused allowance are for 3.1.0 (#57,
-  #58).
+* **The mutation run uses the unit suite only,** so the capture's socket loop
+  was judged by reading.
 * **This round still found false passes:** #70, #91 and #101, plus 8 mutants
   that turned a FAIL into a PASS because a test was missing. All are fixed.
 

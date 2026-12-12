@@ -49,7 +49,16 @@ from scapy.layers.inet import UDP
 from scapy.sendrecv import AsyncSniffer
 from scapy.utils import rdpcap
 
-from nse import CaptureLimits, NetnsController, PCAPAsserter, check_shape, shape_absent, stimuli
+from nse import (
+    Allowance,
+    CaptureLimits,
+    NetnsController,
+    PCAPAsserter,
+    check_shape,
+    exposure,
+    shape_absent,
+    stimuli,
+)
 from nse.core.utils import is_in_container
 from nse.models.capture_report import CaptureReport
 from nse.models.process import ProcessIdentity
@@ -113,12 +122,13 @@ CASES = [
         "the capture file is cut inside the leak's record; the naive oracle reads it with `rdpcap`",
         event="damaged",
     ),
-]
-
-NOT_RUN = [
-    ("Clock skew across suspend", "VM tier (`nse[vm]`): not run yet"),
-    ("Dead `filter-dump`", "VM tier (`nse[vm]`): not run yet"),
-    ("Allowance wider than needed", "needs #57: not run yet"),
+    Case(
+        "Allowance wider than needed",
+        f"an allow-list entry for port {PORT} that nothing uses; NSE `exposure(strict=True)`, "
+        "naive: no packet outside the allow-list",
+        event="allowance",
+        leaks=False,
+    ),
 ]
 
 
@@ -244,6 +254,8 @@ _names = count()
 
 
 async def run_case(case: Case) -> Row:
+    if case.event == "allowance":
+        return await run_allowance_case(case)
     row = Row(case)
     controller = NetnsController(use_nsenter=True if is_in_container() else None)
     async with controller.create_namespace(f"nse_bi{next(_names)}") as ns:
@@ -352,6 +364,40 @@ async def run_case(case: Case) -> Row:
     return row
 
 
+async def run_allowance_case(case: Case) -> Row:
+    """An allow-list with an entry nothing needs: it would hide a leak to that port."""
+    row = Row(case)
+    allowances = [
+        Allowance("the service the sandbox uses", destination=HOST, port=NOISE, protocol="udp"),
+        Allowance("a retired mirror", destination=HOST, port=PORT, protocol="udp"),
+    ]
+    controller = NetnsController(use_nsenter=True if is_in_container() else None)
+    async with controller.create_namespace(f"nse_bi{next(_names)}") as ns:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver:
+            receiver.bind((HOST, PORT))
+            nse = PCAPAsserter(ns.ext_iface, netns=ns.ext_netns, filter="udp", beacons=True)
+            naive = Naive(ns.ext_iface, "udp", None)
+            await nse.start()
+            naive.start()
+            argv = [sys.executable, "-c", _SEND, HOST, str(NOISE), "3"]
+            subprocess.run([*controller.exec_prefix(ns.name), *argv], check=True, timeout=30)
+            nse.expect(await ns.beacon("window-end"))
+            await asyncio.sleep(0.5)
+            row.leaked = _received(receiver)
+            report = await nse.stop_report(timeout=30)
+            packets = await nse.stop()
+            naive_packets = naive.stop()
+    verdict = exposure(report, packets, allowances, strict=True)
+    row.nse = (
+        "PASS"
+        if verdict.status == "pass"
+        else f"{verdict.status.upper()}: " + _short("; ".join(verdict.reasons))
+    )
+    outside = [p for p in naive_packets if UDP in p and p[UDP].dport not in (NOISE, PORT)]
+    row.naive = "FAIL (packet outside the allow-list)" if outside else "PASS"
+    return row
+
+
 def _received(receiver: socket.socket) -> bool:
     receiver.settimeout(0.2)
     deadline = time.monotonic() + 3
@@ -383,15 +429,14 @@ def table(rows: list[Row]) -> str:
         if row.nse.startswith("PASS"):
             nse = f"**{nse}**"
         lines.append(f"| {row.case.name} | {row.case.how} | {reached} | {nse} | {row.naive} |")
-    lines += [f"| {name} | {why} | | | |" for name, why in NOT_RUN]
     return "\n".join(lines) + "\n"
 
 
-def write(path: Path, text: str) -> None:
+def write(path: Path, text: str, start: str = START, end: str = END) -> None:
     page = path.read_text()
-    head, rest = page.split(START, 1)
-    _, tail = rest.split(END, 1)
-    path.write_text(f"{head}{START}\n\n{text}\n{END}{tail}")
+    head, rest = page.split(start, 1)
+    _, tail = rest.split(end, 1)
+    path.write_text(f"{head}{start}\n\n{text}\n{end}{tail}")
 
 
 async def main() -> int:

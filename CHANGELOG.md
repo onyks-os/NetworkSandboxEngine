@@ -83,12 +83,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   fails on any survivor not in `tests/data/mutation-survivors.txt`, the
   survivors a person has read and found not to turn a FAIL into a PASS. Not a
   required check: a failure opens, or comments on, one issue.
-- The blind-instrument benchmark (`benchmarks/blind_instrument/run.py`): ten
-  ways to break the capture while a leak crosses the link, each watched by NSE
-  and by a naive sniff-and-assert oracle. NSE refuses or is inconclusive in all
-  ten; the naive oracle passes nine. The table is in the Benchmarks reference;
-  a CI job fails on any NSE pass. The VM cases and the unused-allowance case
-  are not run yet.
+- The blind-instrument benchmark (#58): thirteen ways to break the
+  measurement while a leak crosses the link, each watched by NSE and by a
+  naive oracle. NSE never passes: it finds the leak, refuses, or is
+  inconclusive. The naive oracle passes twelve. Eleven cases run in network
+  namespaces (`benchmarks/blind_instrument/run.py`, a CI job on every push),
+  including an allowance nothing uses, which `exposure(strict=True)` fails.
+  Two run in a QEMU guest (`benchmarks/blind_instrument/vm.py`, in the weekly
+  VM workflow): the guest's clock skipping a 10 s suspend, and QEMU's
+  `filter-dump` switched off mid-window. The tables are in the Benchmarks
+  reference.
 - A complexity cap on the package (#68): ruff's C901 at 15 in `make lint`.
   The five functions already above it are listed with their current
   complexity in `tests/test_complexity.py`, which fails if any of them grows

@@ -2,8 +2,9 @@ name: VM
 
 # nse.vm against a real Debian guest under KVM: boot, guest-agent control, a
 # capture outside the guest bracketed by beacons, suspend, network swap,
-# reboot. The image is pinned and checked against Debian's SHA512SUMS. Not a
-# required check; it runs when nse/vm.py or its tests change, and weekly.
+# reboot; then the VM tier of the blind-instrument benchmark (#58). The image
+# is pinned and checked against Debian's SHA512SUMS. Not a required check; it
+# runs when nse/vm.py, its tests or the benchmark change, and weekly.
 
 on:
   pull_request:
@@ -17,6 +18,9 @@ on:
       - nse/models/_pcap_report.py
       - nse/models/clock.py
       - tests/test_vm_integration.py
+      - benchmarks/blind_instrument/**
+      - nse/exposure.py
+      - nse/ordering.py
   schedule:
     - cron: "29 4 * * 3"
   workflow_dispatch:
@@ -77,6 +81,17 @@ jobs:
       run: |
         uname -r; qemu-system-x86_64 --version | head -1
         python -m pytest tests/test_vm_integration.py -v -rs --basetemp="$RUNNER_TEMP/vm-run"
+
+    # The VM tier of the blind-instrument benchmark (#58): fails on any NSE pass.
+    - name: Blind-instrument benchmark, VM tier
+      env:
+        NSE_VM_IMAGE: ${{ runner.temp }}/vm-base/debian-13-genericcloud-amd64-20261103-2651.qcow2
+        NSE_VM_CHECKSUMS: ${{ runner.temp }}/vm-base/SHA512SUMS
+        TMPDIR: ${{ runner.temp }}
+      run: |
+        python benchmarks/blind_instrument/vm.py --write docs/web/reference/benchmarks.md
+        sed -n '/blind-instrument-vm:start/,/blind-instrument-vm:end/p' \
+          docs/web/reference/benchmarks.md >> "$GITHUB_STEP_SUMMARY"
 
     - name: Keep the guest's logs
       if: failure()
