@@ -28,11 +28,14 @@ WORKDIR /app
 COPY pyproject.toml README.md LICENSE requirements-docker.txt ./
 COPY nse/ /app/nse/
 
-# Dependencies by hash (requirements-docker.txt, pip-compile --generate-hashes,
-# kept fresh by Dependabot), then NSE itself from this tree without resolving
+# Dependencies and the build backend by hash (requirements-docker.txt,
+# pip-compile --generate-hashes, kept fresh by Dependabot). NSE itself is built
+# from this tree with that backend, offline, and installed without resolving
 # anything else.
 RUN pip install --no-cache-dir --require-hashes -r requirements-docker.txt \
-    && pip install --no-cache-dir --no-deps .
+    && pip wheel --no-deps --no-build-isolation --no-index -w /tmp/dist . \
+    && pip install --no-cache-dir --no-deps /tmp/dist/*.whl \
+    && rm -rf /tmp/dist
 
 ENTRYPOINT ["nse-runner"]
 CMD ["--help"]

@@ -155,9 +155,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 - A trace line with a port that is not a decimal number raised from the line
   parser and ended the whole trace harvest as "crashed". It is now a line
   not understood, counted and quoted like any other (#93).
-- The container image installs its dependencies by hash
-  (`requirements-docker.txt`, `pip install --require-hashes`), then NSE with
-  `--no-deps`. Before, `pip` resolved them from PyPI at build time, unpinned.
+- The container image installs its dependencies and the build backend by hash
+  (`requirements-docker.txt`, `pip install --require-hashes`), then builds NSE
+  offline with that backend and installs it with `--no-deps`. Before, `pip`
+  resolved both from PyPI at build time, unpinned.
 
 ### Removed
 
