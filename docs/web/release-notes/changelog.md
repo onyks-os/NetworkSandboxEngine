@@ -15,9 +15,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   reached, an expected beacon missing, a short snaplen, an incomplete file,
   packets left unread), not only when the instrument failed. The error's
   `report` says which. Before, it returned a list that a caller could read as
-  containment while the capture was blind (#70). `window_complete=None` (no
-  drop counters) still returns the list. To read a bounded or incomplete
-  capture, use `stop_report()`.
+  containment while the capture was blind (#70). It also raises when
+  completeness cannot be shown (`window_complete` is `None`: no drop
+  counters), where an empty list read as "nothing there" with nobody vouching
+  for it (#101). To read a bounded, incomplete or unknown capture, use
+  `stop_report()`.
 - `RuleEngine.flush()` raises `RuntimeError` when `nft flush ruleset` fails.
   Before, it ignored the exit status, so a failed flush before `load()` left
   the previous ruleset loaded without a word, and a rule from an earlier case

@@ -193,6 +193,16 @@ async def test_unavailable_counters_are_unknown_never_zero(backend: Backend) -> 
     assert "PACKET_STATISTICS unavailable" in (report.stats_unavailable_reason or "")
 
 
+async def test_unknown_completeness_makes_stop_refuse_the_window(backend: Backend) -> None:
+    # #101: an empty list would read as "nothing there" with nobody vouching for it.
+    backend.stats = None
+    asserter = PCAPAsserter("veth0")
+    await asserter.start()
+    with pytest.raises(CaptureError, match="cannot show it saw the whole window") as caught:
+        await asserter.stop()
+    assert caught.value.report.window_complete is None
+
+
 async def test_packets_left_unread_make_stop_refuse_the_window(backend: Backend) -> None:
     asserter = PCAPAsserter("veth0")
     await asserter.start()

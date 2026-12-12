@@ -742,10 +742,12 @@ class PCAPAsserter:
         its report calls the window incomplete (``window_complete`` is
         ``False``: kernel drops, a limit reached, an expected beacon missing, a
         snaplen too short, an incomplete file). The error carries the report.
-        A list is returned only for a capture that saw the whole window, or
-        could not tell (``window_complete`` is ``None``: no drop counters).
-        In file mode the list is only the declared sample: assert on the
-        report and its counters, not on the list.
+        It also raises when completeness cannot be shown (``window_complete``
+        is ``None``: no drop counters), because an empty list would then read
+        as "nothing there" without anyone vouching for it. A list is returned
+        only for a capture that saw the whole window. In file mode the list is
+        only the declared sample: assert on the report and its counters, not
+        on the list.
         """
         report = await self.stop_report(timeout)
         if not report.instrument_healthy:
@@ -759,6 +761,12 @@ class PCAPAsserter:
                 f"capture on {self.iface} did not see the whole window: "
                 + ", ".join(_gaps(report))
                 + "; stop_report() returns the report",
+                report,
+            )
+        if report.window_complete is None:
+            raise CaptureError(
+                f"capture on {self.iface} cannot show it saw the whole window: "
+                "no drop counters; stop_report() returns the report",
                 report,
             )
         if report.packets_stored < report.packets_observed - len(report.beacons_seen):
