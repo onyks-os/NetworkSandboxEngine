@@ -516,6 +516,43 @@
    "kind": "class",
    "methods": {}
   },
+  "EventMark": {
+   "attributes": [
+    "boot_id",
+    "boottime",
+    "label",
+    "model_config",
+    "monotonic"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {
+    "parse": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "cls"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "output"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "label"
+      }
+     ],
+     "returns": "EventMark"
+    }
+   }
+  },
   "ExperimentReport": {
    "attributes": [
     "artifacts",
@@ -1444,6 +1481,35 @@
      ],
      "returns": "list[str]"
     },
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
+    }
+   }
+  },
+  "Ordering": {
+   "attributes": [
+    "after",
+    "attempts",
+    "before",
+    "event",
+    "forbidden",
+    "near",
+    "reasons",
+    "side",
+    "status"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
     "describe": {
      "async": false,
      "kind": "function",
@@ -3387,6 +3453,63 @@
     }
    ],
    "returns": "Window"
+  },
+  "ordering": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "report"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "packets"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "mark"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "streams"
+    },
+    {
+     "default": false,
+     "kind": "keyword",
+     "name": "clock"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "side"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "keep"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "window"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "max_gap_periods"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "require_allowed"
+    }
+   ],
+   "returns": "Ordering"
   },
   "receivers": {
    "kind": "module"

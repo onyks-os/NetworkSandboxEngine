@@ -37,6 +37,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Added
 
+- `nse.ordering()`: no frame of a stream on the wire before (or, with
+  `side="after"`, after) a moment inside the observed machine. The machine
+  records the moment as an `nse.EventMark` (`boot_id` and `CLOCK_BOOTTIME`,
+  the beacons' clocks), printed by the beacon agent with the plan
+  `{"mark": LABEL}` or by any program as one JSON line. A `ClockMap` places
+  it on the capture's clock. The verdict is `fail` for a frame certainly on
+  the forbidden side, or for no frame on the other side (a positive control,
+  `require_allowed`). It is `inconclusive` when the mark cannot be placed,
+  the capture cannot vouch for an absence, a stream log is incomplete or from
+  another boot, the forbidden side was not tested without long pauses, or a
+  frame lies within the clock's uncertainty. Requested by TTP for its
+  deliberate-release test (TTP#294, #104). How-to: *Prove Nothing Escaped
+  Before X*.
 - `nse` declares its public API. `nse.__all__` now also names what the guides
   import from `nse.core`, `nse.cli` and `nse.models`: `run_test_pipeline`,
   `run_test_pipeline_report`, `TestRequest`, `PacketSpec`, `TopologyType`,
