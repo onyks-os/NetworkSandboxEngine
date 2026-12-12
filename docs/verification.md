@@ -40,7 +40,7 @@ even if the cryptography checks out.
 jq '.components[] | {name, version, licenses}' sbom.json
 ```
 
-Compare the component list against [`DEPENDENCIES.md`](../DEPENDENCIES.md). Any component present in
+Compare the component list against [the dependency list](web/reference/dependencies.md). Any component present in
 the SBOM but absent from that file should be reported as an issue.
 
 ## 5. Reproducing the Build

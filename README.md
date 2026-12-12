@@ -184,6 +184,10 @@ and not icmp6`, which discarded routable ICMPv6 as well - see
 * **F-7** **Reproducible experiment reports**: `run_test_pipeline_report()` records input, environment, outcome, observations and timings, so a CI artifact is enough to reconstruct a run. Verified by `tests/test_experiment_report.py::test_json_is_stable_and_round_trips`.
 * **F-8** **Managed application processes**: real servers and clients run in the sandbox with a verified UID, GID and capabilities, timeouts, and a namespace-wide process boundary. Verified by `tests/test_process.py::test_an_identity_mismatch_never_runs_the_application`, `tests/test_process.py::test_an_unsupported_capability_is_refused_before_starting`, `tests/test_process.py::test_timeout_stops_the_process_and_its_group`.
 * **F-9** **Strict Quality Standards**: Full static type checking (`mypy --strict`), architectural boundary enforcement (`import-linter`), `ruff` formatting, and a coverage floor (`make coverage`, at least 90%). Verified by `ci.yml#lint`, `ci.yml#unit`.
+* **F-10** **Stimuli and receivers**: real sockets run as a chosen user inside the sandbox, against controlled UDP/TCP echo, DNS and STUN receivers that log every arrival. `observe()` reports `on_wire`, `received` and `reply_on_wire` as `True`, `False` or `nse.UNKNOWN` when the instrument cannot vouch for an absence. `StimulusStream` repeats a numbered stimulus at a fixed rate through a change. See [Observing a stimulus](https://onyks-os.github.io/nse/how-to/observing-a-stimulus/). Verified by `tests/test_observe.py::test_an_absence_in_a_complete_capture_is_false`, `tests/test_observe.py::test_an_absence_the_capture_cannot_vouch_for_is_unknown`, `tests/test_receivers.py::test_a_receiver_killed_from_outside_has_an_incomplete_log`, `tests/test_streams.py::test_a_counted_stream_numbers_every_attempt_and_ends_by_itself`.
+* **F-11** **Captures outside the sandbox**: beacon frames bracket a window in any capture, and a stdlib agent marks another machine's clocks, so a PCAP from a host, bridge or VM NIC says whether it saw the whole window. See [Observing outside the sandbox](https://onyks-os.github.io/nse/how-to/observing-outside-the-sandbox/). Verified by `tests/test_beacons.py::test_parse_ignores_anything_but_a_beacon`, `tests/test_remote_observation.py::test_the_agent_builds_exactly_the_frames_nse_decodes`.
+* **F-12** **Ordering and declared exposure**: `nse.ordering()` fails when a frame left before an event in the machine under test, and `nse.exposure()` fails on any frame no declared `Allowance` covers. Both say inconclusive when the capture cannot vouch. See [Prove nothing escaped before X](https://onyks-os.github.io/nse/how-to/ordering/). Verified by `tests/test_ordering.py::test_an_early_frame_fails`, `tests/test_exposure.py::test_a_frame_no_allowance_matches_escaped`, `tests/test_exposure.py::test_an_escape_fails_even_when_the_capture_cannot_vouch`.
+* **F-13** **Virtual machines**: `nse.vm` boots a checksummed cloud image under QEMU, drives it over a control channel kept off the guest's network, and captures its NIC from outside the guest. Verified by `tests/test_vm.py::test_verify_image_refuses`, `tests/test_vm.py::test_the_command_line_keeps_control_off_the_network`, `vm.yml#guest`.
 
 ---
 
@@ -220,11 +224,12 @@ Install the core engine with CLI support:
 pip install "network-sandbox-engine[cli]"
 ```
 
-Upgrading from 2.1.x to a 2.x release needs no code change. The public API is
-what `nse.__all__` and the documented submodules declare; a test and the
-installed packages check it. Some silent failures are now errors, and some
-workarounds are no longer needed. See
-[Upgrading to 2.2](https://onyks-os.github.io/nse/release-notes/upgrading-to-2.2/).
+Upgrading to 3.0 can need code changes. The public API is what `nse.__all__`
+and the documented submodules declare, and a test checks it. Imports from
+`nse.core`, `nse.cli` and `nse.models` are internal, and some results the
+instrument cannot vouch for are now `nse.UNKNOWN` or an error. The
+[CHANGELOG](CHANGELOG.md) lists each change, and its "Migration from 2.x"
+table maps every 2.x import to its 3.0 name.
 
 ### 2. Arch Linux (AUR)
 
@@ -436,10 +441,16 @@ For complete technical specifications, see the [Technical Architecture Guide](do
 ```text
 NetworkSandboxEngine/
 ├── nse/                        # Core PyPI package (network-sandbox-engine)
-│   ├── core/                   # Kernel primitives, pipeline, and naming rules
-│   ├── models/                 # Pydantic models (TestRequest, PacketSpec, TraceEvent)
+│   ├── *.py                    # Public submodules: stimuli, streams, receivers, agents,
+│   │                           #   classifier, ordering, exposure, seeded_faults, vm
+│   ├── _agents/                # Stdlib programs run in a namespace or another machine
+│   ├── core/                   # Kernel primitives, pipeline, capture, and naming rules
+│   ├── formats/                # Beacon frames, PCAP reading, IP classification
+│   ├── models/                 # Pydantic models (TestRequest, PacketSpec, TraceEvent, ...)
 │   └── cli/                    # Headless YAML runner entrypoint
+├── benchmarks/                 # Blind-instrument benchmark (netns and VM tiers)
 ├── docs/                       # Architecture specs and MkDocs web documentation
+├── examples/                   # Complete experiments, run in CI
 ├── tests/                      # Unit, golden file, and privileged e2e tests
 │   └── fixtures/nft_trace/     # Golden `nft monitor trace` corpus
 ├── pyproject.toml              # Build backend configuration
