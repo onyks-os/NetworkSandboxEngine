@@ -6,10 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
-## [Unreleased]
+## [3.0.0] - 2026-12-12
 
-### Changed
+### ⚠️ Breaking Changes
 
+- Only the declared public API is promised (see Added), and the 2.x alias
+  `_get_mac_address` is gone (see Removed). The table under *Migration from
+  2.x* maps every 2.x import to its 3.0.0 name.
 - `PCAPAsserter.stop()` raises `CaptureError` when its own report calls the
   window incomplete (`window_complete` is `False`: kernel drops, a limit
   reached, an expected beacon missing, a short snaplen, an incomplete file,
