@@ -73,9 +73,9 @@ CASES: list[tuple[str, Any, Any]] = [
     ("udp", lambda h: receivers.udp_echo(h, 9999), lambda h: stimuli.udp_round_trip(h, 9999)),
     ("tcp", lambda h: receivers.tcp_echo(h, 9998), lambda h: stimuli.tcp_round_trip(h, 9998)),
     ("syn", lambda h: receivers.tcp_echo(h, 9997), lambda h: stimuli.tcp_connect(h, 9997)),
-    ("dns-udp", lambda h: receivers.dns(h), lambda h: stimuli.dns_query(h)),
-    ("dns-tcp", lambda h: receivers.dns(h), lambda h: stimuli.dns_query(h, transport="tcp")),
-    ("stun", lambda h: receivers.stun(h), lambda h: stimuli.stun_binding(h)),
+    ("dns-udp", receivers.dns, stimuli.dns_query),
+    ("dns-tcp", receivers.dns, lambda h: stimuli.dns_query(h, transport="tcp")),
+    ("stun", receivers.stun, stimuli.stun_binding),
     ("quic", lambda h: receivers.udp_echo(h, 443), lambda h: stimuli.quic_initial(h, timeout=2)),
 ]
 

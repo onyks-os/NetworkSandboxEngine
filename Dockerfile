@@ -25,10 +25,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY pyproject.toml README.md LICENSE ./
+COPY pyproject.toml README.md LICENSE requirements-docker.txt ./
 COPY nse/ /app/nse/
 
-RUN pip install --no-cache-dir ".[cli]"
+# Dependencies by hash (requirements-docker.txt, pip-compile --generate-hashes,
+# kept fresh by Dependabot), then NSE itself from this tree without resolving
+# anything else.
+RUN pip install --no-cache-dir --require-hashes -r requirements-docker.txt \
+    && pip install --no-cache-dir --no-deps .
 
 ENTRYPOINT ["nse-runner"]
 CMD ["--help"]
