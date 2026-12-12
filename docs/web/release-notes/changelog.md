@@ -68,10 +68,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   `RuleEngine`, `RuleValidationError`, `TraceHarvester`, `HarvestState`,
   `TraceEvent`, `NamespaceSandbox`, `start_listener`, `ListenerStartError`,
   `collect_oracle_errors`, `reduce_verdicts`, `beacons`, and `mac_address`
-  (the 2.x `nse.core.scapy_injector._get_mac_address`). The public API is
-  these names plus `nse.agents`, `nse.classifier`, `nse.formats.beacon`,
-  `nse.formats.pcap`, `nse.receivers`, `nse.seeded_faults`, `nse.stimuli`,
-  `nse.streams` and `nse.vm`;
+  (the 2.x `nse.core.scapy_injector._get_mac_address`, now removed). The
+  public API is these names plus `nse.agents`, `nse.classifier`,
+  `nse.formats.beacon`, `nse.formats.pcap`, `nse.receivers`,
+  `nse.seeded_faults`, `nse.stimuli`, `nse.streams` and `nse.vm`;
   `scripts/api_surface.py` records it in `tests/data/api-3.0.0.json`. The old
   import paths still work, and the 2.1.2 snapshot is no longer checked.
 - A nightly canary (`.github/workflows/ttp-canary.yml`) runs TTP's zero-leak

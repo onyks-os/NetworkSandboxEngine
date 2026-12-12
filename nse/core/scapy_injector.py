@@ -193,10 +193,6 @@ def mac_address(interface: str, netns_name: str | None = None, use_nsenter: bool
     return m.group(1)
 
 
-# The 2.x name; removed with the rest of the 2.1.2 surface (#60).
-_get_mac_address = mac_address
-
-
 def _build_scapy_script(spec: PacketSpec, interface: str, src_mac: str, dst_mac: str) -> str:
     """
     Build a self-contained Python/Scapy one-liner script.
