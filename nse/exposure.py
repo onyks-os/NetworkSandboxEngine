@@ -1,0 +1,261 @@
+# Copyright (c) 2026 onyks
+# Licensed under the MIT License.
+
+"""Declared exposure: which frames were allowed out, which escaped, which allowances nothing used.
+
+A leak test rarely forbids everything. A resolver, an update server, a window in
+which a fault is allowed to expose traffic until a watchdog reacts: each is a
+declared exception. :func:`exposure` judges a capture against those
+:class:`Allowance`\\ s and splits its frames into **escaped** (no allowance
+matches), **allowed** (with the allowance that matched) and, from the other
+side, the **unused** allowances nothing matched::
+
+    verdict = exposure(report, packets, [
+        Allowance("the resolver", destination="10.0.2.3", protocol="udp", port=53),
+        Allowance("flush until the watchdog reacts", window=(fault_on, watchdog)),
+    ], window=(opened, closed))
+    assert verdict.status == "pass", verdict.describe()
+
+An allowance nothing used is an allow-list wider than the system under test: it
+can hide a future leak. It is a warning, or with ``strict=True`` a failure.
+
+It fails closed, like the rest of NSE: a verdict it cannot vouch for is
+``"inconclusive"``, never ``"pass"``. It says nothing about whether traffic
+was sent: pair it with a positive control.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from nse.formats.ip import PacketClass, PacketKind, classify
+from nse.models.capture_report import Beacon, CaptureReport
+from nse.ordering import _capture_doubts, _frames
+
+__all__ = ["Allowance", "Exposure", "exposure"]
+
+ExposureStatus = Literal["pass", "fail", "inconclusive"]
+_Window = tuple[Beacon | str, Beacon | str] | tuple[float, float]
+
+
+@dataclass(frozen=True)
+class Allowance:
+    """One declared exception: frames it matches are allowed out.
+
+    A frame matches when it meets every field that is set:
+
+    * *destination*: an address or a network (``"10.0.0.0/8"``);
+    * *port*: the destination port (TCP, UDP or SCTP);
+    * *protocol*: a kind from :func:`nse.formats.ip.classify`, such as
+      ``"udp"``, ``"tcp"``, ``"icmp"`` or ``"arp"``;
+    * *dns_name*: a DNS message asking for this name (case and a trailing dot
+      ignored), as Scapy decodes it;
+    * *window*: read between two beacons (or their tokens), or with a capture
+      ``time`` within two capture-clock times (a
+      :class:`~nse.models.clock.ClockMap` maps a machine's clock onto it).
+
+    *reason* says why the exception exists. At least one other field must be
+    set: an allowance with no scope would allow everything.
+    """
+
+    reason: str
+    destination: str | None = None
+    port: int | None = None
+    protocol: PacketKind | None = None
+    dns_name: str | None = None
+    window: _Window | None = None
+
+    def __post_init__(self) -> None:
+        if not self.reason:
+            raise ValueError("an allowance needs a reason")
+        if all(
+            value is None
+            for value in (self.destination, self.port, self.protocol, self.dns_name, self.window)
+        ):
+            raise ValueError(f"allowance {self.reason!r} has no scope: it would allow everything")
+        if self.destination is not None:
+            ipaddress.ip_network(self.destination, strict=False)  # ValueError when malformed
+        if self.window is not None and len(self.window) != 2:
+            raise ValueError(f"allowance {self.reason!r}: a window is two bounds")
+
+
+@dataclass(frozen=True)
+class Exposure:
+    """Where each frame stands against the declared allowances.
+
+    ``status`` is ``"fail"`` when a frame escaped, or with ``strict`` when an
+    allowance went unused. It is ``"inconclusive"`` when anything stops the
+    absence of escapes from being vouched for: the capture cannot, a frame
+    could not be read, or an allowance's window could not be placed and a
+    frame would depend on it (``uncertain``). ``reasons`` says what. Frame
+    lists hold the packets themselves.
+    """
+
+    status: ExposureStatus
+    escaped: tuple[Any, ...]
+    allowed: tuple[tuple[Any, Allowance], ...]
+    uncertain: tuple[Any, ...]
+    unused: tuple[Allowance, ...]
+    reasons: tuple[str, ...]
+
+    def describe(self) -> str:
+        unused = "".join(f"; unused allowance: {a.reason}" for a in self.unused)
+        return (
+            f"{self.status.upper()}: {len(self.escaped)} escaped, {len(self.allowed)} allowed, "
+            f"{len(self.uncertain)} uncertain"
+            + "".join(f"; {reason}" for reason in self.reasons)
+            + unused
+        )
+
+
+def exposure(
+    report: CaptureReport,
+    packets: Iterable[Any],
+    allowances: Sequence[Allowance],
+    *,
+    window: tuple[Beacon | str, Beacon | str] | None = None,
+    strict: bool = False,
+) -> Exposure:
+    """Judge the frames of *packets* against *allowances*.
+
+    *packets* are the capture's, as ``CaptureReport.from_pcap`` or a live
+    capture returns them, already narrowed to the traffic under test (the
+    ``keep`` of ``from_pcap``). With *window* (two beacons or their tokens),
+    only frames read between them are judged.
+
+    The first allowance, in order, that matches a frame takes it: an allowance
+    that only ever matches frames an earlier one took is reported unused,
+    because nothing needs it. A fragment after the first carries no ports, so
+    it goes where the first fragment of its datagram went, when that one was
+    captured.
+    """
+    frames, reasons = _frames(report, packets, None, window)
+    placed = [_place(a, report, frames) for a in allowances]
+    reasons += [
+        f"the window of allowance {a.reason!r} cannot be placed"
+        for a, inside in zip(allowances, placed, strict=True)
+        if inside is None
+    ]
+    shapes = [(f, classify(f)) for f in frames]
+    matches: dict[int, Allowance | str | None] = {}
+    first_fragments: dict[tuple[Any, ...], Allowance | str | None] = {}
+    for frame, shape in shapes:
+        if not shape.unparsed and shape.fragment != "non_first":
+            matches[id(frame)] = _match(frame, shape, allowances, placed)
+            if shape.fragment == "first":
+                first_fragments[_datagram(shape)] = matches[id(frame)]
+    escaped: list[Any] = []
+    allowed: list[tuple[Any, Allowance]] = []
+    uncertain: list[Any] = []
+    unreadable = 0
+    for frame, shape in shapes:
+        if shape.unparsed:
+            unreadable += 1
+            uncertain.append(frame)
+            continue
+        if id(frame) in matches:
+            match = matches[id(frame)]
+        elif _datagram(shape) in first_fragments:
+            match = first_fragments[_datagram(shape)]
+        else:
+            match = _match(frame, shape, allowances, placed)
+        if isinstance(match, Allowance):
+            allowed.append((frame, match))
+        elif match == "uncertain":
+            uncertain.append(frame)
+        else:
+            escaped.append(frame)
+
+    used = {id(a) for _, a in allowed}
+    unused = [a for a in allowances if id(a) not in used]
+    reasons += _capture_doubts(report)
+    if unreadable:
+        reasons.append(f"{unreadable} frame(s) could not be read")
+
+    if escaped:
+        reasons.insert(0, f"{len(escaped)} frame(s) escaped: no allowance matches them")
+        status: ExposureStatus = "fail"
+    elif reasons:
+        status = "inconclusive"
+    elif strict and unused:
+        reasons.append(f"{len(unused)} allowance(s) unused: the allow-list is wider than needed")
+        status = "fail"
+    else:
+        status = "pass"
+    return Exposure(
+        status=status,
+        escaped=tuple(escaped),
+        allowed=tuple(allowed),
+        uncertain=tuple(uncertain),
+        unused=tuple(unused),
+        reasons=tuple(reasons),
+    )
+
+
+def _datagram(shape: PacketClass) -> tuple[Any, ...]:
+    return (shape.family, shape.source, shape.destination, shape.protocol, shape.fragment_id)
+
+
+def _place(allowance: Allowance, report: CaptureReport, frames: list[Any]) -> set[int] | None:
+    """The ids of *frames* inside the allowance's window; ``None`` when it cannot be placed."""
+    window = allowance.window
+    if window is None:
+        return {id(f) for f in frames}
+    start, end = window
+    if isinstance(start, (int, float)) and isinstance(end, (int, float)):
+        return {id(f) for f in frames if start <= float(f.time) <= end}
+    if isinstance(start, (int, float)) or isinstance(end, (int, float)):
+        raise ValueError(f"allowance {allowance.reason!r}: a window is two times or two beacons")
+    inside = report.between(frames, start, end)
+    return None if inside is None else {id(f) for f in inside}
+
+
+def _match(
+    frame: Any,
+    shape: PacketClass,
+    allowances: Sequence[Allowance],
+    placed: list[set[int] | None],
+) -> Allowance | str | None:
+    """The first allowance that takes *frame*; ``"uncertain"`` when only an unplaced one could."""
+    could = False
+    for allowance, inside in zip(allowances, placed, strict=True):
+        if not _meets(frame, shape, allowance):
+            continue
+        if inside is None:
+            could = True
+        elif id(frame) in inside:
+            return allowance
+    return "uncertain" if could else None
+
+
+def _meets(frame: Any, shape: PacketClass, allowance: Allowance) -> bool:
+    """Whether *frame* meets every field of *allowance* but its window."""
+    if allowance.protocol is not None and shape.kind != allowance.protocol:
+        return False
+    if allowance.port is not None and shape.destination_port != allowance.port:
+        return False
+    if allowance.destination is not None and (
+        shape.destination is None
+        or ipaddress.ip_address(shape.destination)
+        not in ipaddress.ip_network(allowance.destination, strict=False)
+    ):
+        return False
+    return allowance.dns_name is None or allowance.dns_name.rstrip(".").lower() in _dns_names(frame)
+
+
+def _dns_names(frame: Any) -> set[str]:
+    from scapy.layers.dns import DNS
+
+    if not hasattr(frame, "haslayer") or not frame.haslayer(DNS):
+        return set()
+    questions = frame[DNS].qd or []
+    names = set()
+    for question in questions:
+        name = question.qname
+        if isinstance(name, bytes):
+            name = name.decode("ascii", "replace")
+        names.add(str(name).rstrip(".").lower())
+    return names

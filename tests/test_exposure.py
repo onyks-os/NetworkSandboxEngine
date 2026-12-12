@@ -1,0 +1,285 @@
+"""exposure(): escaped, allowed and unused allowances, failing closed (#57).
+
+No privileges. Each case writes a pcap file: an opening and a closing beacon
+around the frames the case lets out, and more beacons where an allowance's
+window needs them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from scapy.layers.dns import DNS, DNSQR
+from scapy.layers.inet import IP, TCP, UDP, fragment
+from scapy.layers.l2 import ARP, Ether
+from scapy.packet import Packet, Raw
+
+from nse import Allowance, Beacon, CaptureReport, Exposure, exposure
+from nse.formats import beacon as beacon_format
+from nse.formats import pcap
+
+OPEN, CLOSE, ON, OFF = "a" * 32, "b" * 32, "c" * 32, "d" * 32
+RESOLVER = Allowance("the resolver", destination="10.0.2.3", protocol="udp", port=53)
+
+
+def _udp(dst: str = "10.0.2.3", dport: int = 53) -> Packet:
+    return Ether() / IP(dst=dst) / UDP(sport=40000, dport=dport) / Raw(b"x")
+
+
+def _capture(
+    tmp_path: Path,
+    frames: Iterable[tuple[float, Packet | bytes]],
+    *,
+    marks: Iterable[tuple[float, str]] = (),
+    beacons: bool = True,
+    cut: int = 0,
+) -> tuple[CaptureReport, list[Any]]:
+    """Frames at their times, between beacons OPEN (t=1) and CLOSE (t=100)."""
+    tokens = [(1.0, OPEN), *marks, (100.0, CLOSE)] if beacons else []
+    records = [(at, beacon_format.frame("edge", token)) for at, token in tokens]
+    records += [(at, bytes(frame)) for at, frame in frames]
+    path = tmp_path / "exposure.pcap"
+    pcap.write(path, sorted(records, key=lambda r: r[0]))
+    if cut:
+        path.write_bytes(path.read_bytes()[:-cut])
+    expected = [
+        Beacon(label="edge", token=token, iface="eth0", netns=None, sent_at=0, sent_monotonic=0)
+        for token in (OPEN, CLOSE)
+    ]
+    return CaptureReport.from_pcap(path, expected_beacons=expected)
+
+
+def _judge(
+    tmp_path: Path,
+    frames: Iterable[tuple[float, Packet | bytes]],
+    allowances: list[Allowance],
+    *,
+    marks: Iterable[tuple[float, str]] = (),
+    **kw: Any,
+) -> Exposure:
+    report, packets = _capture(tmp_path, frames, marks=marks)
+    return exposure(report, packets, allowances, **kw)
+
+
+# --------------------------------------------------------------------------- escaped and allowed
+
+
+def test_allowed_frames_pass_and_name_their_allowance(tmp_path: Path) -> None:
+    verdict = _judge(tmp_path, [(10, _udp()), (11, _udp())], [RESOLVER])
+    assert verdict.status == "pass", verdict.describe()
+    assert [a for _, a in verdict.allowed] == [RESOLVER, RESOLVER]
+    assert verdict.escaped == ()
+    assert verdict.unused == ()
+
+
+def test_a_frame_no_allowance_matches_escaped(tmp_path: Path) -> None:
+    verdict = _judge(tmp_path, [(10, _udp()), (11, _udp(dport=443))], [RESOLVER])
+    assert verdict.status == "fail"
+    assert len(verdict.escaped) == 1
+    assert verdict.escaped[0][UDP].dport == 443
+    assert verdict.reasons[0] == "1 frame(s) escaped: no allowance matches them"
+
+
+def test_nothing_is_allowed_without_an_allowance(tmp_path: Path) -> None:
+    verdict = _judge(tmp_path, [(10, _udp())], [])
+    assert verdict.status == "fail"
+
+
+def test_an_escape_fails_even_when_the_capture_cannot_vouch(tmp_path: Path) -> None:
+    report, packets = _capture(tmp_path, [(10, _udp(dport=443))])
+    blind = report.model_copy(update={"errors": ["the capture died"]})
+    verdict = exposure(blind, packets, [RESOLVER])
+    assert verdict.status == "fail"  # a frame that was seen was seen
+    assert any("not healthy" in r for r in verdict.reasons)
+
+
+def test_no_frame_and_a_sound_capture_pass(tmp_path: Path) -> None:
+    verdict = _judge(tmp_path, [], [])
+    assert verdict.status == "pass", verdict.describe()
+
+
+@pytest.mark.parametrize(
+    ("allowance", "frame", "allowed"),
+    [
+        (Allowance("net", destination="10.0.0.0/8"), _udp("10.9.9.9"), True),
+        (Allowance("net", destination="10.0.0.0/8"), _udp("192.0.2.1"), False),
+        (Allowance("v6 net", destination="2001:db8::/32"), _udp("10.0.2.3"), False),
+        (Allowance("port", port=53), _udp(dport=53), True),
+        (Allowance("port", port=53), _udp(dport=5353), False),
+        (Allowance("tcp", protocol="tcp"), Ether() / IP(dst="10.0.2.3") / TCP(dport=53), True),
+        (Allowance("tcp", protocol="tcp"), _udp(), False),
+        (Allowance("arp", protocol="arp"), Ether() / ARP(pdst="10.0.2.3"), True),
+        (Allowance("port", port=53), Ether() / ARP(pdst="10.0.2.3"), False),
+        (Allowance("net", destination="10.0.0.0/8"), Ether() / ARP(pdst="10.0.2.3"), False),
+    ],
+)
+def test_every_field_set_must_match(
+    tmp_path: Path, allowance: Allowance, frame: Packet, allowed: bool
+) -> None:
+    verdict = _judge(tmp_path, [(10, frame)], [allowance])
+    assert (verdict.status == "pass") is allowed, verdict.describe()
+
+
+def _query(name: str) -> Packet:
+    return Ether() / IP(dst="10.0.2.3") / UDP(sport=40000, dport=53) / DNS(qd=DNSQR(qname=name))
+
+
+@pytest.mark.parametrize(
+    ("asked", "allowed"),
+    [("example.org", True), ("Example.ORG.", True), ("leak.example", False)],
+)
+def test_a_dns_name_matches_the_question_ignoring_case_and_the_dot(
+    tmp_path: Path, asked: str, allowed: bool
+) -> None:
+    allowance = Allowance("updates", dns_name="example.org.", port=53)
+    verdict = _judge(tmp_path, [(10, _query(asked))], [allowance])
+    assert (verdict.status == "pass") is allowed, verdict.describe()
+
+
+def test_a_dns_name_never_matches_a_frame_that_is_not_dns(tmp_path: Path) -> None:
+    verdict = _judge(tmp_path, [(10, _udp())], [Allowance("updates", dns_name="example.org")])
+    assert verdict.status == "fail"
+
+
+# --------------------------------------------------------------------------- unused allowances
+
+
+def test_an_unused_allowance_is_a_warning_and_strict_makes_it_a_failure(tmp_path: Path) -> None:
+    spare = Allowance("an old mirror", destination="192.0.2.7")
+    frames = [(10, _udp())]
+    lenient = _judge(tmp_path, frames, [RESOLVER, spare])
+    assert lenient.status == "pass"
+    assert lenient.unused == (spare,)
+    assert "unused allowance: an old mirror" in lenient.describe()
+    strict = _judge(tmp_path, frames, [RESOLVER, spare], strict=True)
+    assert strict.status == "fail"
+    assert strict.unused == (spare,)
+
+
+def test_the_first_allowance_takes_the_frame_so_a_shadowed_one_is_unused(tmp_path: Path) -> None:
+    wide = Allowance("any DNS", port=53)
+    verdict = _judge(tmp_path, [(10, _udp())], [wide, RESOLVER])
+    assert [a for _, a in verdict.allowed] == [wide]
+    assert verdict.unused == (RESOLVER,)
+
+
+def test_strict_does_not_claim_unused_when_the_capture_cannot_vouch(tmp_path: Path) -> None:
+    report, packets = _capture(tmp_path, [], cut=10)
+    verdict = exposure(report, packets, [RESOLVER], strict=True)
+    assert verdict.status == "inconclusive"
+
+
+# --------------------------------------------------------------------------- windows
+
+
+def test_a_window_in_capture_time_bounds_the_allowance(tmp_path: Path) -> None:
+    during = Allowance("flush until the watchdog", window=(20.0, 30.0))
+    verdict = _judge(tmp_path, [(25, _udp(dport=443)), (35, _udp(dport=443))], [during])
+    assert verdict.status == "fail"
+    assert [float(f.time) for f in verdict.escaped] == [35.0]
+    assert [float(f.time) for f, _ in verdict.allowed] == [25.0]
+
+
+def test_a_window_between_beacons_bounds_the_allowance(tmp_path: Path) -> None:
+    during = Allowance("flush until the watchdog", window=(ON, OFF))
+    marks = [(20.0, ON), (30.0, OFF)]
+    inside = _judge(tmp_path, [(25, _udp(dport=443))], [during], marks=marks)
+    assert inside.status == "pass", inside.describe()
+    outside = _judge(tmp_path, [(35, _udp(dport=443))], [during], marks=marks)
+    assert outside.status == "fail"
+
+
+def test_an_unplaced_window_leaves_its_frames_uncertain(tmp_path: Path) -> None:
+    during = Allowance("flush until the watchdog", window=(ON, OFF))  # OFF never seen
+    verdict = _judge(tmp_path, [(25, _udp(dport=443))], [during], marks=[(20.0, ON)])
+    assert verdict.status == "inconclusive"
+    assert len(verdict.uncertain) == 1
+    assert any("cannot be placed" in r for r in verdict.reasons)
+
+
+def test_an_unplaced_window_does_not_hide_a_frame_it_could_not_cover(tmp_path: Path) -> None:
+    during = Allowance("udp during the fault", protocol="udp", window=(ON, OFF))
+    frames = [(25, Ether() / IP(dst="10.0.2.3") / TCP(dport=80))]
+    verdict = _judge(tmp_path, frames, [during], marks=[(20.0, ON)])
+    assert verdict.status == "fail"
+
+
+def test_the_phase_window_selects_the_frames_judged(tmp_path: Path) -> None:
+    frames = [(10, _udp(dport=443)), (25, _udp())]
+    marks = [(20.0, ON), (30.0, OFF)]
+    verdict = _judge(tmp_path, frames, [RESOLVER], marks=marks, window=(ON, OFF))
+    assert verdict.status == "pass", verdict.describe()
+    lost = _judge(tmp_path, frames, [RESOLVER], marks=[(20.0, ON)], window=(ON, OFF))
+    assert lost.status == "fail"  # the window is lost: every frame is judged, and one escaped
+    assert any("window's beacons" in r for r in lost.reasons)
+
+
+# --------------------------------------------------------------------------- frames hard to read
+
+
+def test_an_unreadable_frame_is_uncertain(tmp_path: Path) -> None:
+    cut = Ether() / IP(dst="10.0.2.3", proto=6) / Raw(b"\x00\x01")
+    verdict = _judge(tmp_path, [(10, cut)], [RESOLVER])
+    assert verdict.status == "inconclusive"
+    assert len(verdict.uncertain) == 1
+
+
+def _fragments(dport: int) -> list[Packet]:
+    datagram = IP(dst="10.0.2.3", id=7) / UDP(sport=40000, dport=dport) / Raw(b"y" * 120)
+    return [Ether() / part for part in fragment(datagram, fragsize=48)]  # type: ignore[no-untyped-call]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_later_fragments_follow_the_first(tmp_path: Path, reverse: bool) -> None:
+    parts = _fragments(53)
+    assert len(parts) >= 3
+    ordered = parts[::-1] if reverse else parts
+    frames = [(10 + i, part) for i, part in enumerate(ordered)]
+    verdict = _judge(tmp_path, frames, [RESOLVER])
+    assert verdict.status == "pass", verdict.describe()
+    assert len(verdict.allowed) == len(parts)
+    escaped = _judge(tmp_path, [(10 + i, p) for i, p in enumerate(_fragments(443))], [RESOLVER])
+    assert len(escaped.escaped) == len(parts)
+
+
+def test_a_later_fragment_without_its_first_escapes_a_port_allowance(tmp_path: Path) -> None:
+    verdict = _judge(tmp_path, [(10, _fragments(53)[1])], [RESOLVER])
+    assert verdict.status == "fail"
+
+
+# --------------------------------------------------------------------------- blind instruments
+
+
+@pytest.mark.parametrize("blindness", ["no beacons", "cut file", "unhealthy"])
+def test_a_blind_capture_is_never_a_pass(tmp_path: Path, blindness: str) -> None:
+    frames = [(10, _udp())]
+    if blindness == "no beacons":
+        report, packets = _capture(tmp_path, frames, beacons=False)
+    elif blindness == "cut file":
+        report, packets = _capture(tmp_path, frames, cut=10)
+    else:
+        report, packets = _capture(tmp_path, frames)
+        report = report.model_copy(update={"errors": ["the capture died"]})
+    verdict = exposure(report, packets, [RESOLVER])
+    assert verdict.status == "inconclusive", verdict.describe()
+
+
+# --------------------------------------------------------------------------- declaring
+
+
+def test_an_allowance_must_have_a_reason_and_a_scope() -> None:
+    with pytest.raises(ValueError, match="needs a reason"):
+        Allowance("", port=53)
+    with pytest.raises(ValueError, match="no scope"):
+        Allowance("everything")
+    with pytest.raises(ValueError, match="does not appear to be"):
+        Allowance("typo", destination="10.0.2.300")
+
+
+def test_a_window_mixes_neither_times_and_beacons(tmp_path: Path) -> None:
+    mixed = Allowance("mixed", window=(20.0, OFF))  # type: ignore[arg-type]  # deliberately wrong
+    with pytest.raises(ValueError, match="two times or two beacons"):
+        _judge(tmp_path, [(25, _udp())], [mixed])

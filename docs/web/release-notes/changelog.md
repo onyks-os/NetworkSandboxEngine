@@ -37,6 +37,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Added
 
+- `nse.exposure()`: judges a capture against declared exceptions, each an
+  `nse.Allowance` with a reason, matching on destination (address or
+  network), port, protocol, DNS name and a window (two beacons or two
+  capture-clock times). Each frame is **escaped** (no allowance matches) or
+  **allowed** (with the first allowance that matched). Allowances that
+  nothing matched are listed as **unused**: an allow-list wider than the
+  system under test can hide a future leak. They are a warning, or a failure
+  with `strict=True`. Fails closed: an escaped frame is `fail` even when the
+  capture cannot vouch for anything else. The verdict is `inconclusive` when
+  the capture cannot vouch, a frame cannot be read, or a frame depends on an
+  allowance whose window cannot be placed. A later fragment goes where the
+  first fragment of its datagram went (#57).
 - `nse.ordering()`: no frame of a stream on the wire before (or, with
   `side="after"`, after) a moment inside the observed machine. The machine
   records the moment as an `nse.EventMark` (`boot_id` and `CLOCK_BOOTTIME`,
