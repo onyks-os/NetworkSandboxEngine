@@ -580,9 +580,39 @@ accordingly.
 * **Agents do not touch other repositories.** A bug found through the consumer
   is reported and labelled `found-by:consumer`.
 
-**Not yet established.** There is no measured validation yet of how reliable
-the AI-written work is, beyond the gates above. The maintainer is working on
-one.
+**What is checked independently of the model, and what is not.** A model
+that writes the code, its tests and the oracle can share one blind spot across
+all three. For each check below, the verdict comes from something the model
+did not write. Results as of 3.0.0:
+
+| Check | What makes it independent | Result | Runs |
+| :--- | :--- | :--- | :--- |
+| Differential decoding (#64) | tshark decodes the same 52 labelled frames | 0 disagreements | every push |
+| Blind instrument (#58) | the kernel and a receiver outside the sandbox confirm a real leak while the capture is broken | NSE passes 0 of 10 cases; a naive oracle passes 9 | every push, not required |
+| Mutation (#61) | mutmut changes the verdict path mechanically | 2,588 mutants, 0 that turn a FAIL into a PASS | weekly |
+| Fuzzing (#63) | Hypothesis generates the input bytes | 100,000 random inputs per parser; 1 crash found and fixed (#93) | weekly; 300 fixed inputs on every push |
+| Consumer canary (#65) | TTP's zero-leak suite, written for TTP and not for NSE | 54 of 54 pass | nightly |
+
+What these checks do not cover:
+
+* **The reviews are not independent.** The 400 mutants that survive were
+  classified by the same model, and no human or model of another family has
+  reviewed the verdict path.
+* **TTP is written by the same model.** No user outside TTP is known (#60).
+* **Some cases are not covered yet.** The mutation run uses the unit suite
+  only, so the capture's socket loop was judged by reading. The VM cases of
+  the blind-instrument benchmark and an unused allowance are for 3.1.0 (#57,
+  #58).
+* **This round still found false passes:** #70, #91 and #101, plus 8 mutants
+  that turned a FAIL into a PASS because a test was missing. All are fixed.
+
+**Why NSE is still Beta.** The PyPI classifier is
+`Development Status :: 4 - Beta`. It moves to Stable when all three of these
+hold:
+
+1. A new verification round finds no new false pass.
+2. A human, or a model of another family, has reviewed the verdict path.
+3. At least one user outside TTP relies on NSE.
 
 ## License
 
