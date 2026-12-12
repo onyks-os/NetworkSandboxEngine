@@ -154,6 +154,18 @@ capture. See [observing outside the sandbox](../how-to/observing-outside-the-san
 
 ---
 
+## Declared Exposure
+
+Which frames escaped, which an `Allowance` let out, and which allowances
+nothing used.
+
+::: nse.exposure
+    options:
+      show_root_heading: true
+      show_source: true
+
+---
+
 ## Ordering
 
 Whether a stream's frames were on the wire before (or after) a moment in the

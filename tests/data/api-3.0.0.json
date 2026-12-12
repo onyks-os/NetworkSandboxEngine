@@ -1,5 +1,18 @@
 {
  "nse": {
+  "Allowance": {
+   "attributes": [
+    "destination",
+    "dns_name",
+    "port",
+    "protocol",
+    "reason",
+    "window"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {}
+  },
   "Beacon": {
    "attributes": [
     "clock",
@@ -621,6 +634,32 @@
       }
      ],
      "returns": "ArtifactEntry"
+    }
+   }
+  },
+  "Exposure": {
+   "attributes": [
+    "allowed",
+    "escaped",
+    "reasons",
+    "status",
+    "uncertain",
+    "unused"
+   ],
+   "bases": [],
+   "kind": "class",
+   "methods": {
+    "describe": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      }
+     ],
+     "returns": "str"
     }
    }
   },
@@ -3294,6 +3333,38 @@
     }
    ],
    "returns": "Correlation"
+  },
+  "exposure": {
+   "async": false,
+   "kind": "function",
+   "params": [
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "report"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "packets"
+    },
+    {
+     "default": false,
+     "kind": "positional",
+     "name": "allowances"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "window"
+    },
+    {
+     "default": true,
+     "kind": "keyword",
+     "name": "strict"
+    }
+   ],
+   "returns": "Exposure"
   },
   "formats": {
    "kind": "module"

@@ -18,6 +18,7 @@ from .core.scapy_injector import mac_address
 from .core.sniffer import CaptureError, CaptureStartError, CaptureStateError, PCAPAsserter
 from .core.trace_harvester import HarvestState, TraceHarvester
 from .core.verdicts import collect_oracle_errors, reduce_verdicts
+from .exposure import Allowance, Exposure, exposure
 from .models.capture_report import (
     Beacon,
     BeaconSighting,
@@ -48,6 +49,7 @@ except PackageNotFoundError:  # pragma: no cover - running from a bare checkout
 
 __all__ = [
     "UNKNOWN",
+    "Allowance",
     "Beacon",
     "BeaconSighting",
     "BootClock",
@@ -62,6 +64,7 @@ __all__ = [
     "Endpoint",
     "EventMark",
     "ExperimentReport",
+    "Exposure",
     "Fate",
     "Gap",
     "HarvestState",
@@ -113,6 +116,7 @@ __all__ = [
     "classify",
     "collect_oracle_errors",
     "correlate",
+    "exposure",
     "formats",
     "mac_address",
     "observe",
