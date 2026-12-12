@@ -41,7 +41,7 @@ from typing import Literal
 __all__ = ["Fault", "FaultNotApplied", "Outcome", "SeededReport", "SeededResult", "plant", "run"]
 
 Outcome = Literal["detected", "missed", "clean", "false_alarm", "not_applied", "inconclusive"]
-Oracle = Callable[[str], "bool | Awaitable[bool | None] | None"]
+Oracle = Callable[[str], bool | Awaitable[bool | None] | None]
 
 
 class FaultNotApplied(Exception):

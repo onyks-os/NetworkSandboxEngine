@@ -549,7 +549,7 @@ class Correlation(BaseModel):
             if high < start or low > end:
                 continue
             if low < start or high > end:
-                edge = start if low < start <= high else end
+                edge = start if low < start else end
                 problems.append(
                     f"seq {fate.seq} started at {fate.capture_time:.6f} \u00b1 "
                     f"{fate.capture_uncertainty:.6f}s on the capture clock: across the edge "

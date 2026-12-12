@@ -323,7 +323,7 @@ def test_a_busy_port_is_never_shared_with_the_next_attempt() -> None:
         listener.listen()
         target = listener.getsockname()[1]
         with socket.socket() as squatter:
-            squatter.bind(("0.0.0.0", 0))
+            squatter.bind(("127.0.0.1", 0))
             busy = squatter.getsockname()[1]
             plan = _stream_plan(stimuli.tcp_connect("127.0.0.1", target, timeout=0.5))
             plan["source_port"] = busy - 1 if busy > 1024 else 65535
@@ -341,7 +341,7 @@ def test_a_stream_gives_up_after_port_attempts_busy_ports() -> None:
     from nse import stimuli
 
     with socket.socket() as squatter:
-        squatter.bind(("0.0.0.0", 0))
+        squatter.bind(("127.0.0.1", 0))
         busy = squatter.getsockname()[1]
         plan = _stream_plan(stimuli.tcp_connect("127.0.0.1", 9))
         plan["source_port"] = busy
