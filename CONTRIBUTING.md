@@ -4,7 +4,6 @@ First off, thank you for considering contributing to NSE!
 
 ## Table of Contents
 
-- [Code of Conduct](#code-of-conduct)
 - [How to Report Bugs](#how-to-report-bugs)
 - [How to Propose Features](#how-to-propose-features)
 - [Development Setup](#development-setup)
@@ -16,20 +15,14 @@ First off, thank you for considering contributing to NSE!
 - [Pull Request Process](#pull-request-process)
 - [Security Best Practices for GitHub Actions](#security-best-practices-for-github-actions)
 
-## Code of Conduct
-
-By participating in this project you agree to abide by the
-[Code of Conduct](CODE_OF_CONDUCT.md). Report unacceptable behavior to `129986281+onyks-os@users.noreply.github.com`.
-
 ## How to Report Bugs
 
 - **Check existing issues** — someone may have reported it already.
-- **Use the issue template** and provide as much detail as possible.
 - **Include diagnostics**: version, operating system, exact command, and full output.
 
 ## How to Propose Features
 
-- Open an issue using the *Feature request* template.
+- Open an issue.
 - Explain **why** the feature is needed and how it fits the project's goals, not only what it does.
 - Wait for maintainer feedback before investing significant implementation time.
 
@@ -70,8 +63,8 @@ automatically by the CI pipeline.
 - **Type annotations**: new functions and methods must be fully annotated, consistent with the
   existing codebase.
 - **No dead code**: remove unused imports, variables, and commented-out blocks before submitting.
-- **Commit messages**: follow [Conventional Commits](https://www.conventionalcommits.org/)
-  (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`, `ci:`).
+- **Commit messages**: an imperative subject that says what changes, the issue it fixes in
+  parentheses, and a body that says why.
 
 > Pull requests that fail `make lint` will not be merged.
 
@@ -133,9 +126,11 @@ Pull requests are blocked from merging if tests do not sufficiently cover the ch
 
 ## Documentation Requirements
 
-Every change must keep the documentation in sync with the code. The exact files to update for each
-type of change are defined in **[`docs/documentation-policy.md`](docs/documentation-policy.md)**.
-At minimum, every user-visible change requires a [`CHANGELOG.md`](CHANGELOG.md) entry.
+Every change must keep the documentation in sync with the code. Every user-visible change needs an
+entry in [`CHANGELOG.md`](CHANGELOG.md) and the same entry in its copy for the website,
+`docs/web/release-notes/changelog.md`. A change to the public API also updates its page in
+`docs/web/reference/api.md` and the snapshot in `tests/data/api-3.0.0.json`
+(`python scripts/api_surface.py dump .`).
 
 ## Developer Certificate of Origin (DCO)
 
@@ -216,9 +211,8 @@ Full procedure, including the one-time Trusted Publishing setup:
 
 1. Create a branch from `main`.
 2. Ensure `make verify` passes locally.
-3. Update the documentation required by [`docs/documentation-policy.md`](docs/documentation-policy.md).
-4. Fill in the pull request template checklist honestly.
-5. Submit the pull request and wait for review. Expect a first response within **7 days**.
+3. Update the documentation described in [Documentation Requirements](#documentation-requirements).
+4. Submit the pull request and wait for review. Expect a first response within **7 days**.
 
 Thank you for your help!
 

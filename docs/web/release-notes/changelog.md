@@ -73,7 +73,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   `nse.formats.beacon`, `nse.formats.pcap`, `nse.receivers`,
   `nse.seeded_faults`, `nse.stimuli`, `nse.streams` and `nse.vm`;
   `scripts/api_surface.py` records it in `tests/data/api-3.0.0.json`. The old
-  import paths still work, and the 2.1.2 snapshot is no longer checked.
+  import paths still work, except `_get_mac_address` (see Removed), and the
+  2.1.2 snapshot is no longer checked.
 - A nightly canary (`.github/workflows/ttp-canary.yml`) runs TTP's zero-leak
   suite against NSE `main`. It is not a required check: a failure opens or
   comments on one issue. Before a release it must be green on the release
@@ -161,11 +162,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   could not tell a failed bind from a working one. Use `nse.start_listener()`,
   which returns once the listener has confirmed its bind and raises
   `ListenerStartError` otherwise.
+- `nse.core.scapy_injector._get_mac_address`, the 2.x name of
+  `nse.mac_address`, the last code kept only for 2.x callers (#109). Code
+  that must run on 2.x and 3.x can try `from nse import mac_address` and fall
+  back to the old name on `ImportError`.
 
 ### Migration from 2.x
 
-3.0.0 promises only the names above. Imports from `nse.core`, `nse.cli` and
-`nse.models` resolve today but may change in any release. The table maps every
+3.0.0 promises only the names above. Other imports from `nse.core`, `nse.cli`
+and `nse.models` resolve today but may change in any release. The table maps every
 name of the 2.1.2 snapshot that left the public API.
 
 | 2.x import | 3.0.0 |
@@ -182,7 +187,7 @@ name of the 2.1.2 snapshot that left the public API.
 | `nse.core.pipeline`: `ScapyInjector`, `TestRun`, `derive_names`, `parse_conntrack_line`, `read_conntrack_table`, `start_mock_listener` | internal (`start_mock_listener` removed, see above) |
 | `nse.core.rule_engine`: `RuleEngine`, `RuleValidationError` | `from nse import ...` |
 | `nse.core.rule_engine.NftError` | internal |
-| `nse.core.scapy_injector._get_mac_address` | `nse.mac_address` |
+| `nse.core.scapy_injector._get_mac_address` | removed; `nse.mac_address` |
 | `nse.core.scapy_injector.ScapyInjector` | internal |
 | `nse.core.sniffer.PCAPAsserter` | `nse.PCAPAsserter` |
 | `nse.core.sniffer`: `DEFAULT_FILTER`, `ND_TYPE_MAX`, `ND_TYPE_MIN` | internal |

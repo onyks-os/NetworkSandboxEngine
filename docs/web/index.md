@@ -47,6 +47,9 @@ graph TD
 - **Library and CLI only**: no server, no socket, no daemon. Root privileges are held for the duration of a run and nothing listens.
 - **Self-verifying Oracle**: canary packets before and after every run prove the kernel trace was actually being observed, so a blind engine fails instead of reporting a clean result.
 - **Wire-level Leak Assertions**: `PCAPAsserter` captures on a named interface, so a test can assert a stimulus produced no frame at all - the question `nft monitor trace` cannot answer.
+- **Stimuli, Streams and Receivers**: real sockets run as a chosen user in the sandbox, against receivers that log every arrival. A fact the instrument cannot vouch for is `nse.UNKNOWN`, never `False`.
+- **Captures Anywhere**: beacon frames and a stdlib agent let a capture from a host, bridge or VM NIC prove it saw the whole window; `nse.ordering()` and `nse.exposure()` turn it into a verdict.
+- **Virtual Machines**: `nse.vm` boots a checksummed cloud image under QEMU and captures its NIC from outside the guest.
 - **Isolated Topologies**: Supports **Simple** (single sandbox netns) and **Gateway** (router + server netns chain) topologies.
 - **Scapy Packet Injection**: Forge arbitrary TCP, UDP, and ICMP packets across IPv4 and IPv6 protocols.
 - **Ownership-aware Lifecycle**: every namespace, link and route is journalled before it is created. Teardown and crash recovery remove only what a run can prove it owns, and stop every process still in a sandbox namespace.

@@ -19,11 +19,21 @@ archived in 2.1.0; it remains in git history at tag `v2.0.0`.
 NetworkSandboxEngine/
 |
 |-- nse/                        # PyPI wheel (only this directory is packaged)
-|   |-- __init__.py             # Public API: NetnsController, PCAPAsserter, CaptureReport, CaptureLimits, Capture*Error
+|   |-- __init__.py             # Public API: nse.__all__ (recorded in tests/data/api-3.0.0.json)
 |   |-- stimuli.py              # Stimulus, observe(), observe_window(): real sockets as a chosen identity, four facts
 |   |-- streams.py              # StimulusStream, correlate(): a numbered stimulus at a fixed rate
 |   |-- receivers.py            # Controlled receivers: UDP/TCP echo, DNS, STUN, with a receipt log
-|   |-- _agents/                # Stdlib programs run inside namespaces (stimulus, receiver)
+|   |-- agents.py               # The portable agents as files, for machines without NSE
+|   |-- classifier.py           # What a captured packet is, or an honest "cannot tell"
+|   |-- ordering.py             # ordering(): no frame before an event in the machine under test
+|   |-- exposure.py             # exposure(): every frame covered by a declared Allowance
+|   |-- seeded_faults.py        # Break a ruleset on purpose and require the oracle to notice
+|   |-- vm.py                   # QEMU guests: verified images, control off the network, NIC capture
+|   |-- _agents/                # Stdlib programs run in a namespace or another machine (stimulus, receiver, beacon, shape)
+|   |-- formats/
+|   |   |-- beacon.py           # Beacon frame format, clocked beacons and their follow-ups
+|   |   |-- ip.py               # A captured frame's IP shape, read from its bytes
+|   |   `-- pcap.py             # Classic pcap reading that refuses structural damage
 |   |-- core/
 |   |   |-- probe_packets.py    # Probe IDs, DNS/STUN/QUIC/ICMP bytes, finding a probe in a capture
 |   |   |-- beacons.py          # Non-IP beacon frames that prove a capture saw a window
@@ -40,9 +50,17 @@ NetworkSandboxEngine/
 |   |   |-- verdicts.py         # One verdict per stimulus, shared by the CLI and the report
 |   |   |-- rule_engine.py      # nft load / validate / trace-arm (prerouting, optionally output)
 |   |   |-- trace_harvester.py  # nft monitor trace parser and readiness probe
+|   |   |-- trace_attribution.py # Attribute traces before NAT, keeping responses and background events
+|   |   |-- paths.py            # Trusted resolution of the binaries NSE runs as root
+|   |   |-- async_work.py       # Finish thread work before propagating cancellation
 |   |   `-- mock_listener.py    # TCP/UDP echo daemons, started managed and confirmed bound
 |   |-- models/
 |   |   |-- artifacts.py        # ArtifactEntry, SHA-256 hashing, atomic report writes
+|   |   |-- capture_report.py   # CaptureReport: what a capture could see, saw, and how it ended
+|   |   |-- clock.py            # ClockMap, EventMark: a sender's clock placed on the capture's
+|   |   |-- fact.py             # UNKNOWN: a fact the instrument cannot vouch for
+|   |   |-- network_config.py   # Dual-stack addresses for topologies
+|   |   |-- stream.py           # A stream of stimuli and the fate of each attempt
 |   |   |-- experiment_report.py # ExperimentReport: input, environment, result, observations, run
 |   |   |-- process.py          # ProcessIdentity, EffectiveIdentity, ProcessResult
 |   |   |-- stimulus.py         # StimulusResult, Receipt, ReceiptLog, Endpoint
@@ -190,8 +208,8 @@ injected frames.
 - A receiver's log is complete only if every sequence number arrived, no
   output was dropped and it was stopped rather than exiting on its own.
 - `observe()` runs one stimulus inside one `PCAPAsserter` window and reports
-  `on_wire`, `received` and `reply_on_wire` as `True`, `False` or `None`
-  (the instrument cannot vouch for the absence). `Observation.contradictions()`
+  `on_wire`, `received` and `reply_on_wire` as `True`, `False` or
+  `nse.UNKNOWN` (the instrument cannot vouch for the absence). `Observation.contradictions()`
   names combinations that mean an instrument is blind. With `canary=`, an
   absence is `False` only if the canary sent after the stimulus was seen in the
   same window; `observe_window()` runs several stimuli in one window, and
@@ -203,6 +221,14 @@ injected frames.
 - Beacons (`nse/core/beacons.py`) are EtherType `0x88B5` frames sent through
   `AF_PACKET` at a known moment; a `CaptureReport` with an expected beacon
   missing is not `window_complete`.
+- Clocked beacons from the beacon agent give a `ClockMap` from another
+  machine's `CLOCK_BOOTTIME` to the capture's clock. `ordering()` uses it to
+  place an event mark and fails on any frame read before it; `exposure()`
+  fails on any frame no declared `Allowance` covers. Both are inconclusive,
+  never a pass, when the capture cannot vouch for the window.
+- `nse.vm` runs a QEMU guest from a verified image, with its control channel
+  off the guest's network, and captures its NIC from outside the guest with
+  `filter-dump`, bracketed by beacons sent from inside it.
 
 ---
 
