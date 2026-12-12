@@ -52,11 +52,25 @@ class Run:
 
 @pytest.fixture(scope="module")
 def run() -> Run:
-    """A real stream across a real event mark, both from this machine."""
+    """A real stream across a real event mark, both from this machine.
+
+    An attempt that starts within 10 ms of the mark would put its frame inside
+    the clock's uncertainty, which is its own case: record again (the timing
+    is the machine's, so a slow runner can land there).
+    """
+    for _ in range(5):
+        recorded = _record()
+        starts = [a.started_boottime for a in recorded.log.attempts]
+        if all(abs(s - recorded.mark.boottime) > 0.01 for s in starts if s is not None):
+            return recorded
+    pytest.fail("every recording put an attempt within 10 ms of the mark")
+
+
+def _record() -> Run:
     stream = StimulusStream(stimuli.udp("127.0.0.1", PORT), period=0.05, count=16)
     argv, stream_id = stream.command(python=sys.executable)
     with subprocess.Popen(argv, stdout=subprocess.PIPE) as proc:
-        time.sleep(0.4)
+        time.sleep(0.425)  # half a period off the attempts: both agents start alike
         marked = subprocess.run(
             [sys.executable, "-I", "-S", "-c", _agents.source("beacon"), '{"mark": "release"}'],
             capture_output=True,
