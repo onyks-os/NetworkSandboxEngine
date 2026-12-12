@@ -24,6 +24,7 @@ of that beacon.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -152,3 +153,54 @@ class ClockMap(BaseModel):
         if boot is None or boottime is None or not boot.covers(boottime):
             return None
         return MappedTime(time=boottime + boot.offset, uncertainty=boot.uncertainty)
+
+
+class EventMark(BaseModel):
+    """A moment in the observed machine, on the clocks its beacons carry.
+
+    The machine records it where the moment happens: the beacon agent prints
+    it with the plan ``{"mark": LABEL}``, or a program prints the same JSON line
+    itself (see ``nse/_agents/beacon.py``'s ``mark()``, standard library only)::
+
+        {"event": "mark", "label": "release", "boot_id": "...",
+         "boottime": 1234.5, "monotonic": 1230.1}
+
+    :class:`ClockMap` places it on the capture's clock through ``boot_id`` and
+    ``boottime``, as it places a stream's attempts.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    label: str
+    boot_id: str = Field(description="/proc/sys/kernel/random/boot_id of the machine.")
+    boottime: float = Field(description="CLOCK_BOOTTIME, in seconds, at the moment.")
+    monotonic: float | None = Field(
+        default=None, description="CLOCK_MONOTONIC at the same moment, if recorded."
+    )
+
+    @classmethod
+    def parse(cls, output: bytes | str, label: str | None = None) -> EventMark:
+        """The last mark in *output* (with *label*, if given).
+
+        A line may carry text before the JSON object, such as a log prefix.
+        ``ValueError`` when there is none: a missing mark is never a default.
+        """
+        text = output.decode(errors="replace") if isinstance(output, bytes) else output
+        for line in reversed(text.splitlines()):
+            start = line.find("{")
+            if start < 0:
+                continue
+            try:
+                event = json.loads(line[start:])
+            except ValueError:
+                continue
+            if not isinstance(event, dict) or event.get("event") != "mark":
+                continue
+            if label is not None and event.get("label") != label:
+                continue
+            return cls.model_validate({k: v for k, v in event.items() if k != "event"})
+        raise ValueError(
+            "no event mark"
+            + (f" labelled {label!r}" if label is not None else "")
+            + " in the output"
+        )

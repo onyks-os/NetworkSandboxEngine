@@ -154,6 +154,19 @@ capture. See [observing outside the sandbox](../how-to/observing-outside-the-san
 
 ---
 
+## Ordering
+
+Whether a stream's frames were on the wire before (or after) a moment in the
+observed machine, recorded as an `EventMark`. See
+[prove nothing escaped before X](../how-to/ordering.md).
+
+::: nse.ordering
+    options:
+      show_root_heading: true
+      show_source: true
+
+---
+
 ## Controlled Receivers
 
 See [controlled receivers](../how-to/receivers.md).

@@ -25,7 +25,7 @@ from .models.capture_report import (
     CaptureReport,
     SenderClock,
 )
-from .models.clock import BootClock, ClockMap, MappedTime
+from .models.clock import BootClock, ClockMap, EventMark, MappedTime
 from .models.experiment_report import ExperimentReport, PositiveControl
 from .models.fact import UNKNOWN, InconclusiveError, Unknown
 from .models.process import EffectiveIdentity, ProcessIdentity, ProcessResult
@@ -33,6 +33,7 @@ from .models.stimulus import Endpoint, Receipt, ReceiptLog, ShapeSpec, StimulusR
 from .models.stream import Correlation, Fate, Gap, StreamAttempt, StreamLog
 from .models.test_request import PacketSpec, TestRequest, TopologyType
 from .models.trace_event import TraceEvent
+from .ordering import Ordering, ordering
 from .receivers import Receiver, ReceiverSpec, ReceiverStartError
 from .stimuli import Observation, Stimulus, Window, observe, observe_window
 from .streams import RunningStream, StimulusStream, StreamStartError, correlate
@@ -59,6 +60,7 @@ __all__ = [
     "Correlation",
     "EffectiveIdentity",
     "Endpoint",
+    "EventMark",
     "ExperimentReport",
     "Fate",
     "Gap",
@@ -71,6 +73,7 @@ __all__ = [
     "NamespaceSandbox",
     "NetnsController",
     "Observation",
+    "Ordering",
     "PCAPAsserter",
     "PacketClass",
     "PacketSpec",
@@ -114,6 +117,7 @@ __all__ = [
     "mac_address",
     "observe",
     "observe_window",
+    "ordering",
     "receivers",
     "reduce_verdicts",
     "run_test_pipeline",

@@ -102,6 +102,7 @@ nav:
       - Capture Beacons: how-to/beacons.md
       - Tracing a Process's Own Traffic: how-to/tracing-local-traffic.md
       - Observing Outside the Sandbox: how-to/observing-outside-the-sandbox.md
+      - Prove Nothing Escaped Before X: how-to/ordering.md
       - Packet Shapes and Classification: how-to/packet-shapes.md
       - Custom Packet Specs: how-to/custom-packets.md
       - CI/CD Automation: how-to/cicd-setup.md

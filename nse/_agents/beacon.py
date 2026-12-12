@@ -14,6 +14,12 @@ token, carries the clocks read just after. It prints one JSON line with
 everything it sent (``"event": "beacon"``), or ``"event": "error"`` and exits
 non-zero if it could not send.
 
+The plan ``{"mark": LABEL}`` sends nothing: it prints an event mark, one JSON
+line ``{"event": "mark", "label": ..., "boot_id": ..., "boottime": ...,
+"monotonic": ...}`` (seconds), the clocks the beacons carry, read now. A
+program can print the same line itself, as :func:`mark` builds it, at the
+moment it wants placed on the capture's clock (``nse.ordering``).
+
 The frame layout must match ``nse.formats.beacon.clocked_frame``; NSE's tests
 check that it does.
 
@@ -66,6 +72,19 @@ def boot_id() -> str:
         return f.read().strip()
 
 
+def mark(label: str) -> dict[str, object]:
+    """This moment on the beacons' clocks, as ``nse.EventMark`` reads it."""
+    boot = boot_id()
+    mono, boottime = clocks()
+    return {
+        "event": "mark",
+        "label": label,
+        "boot_id": boot,
+        "boottime": boottime / 1e9,
+        "monotonic": mono / 1e9,
+    }
+
+
 PLAN_KEYS = {"iface", "label", "token"}
 
 
@@ -100,7 +119,11 @@ def send(plan: dict[str, str]) -> dict[str, object]:
 
 def main(argv: list[str]) -> int:
     try:
-        report = send(json.loads(argv[1]))
+        plan = json.loads(argv[1])
+        if isinstance(plan, dict) and set(plan) == {"mark"}:
+            report = mark(str(plan["mark"]))
+        else:
+            report = send(plan)
     except (OSError, ValueError, KeyError, IndexError) as exc:
         print(json.dumps({"event": "error", "error": repr(exc)}), flush=True)
         return 1
