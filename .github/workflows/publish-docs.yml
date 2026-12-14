@@ -43,12 +43,12 @@ jobs:
     steps:
       # On a release event the default ref is the tag, so this checks out the
       # released source rather than main.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: "pip"
@@ -67,7 +67,7 @@ jobs:
           mkdocs build --strict --site-dir "${RUNNER_TEMP}/site"
 
       - name: Check out the documentation site
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: onyks-os/onyks-os.github.io
           path: site-repo
