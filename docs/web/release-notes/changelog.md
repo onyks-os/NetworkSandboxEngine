@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
+## [Unreleased]
+
+### Security
+
+- The mock listener and the Scapy injection child, which NSE starts as root,
+  now run Python in isolated mode (`-I`), as the beacon and stimulus agents
+  already did: a module in the working directory can no longer shadow `nse`,
+  Scapy or the standard library in a root process.
+
 ## [3.0.0] - 2026-12-12
 
 ### ⚠️ Breaking Changes

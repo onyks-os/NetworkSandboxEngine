@@ -120,6 +120,7 @@ async def start_listener(
         prefix,
         [
             sys.executable,
+            "-I",  # root child: the working directory must not shadow nse or the stdlib
             "-u",
             "-m",
             "nse.core.mock_listener",
