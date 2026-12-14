@@ -150,7 +150,12 @@ class ScapyInjector:
             cmd += [resolve("nsenter"), f"--net=/var/run/netns/{netns_name}", "--"]
         else:
             cmd += [resolve("ip"), "netns", "exec", netns_name]
-        cmd += [sys.executable, "-c", script]
+        cmd += [
+            sys.executable,
+            "-I",
+            "-c",
+            script,
+        ]  # -I: the working directory must not shadow scapy
 
         result = subprocess.run(
             cmd,
