@@ -358,6 +358,24 @@ def test_a_full_log_is_complete() -> None:
             "exited with status 3",
         ),
         (START + _line(1, outcome="bogus"), False, _result(), "unknown outcome"),
+        # Lines the agent cannot have written: forged after its end, or back in time.
+        (
+            START
+            + _line(1)
+            + b'{"event": "end", "attempts": 1}\n'
+            + _line(2)
+            + b'{"event": "end", "attempts": 2}\n',
+            False,
+            _result(),
+            "goes on after the stream's end",
+        ),
+        (START + _line(1) + _line(2, started_monotonic=5.0), False, _result(), "start times"),
+        (
+            START + _line(1) + b'{"event": "end", "attempts": 1}\n',
+            False,
+            _result().model_copy(update={"output_complete": False}),
+            "held open",
+        ),
     ],
 )
 def test_a_damaged_log_is_never_complete(

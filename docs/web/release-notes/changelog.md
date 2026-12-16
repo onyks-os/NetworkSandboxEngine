@@ -14,6 +14,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   now run Python in isolated mode (`-I`), as the beacon and stimulus agents
   already did: a module in the working directory can no longer shadow `nse`,
   Scapy or the standard library in a root process.
+- Findings of an external security review, at medium severity:
+  - The release job installs its tools from a hash-locked
+    `requirements-dev.txt`, builds with the locked setuptools, and runs the
+    SBOM tool (an exact cdxgen version) in a job of its own with no write or
+    signing permission, so it cannot touch what is signed.
+  - Topology subnets must be private (or link-local) ranges of at most /8
+    (IPv4) or /16 (IPv6): a public one would take host traffic into the
+    sandbox, because only the default route covered it.
+  - `exposure()`: a later IP fragment inherits its first fragment's allowance
+    only inside that allowance's window. A `dns_name` allowance takes only a
+    plain query for that name in the frame's own UDP or TCP payload (one
+    question, read from the wire labels), not extra questions, trailing data
+    or a query inside a tunnel. **These can turn a pass into a fail.**
+  - The in-sandbox agents make themselves non-dumpable, so code with their
+    UID cannot reach their output or memory. A probe report must be one line,
+    and a stream log with a line after its end, attempts that go back in time
+    or output held open is not complete.
+  - A ruleset with `include` is refused before nft runs: as root it read the
+    named host file and echoed it in its errors.
+  - nft's notice that it lost trace events is a health error, not noise.
+  - `Machine.mark()` refuses a beacon other than the one the host drew.
 
 ## [3.0.0] - 2026-12-12
 

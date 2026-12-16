@@ -473,6 +473,23 @@ async def test_the_default_topology_still_refuses_a_host_route_conflict(
     controller.create_netns.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("host_ip", "peer_ip"), [("1.1.1.0/31", "1.1.1.1/31"), ("10.0.0.1/7", "10.0.0.2/7")]
+)
+@patch("nse.core.netns_controller._run")
+@pytest.mark.asyncio
+async def test_a_public_or_too_wide_host_subnet_is_refused(
+    mock_run: MagicMock, resource_kernel: None, host_ip: str, peer_ip: str
+) -> None:
+    # Only the default route covers these: a host address there would take host traffic.
+    controller = NetnsController()
+    controller.create_netns = MagicMock()
+    with pytest.raises(ValueError, match="not a private range"):
+        async with controller.create_namespace("public", host_ip, peer_ip):
+            pass
+    controller.create_netns.assert_not_called()
+
+
 # PCAPAsserter unit tests live in tests/test_sniffer.py.
 
 

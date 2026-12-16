@@ -35,6 +35,16 @@ pip-compile --upgrade-package pydantic --upgrade-package pydantic-core \
     --output-file=requirements.txt pyproject.toml
 ```
 
+`requirements-dev.txt` pins the development and release tools, with their
+hashes and the build backend, for Python 3.12. The release workflow installs
+only from it, and builds NSE with that backend rather than one fetched at build
+time. After changing `[dev]` or `[cli]`, compile it again with Python 3.12:
+
+```bash
+pip-compile --allow-unsafe --build-deps-for=wheel --extra=cli --extra=dev \
+    --generate-hashes --output-file=requirements-dev.txt --strip-extras pyproject.toml
+```
+
 `pip-compile` is provided by the separate `pip-tools` maintenance tool.
 Dependabot groups these two packages. In addition to the Python 3.10–3.13 unit
 matrix using the declared ranges, CI installs the runtime pins on Python 3.10

@@ -439,8 +439,22 @@ def _boot_id() -> str | None:
         return None
 
 
+def _undumpable() -> None:
+    """Keep code with this process's UID out of it (/proc/<pid>/fd, ptrace): it reports verdicts."""
+    import ctypes
+
+    if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE, 0
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE, 0) failed")
+
+
 def main(argv: list[str]) -> int:
     plan = json.loads(argv[1])
+    try:
+        _undumpable()
+    except OSError as exc:  # a probe that could be tampered with is not run
+        report = {"outcome": "could_not_run", "stage": None, "errno": exc.errno}
+        print(json.dumps({**report, "error": repr(exc)}), flush=True)
+        return 0
     if plan.get("stream"):
         return Stream(plan).run()
     print(json.dumps(Probe(plan).run()), flush=True)

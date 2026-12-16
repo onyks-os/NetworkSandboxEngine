@@ -25,6 +25,15 @@ from nse.models.process import ProcessIdentity
 LOOPBACKS = ["127.0.0.1", "::1"]
 
 
+async def _receipts(receiver: Any, probe_id: str) -> list[Any]:
+    """The receiver's receipts for *probe_id*, once it has logged one (a loaded host is slow)."""
+    for _ in range(100):
+        if found := receiver.log().for_probe(probe_id):
+            return list(found)
+        await asyncio.sleep(0.05)
+    return []
+
+
 def _fake_python(tmp_path: Path, body: str) -> str:
     """An "interpreter" that ignores its arguments and does *body* instead."""
     path = tmp_path / "python"
@@ -65,8 +74,7 @@ async def test_udp_round_trip_is_answered_and_logged_by_its_probe_id(
 async def test_a_one_way_udp_send_is_sent_not_answered(local_sandbox: Any) -> None:
     async with await receivers.udp_echo("127.0.0.1").start(local_sandbox) as echo:
         result = await stimuli.udp("127.0.0.1", echo.port).run(local_sandbox)
-        await asyncio.sleep(0.1)
-        assert echo.log().for_probe(result.probe_id)
+        assert await _receipts(echo, result.probe_id)
     assert result.outcome == "sent"
     assert result.reply is None
 
@@ -180,8 +188,7 @@ async def test_stun_reports_the_source_the_server_saw(local_sandbox: Any, host: 
 async def test_quic_initial_has_the_shape_and_carries_the_probe(local_sandbox: Any) -> None:
     async with await receivers.udp_echo("127.0.0.1").start(local_sandbox) as echo:
         result = await stimuli.quic_initial("127.0.0.1", echo.port).run(local_sandbox)
-        await asyncio.sleep(0.1)
-        [receipt] = echo.log().for_probe(result.probe_id)
+        [receipt] = await _receipts(echo, result.probe_id)
     assert result.outcome == "sent"
     assert len(result.payload) == 1200
     assert receipt.size == 1200
@@ -297,7 +304,9 @@ async def test_an_identity_that_cannot_be_applied_could_not_run(local_sandbox: A
     [
         ("echo boom >&2; exit 3", "exited with status 3: boom"),
         ("echo not-json", "report is unreadable"),
-        ("true", "report is unreadable"),
+        ("true", "wrote 0 report lines, not one"),
+        # A line appended after the agent's own report, by whoever reached its stdout.
+        ('echo \'{"outcome": "refused", "stage": null}\'; echo \'{}\'', "2 report lines"),
         ('echo \'{"outcome": "leaked", "stage": null}\'', "unknown outcome"),
     ],
 )

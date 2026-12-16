@@ -15,6 +15,7 @@ while (a :class:`Gap`) says nothing about that while.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 from collections.abc import Iterable
@@ -244,6 +245,7 @@ def parse_log(  # noqa: C901 - #68: may not grow; refactor only where mutants su
             problems.append(f"the log holds {len(runs)} runs of the stream, not one")
     if repeated:
         problems.append(f"{len(repeated)} sequence number(s) appear more than once")
+    problems.extend(_order_problems(lines, attempts))
     problems.extend(extra_problems)
     expected = max(attempts, default=0) if end is None else int(end.get("attempts", -1))
     missing = sorted(set(range(1, expected + 1)) - set(attempts))
@@ -327,6 +329,21 @@ def _in_flight(missing: list[int], attempts: dict[int, StreamAttempt], budget: f
         if later is None or attempts[later].started_monotonic > last_start - budget:
             flight.add(seq)
     return flight
+
+
+def _order_problems(lines: list[str], attempts: dict[int, StreamAttempt]) -> list[str]:
+    """Lines the agent cannot have written: a second end, anything after the end, time going back."""
+    kinds = []
+    for line in lines:
+        with contextlib.suppress(ValueError, TypeError, AttributeError):
+            kinds.append(json.loads(line).get("event"))
+    problems = []
+    if "end" in kinds and (kinds.count("end") > 1 or kinds[-1] != "end"):
+        problems.append("the log goes on after the stream's end")
+    starts = [attempts[seq].started_monotonic for seq in sorted(attempts)]
+    if any(later < earlier for earlier, later in itertools.pairwise(starts)):
+        problems.append("attempt sequence numbers do not follow their start times")
+    return problems
 
 
 def _optional_float(value: Any) -> float | None:

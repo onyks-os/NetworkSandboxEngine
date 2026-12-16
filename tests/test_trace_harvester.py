@@ -242,6 +242,14 @@ async def test_non_trace_noise_is_not_an_oracle_error() -> None:
     assert not any("could not be parsed" in p for p in harvester.health_errors())
 
 
+async def test_lost_netlink_events_are_an_oracle_error() -> None:
+    # nft prints this when the trace socket overflows, and keeps running.
+    stream = [*ACCEPT_STREAM, b"# ERROR: We lost some netlink events!\n"]
+    harvester, queue, _ = await start_with(stream)
+    await drain(queue)
+    assert any("lost trace events" in p for p in harvester.health_errors())
+
+
 async def test_blank_lines_are_ignored() -> None:
     harvester, queue, _ = await start_with([b"\n", b"   \n", *ACCEPT_STREAM])
     events = await drain(queue)

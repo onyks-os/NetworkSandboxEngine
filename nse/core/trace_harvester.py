@@ -217,6 +217,8 @@ class TraceHarvester:
         self.unparsed_trace_lines: int = 0
         #: Lines that do not look like trace output at all (banners, warnings).
         self.unparsed_other_lines: int = 0
+        #: Notices from nft that it lost trace events ("# ERROR: We lost some netlink events!").
+        self.lost_event_notices: list[str] = []
         #: A few unparsed lines kept verbatim, for the failure message.
         self.unparsed_samples: list[str] = []
 
@@ -497,6 +499,9 @@ class TraceHarvester:
         if _TRACE_LINE_RE.match(line):
             self.unparsed_trace_lines += 1
             logger.warning("Unparsed TRACE line (oracle blind spot): %r", line)
+        elif line.startswith("# ERROR") or "lost some netlink events" in line:
+            self.lost_event_notices.append(line)
+            logger.warning("nft reports lost trace events: %r", line)
         else:
             self.unparsed_other_lines += 1
             logger.debug("Unparsed non-trace line: %r", line)
@@ -563,6 +568,10 @@ class TraceHarvester:
         elif self.state is HarvestState.NOT_STARTED:
             problems.append("trace monitor was never started")
 
+        if self.lost_event_notices:
+            problems.append(
+                f"nft lost trace events, so verdicts may be missing: {self.lost_event_notices[0]!r}"
+            )
         if self.unparsed_trace_lines:
             sample = "; ".join(repr(s) for s in self.unparsed_samples[:3])
             problems.append(

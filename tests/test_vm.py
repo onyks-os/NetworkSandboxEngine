@@ -583,6 +583,19 @@ def test_a_beacon_that_cannot_be_sent_stops_the_capture(
         m.mark("x")
 
 
+def test_a_beacon_the_guest_chose_is_refused(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, _guest = machine
+    m.start_capture()
+    real = beacons.agent_report
+    monkeypatch.setattr(
+        beacons, "agent_report", lambda out: real(out).model_copy(update={"token": "f" * 32})
+    )
+    with pytest.raises(vm.MachineError, match="another beacon than 'middle'"):
+        m.mark("middle")
+
+
 def test_no_interface_with_the_mac(
     machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
 ) -> None:

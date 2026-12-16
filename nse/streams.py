@@ -241,9 +241,14 @@ class RunningStream:
             stream=self.stream,
             identity=None if result is None else result.identity,
             missing_end=f"the stream {how} without reporting its end",
-            extra_problems=["the stream's output exceeded the limit and was cut"]
-            if dropped
-            else [],
+            extra_problems=(
+                ["the stream's output exceeded the limit and was cut"] if dropped else []
+            )
+            + (
+                ["the stream's output was held open after it ended"]
+                if result is not None and not result.output_complete
+                else []
+            ),
         )
         if final and result is not None and result.termination == "exited" and result.returncode:
             problem = f"the stream exited with status {result.returncode}: {_stderr(result)}"

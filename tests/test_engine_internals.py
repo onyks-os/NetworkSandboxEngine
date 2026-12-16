@@ -184,6 +184,25 @@ def test_parse_nft_errors_keeps_unstructured_output() -> None:
     assert errors == [{"raw": "something went wrong"}]
 
 
+@pytest.mark.parametrize("load", [False, True])
+def test_a_ruleset_that_includes_a_file_is_refused_before_nft_runs(load: bool) -> None:
+    engine = RuleEngine()
+    rules = 'table inet t {}\n  include "/etc/shadow"\n'
+    with (
+        patch("nse.core.rule_engine.subprocess.run") as run,
+        pytest.raises(RuleValidationError, match="include is not allowed"),
+    ):
+        engine.load(rules, "ns") if load else engine.validate(rules)
+    run.assert_not_called()
+
+
+def test_include_in_a_comment_is_not_refused() -> None:
+    with patch("nse.core.rule_engine.subprocess.run") as run:
+        run.return_value = subprocess.CompletedProcess([], 0, "", "")
+        RuleEngine().validate('# include "/etc/shadow"\ntable inet t {}\n')
+    run.assert_called_once()
+
+
 def test_rule_engine_load_refuses_the_root_namespace() -> None:
     """Loading into init_net would mutate the host firewall — the one thing NSE promises not to do."""
     with pytest.raises(ValueError, match="refusing to inject into init_net"):

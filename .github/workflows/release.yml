@@ -18,8 +18,47 @@ permissions:
   contents: read
 
 jobs:
+  # The SBOM tool is a large npm tree that cannot be installed by hash. It runs
+  # here, with no write or signing permission and without the built artifacts,
+  # and hands over only sbom.json.
+  sbom:
+    name: Generate the SBOM
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the dependencies by hash
+        run: |
+          python -m pip install --require-hashes -r requirements-dev.txt
+          python -m pip install --no-deps --no-build-isolation -e .
+
+      - name: Generate SBOM
+        run: |
+          npm install -g @cyclonedx/cdxgen@12.9.3
+          cdxgen -o sbom.json
+
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom
+          path: sbom.json
+          if-no-files-found: error
+          retention-days: 1
+
   release:
     name: Build, sign, and publish the GitHub Release
+    needs: sbom
     runs-on: ubuntu-latest
     permissions:
       contents: write   # create the GitHub Release and upload assets
@@ -39,10 +78,12 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Install build dependencies
+      # Every tool of this job by hash (requirements-dev.txt, pip-compile
+      # --generate-hashes, kept fresh by Dependabot), NSE itself with --no-deps.
+      - name: Install the release toolchain by hash
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[cli,dev]"
+          python -m pip install --require-hashes -r requirements-dev.txt
+          python -m pip install --no-deps --no-build-isolation -e .
 
       # The tag is the only thing a human types during a release, so it is the
       # only thing that can silently disagree with the tree it points at.
@@ -64,8 +105,9 @@ jobs:
       - name: Unit tests with the coverage ratchet
         run: make coverage
 
+      # With the hashed setuptools above, not one fetched into an isolated env.
       - name: Build sdist and wheel
-        run: make build
+        run: make build BUILD_FLAGS=--no-isolation
 
       - name: Verify both distributions were produced
         run: |
@@ -75,10 +117,11 @@ jobs:
             || { echo "::error::no sdist in dist/"; exit 1; }
           ls -la dist/
 
-      - name: Generate SBOM
-        run: |
-          npm install -g @cyclonedx/cdxgen
-          cdxgen -o dist/sbom.json
+      - name: Add the SBOM from its own job
+        uses: actions/download-artifact@v8
+        with:
+          name: sbom
+          path: dist/
 
       - name: Generate checksums
         run: make checksums

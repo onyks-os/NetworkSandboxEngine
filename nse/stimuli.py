@@ -320,6 +320,14 @@ class Stimulus:
                 process.identity,
             )
         lines = (process.stdout or b"").decode(errors="replace").strip().splitlines()
+        if len(lines) != 1 or not process.output_complete:
+            return self._failed(
+                probe_id,
+                "output",
+                f"the probe wrote {len(lines)} report lines, not one"
+                + ("" if process.output_complete else ", and its output was held open"),
+                process.identity,
+            )
         try:
             return self._from_report(probe_id, json.loads(lines[-1]), process.identity)
         except (IndexError, KeyError, TypeError, ValueError) as exc:

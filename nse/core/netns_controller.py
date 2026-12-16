@@ -392,6 +392,15 @@ class NetnsController:
                 f"host interface name conflict: {sorted(existing.intersection(interfaces))}"
             )
         networks = [ip_interface(address).network for address in addresses]
+        for network in networks:
+            # The host-side routes would win over the default route for this range.
+            if not (network.is_private or network.is_link_local) or network.prefixlen < (
+                8 if network.version == 4 else 16
+            ):
+                raise ValueError(
+                    f"subnet {network} is not a private range of at most /8 (IPv4) or /16 "
+                    "(IPv6): its host route would take host traffic into the sandbox"
+                )
         for version in (4, 6):
             for route in self._resources.routes(version):
                 if not route.dst or route.dst == "default":

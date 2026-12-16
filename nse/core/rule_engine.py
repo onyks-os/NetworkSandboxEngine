@@ -95,6 +95,7 @@ class RuleEngine:
         """
         Dry-run validation using ``nft --check``.
         """
+        _refuse_include(rules)
         with _temp_rules_file(rules) as path:
             result = subprocess.run(
                 [resolve("nft"), "--check", "-f", path],
@@ -128,6 +129,7 @@ class RuleEngine:
             + _TRACE_INIT_RULESET
             + (_TRACE_OUTPUT_RULESET if self.trace_output else "")
         )
+        _refuse_include(rules)
         full_ruleset = f"{trace}\n{rules}"
 
         with _temp_rules_file(full_ruleset) as path:
@@ -164,6 +166,18 @@ class RuleEngine:
                 f"nft flush ruleset failed in {netns_name} (exit status {result.returncode}): "
                 f"{result.stderr.strip()}; the previous ruleset is still loaded"
             )
+
+
+_INCLUDE_RE = re.compile(r'(?<![\w-])include\s*"')
+
+
+def _refuse_include(rules: str) -> None:
+    """``include`` makes nft read a host file as root, and echo it in its errors."""
+    uncommented = "\n".join(line.split("#", 1)[0] for line in rules.splitlines())
+    if _INCLUDE_RE.search(uncommented):
+        raise RuleValidationError(
+            [{"message": "include is not allowed: give the rules themselves, not a file"}]
+        )
 
 
 class _temp_rules_file:
