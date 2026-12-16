@@ -406,6 +406,7 @@ nse.streams.x_correlate :: received: Fact = UNKNOWN => received: Fact = None
 nse.streams.x_correlate :: unmarked = ReceiptLog(complete=True) => unmarked = None
 nse.streams.x_correlate :: unmarked = ReceiptLog(complete=True) => unmarked = ReceiptLog(complete=False)
 nse.streams.xǁRunningStreamǁ_parse :: ["the stream's output exceeded the limit and was cut"] if dropped else [] => ["XXthe stream's output exceeded the limit and was cutXX"] if dropped else []
+nse.streams.xǁRunningStreamǁ_parse :: ["the stream's output was held open after it ended"] => ["XXthe stream's output was held open after it endedXX"]
 nse.streams.xǁRunningStreamǁ_parse :: extra_problems=["the stream's output exceeded the limit and was cut"] => extra_problems=["XXthe stream's output exceeded the limit and was cutXX"]
 nse.streams.xǁRunningStreamǁ_parse :: how = "was killed" if result is None else f"ended ({result.termination})" => how = "XXwas killedXX" if result is None else f"ended ({result.termination})"
 nse.streams.xǁRunningStreamǁ_parse :: how = "was killed" if result is None else f"ended ({result.termination})" => how = "was killed" if (result is None) or True else f"ended ({result.termination})"
