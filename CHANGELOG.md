@@ -63,6 +63,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   - `SECURITY.md` lists two accepted risks: a sandboxed process that leaves
     through an unprivileged user namespace outlives the teardown, and QEMU
     reopens the image path that `verify_image()` checked.
+- The readers of what the agents in a sandbox print (a receiver's log, a
+  probe's report, a stream's log) are now fuzzed with the other parsers.
+  Fuzzing found one crash: a stream log whose `end` line had an unknown
+  reason, or whose `started` line had a `boot_id` that is not a string,
+  raised a validation error instead of making the log incomplete.
+- A new import contract keeps the pure modules (`nse.formats`, `nse.models`,
+  `classifier`, `ordering`, `exposure`, the verdict code) from importing
+  `subprocess`, `socket`, `ctypes` or the process and namespace code.
 
 ## [3.0.0] - 2026-12-12
 
