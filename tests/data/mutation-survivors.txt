@@ -39,9 +39,21 @@ nse.classifier.xǁShapeCheckǁdescribe :: shape = self.result.shape.describe() i
 nse.classifier.xǁShapeCheckǁdescribe :: shape = self.result.shape.describe() if self.result.shape else self.result.kind => shape = self.result.shape.describe() if (self.result.shape) and False else self.result.kind
 nse.classifier.xǁShapeCheckǁdescribe :: shape = self.result.shape.describe() if self.result.shape else self.result.kind => shape = self.result.shape.describe() if (self.result.shape) or True else self.result.kind
 nse.core.rule_engine.x__parse_nft_errors :: continue => break
+nse.core.rule_engine.x__refuse_include :: [{"message": "include is not allowed: give the rules themselves, not a file"}] => [{"MESSAGE": "include is not allowed: give the rules themselves, not a file"}]
+nse.core.rule_engine.x__refuse_include :: [{"message": "include is not allowed: give the rules themselves, not a file"}] => [{"XXmessageXX": "include is not allowed: give the rules themselves, not a file"}]
+nse.core.rule_engine.x__refuse_include :: [{"message": "include is not allowed: give the rules themselves, not a file"}] => [{"message": "XXinclude is not allowed: give the rules themselves, not a fileXX"}]
+nse.core.rule_engine.x__refuse_include :: uncommented = "\n".join(line.split("#", 1)[0] for line in rules.splitlines()) => uncommented = "\n".join(line.rsplit("#", 1)[0] for line in rules.splitlines())
+nse.core.rule_engine.x__refuse_include :: uncommented = "\n".join(line.split("#", 1)[0] for line in rules.splitlines()) => uncommented = "\n".join(line.split("#", )[0] for line in rules.splitlines())
+nse.core.rule_engine.x__refuse_include :: uncommented = "\n".join(line.split("#", 1)[0] for line in rules.splitlines()) => uncommented = "\n".join(line.split("#", 2)[0] for line in rules.splitlines())
 nse.core.rule_engine.xǁRuleEngineǁflush :: capture_output=True, => 
 nse.core.rule_engine.xǁRuleEngineǁflush :: capture_output=True, => capture_output=False,
 nse.core.rule_engine.xǁRuleEngineǁflush :: capture_output=True, => capture_output=None,
+nse.core.rule_engine.xǁRuleEngineǁflush :: check=False, => 
+nse.core.rule_engine.xǁRuleEngineǁflush :: check=False, => check=None,
+nse.core.rule_engine.xǁRuleEngineǁflush :: check=False, => check=True,
+nse.core.rule_engine.xǁRuleEngineǁflush :: text=True, => 
+nse.core.rule_engine.xǁRuleEngineǁflush :: text=True, => text=False,
+nse.core.rule_engine.xǁRuleEngineǁflush :: text=True, => text=None,
 nse.core.rule_engine.xǁRuleEngineǁflush :: timeout=10.0, ; ) => )
 nse.core.rule_engine.xǁRuleEngineǁflush :: timeout=10.0, => timeout=11.0,
 nse.core.rule_engine.xǁRuleEngineǁflush :: timeout=10.0, => timeout=None,
@@ -147,6 +159,7 @@ nse.core.sniffer.xǁPCAPAsserterǁ_finalize :: self.state = "finished" => self.s
 nse.core.sniffer.xǁPCAPAsserterǁ_finalize :: self.state = "finished" => self.state = "XXfinishedXX"
 nse.core.sniffer.xǁPCAPAsserterǁ_finalize :: self.state = "finished" => self.state = None
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: backend_version=str(scapy_version), => backend_version=str(None),
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: beacons_unexpected=unexpected + thread.beacons_over, => beacons_unexpected=unexpected - thread.beacons_over,
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: else "counters not read before the capture ended" => else "COUNTERS NOT READ BEFORE THE CAPTURE ENDED"
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: else "counters not read before the capture ended" => else "XXcounters not read before the capture endedXX"
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: errors.append("capture loop ended before stop was requested") => errors.append("CAPTURE LOOP ENDED BEFORE STOP WAS REQUESTED")
@@ -155,6 +168,7 @@ nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: errors.append("capture loop ended
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: errors.append("capture thread did not exit after start was abandoned") => errors.append("CAPTURE THREAD DID NOT EXIT AFTER START WAS ABANDONED")
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: errors.append("capture thread did not exit after start was abandoned") => errors.append("XXcapture thread did not exit after start was abandonedXX")
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: errors.insert(0, f"start failed: {thread.start_error!r}") => errors.insert(1, f"start failed: {thread.start_error!r}")
+nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: f"{thread.beacons_over} beacon frame(s) past {MAX_SIGHTINGS} not recorded" => None
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if alive and self._start_outcome is not None: => if alive and self._start_outcome is None:
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if alive and self._start_outcome is not None: => if alive or self._start_outcome is not None:
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if not errors: # pragma: no cover - the loop only exits early by raising => if errors: # pragma: no cover - the loop only exits early by raising
@@ -178,6 +192,8 @@ nse.core.sniffer.xǁPCAPAsserterǁstart :: self._report, ; ) from None => ) from
 nse.core.sniffer.xǁPCAPAsserterǁstart :: self._report, => None,
 nse.core.sniffer.xǁPCAPAsserterǁstart :: with contextlib.suppress(RuntimeError): # loop closed: nobody is waiting => with contextlib.suppress(None): # loop closed: nobody is waiting
 nse.core.sniffer.xǁPCAPAsserterǁstop :: "capture on %s: returning %d of %d packet(s) observed (%s mode, limits %s); " => "XXcapture on %s: returning %d of %d packet(s) observed (%s mode, limits %s); XX"
+nse.core.sniffer.xǁPCAPAsserterǁstop :: "no drop counters; stop_report() returns the report", => "NO DROP COUNTERS; STOP_REPORT() RETURNS THE REPORT",
+nse.core.sniffer.xǁPCAPAsserterǁstop :: "no drop counters; stop_report() returns the report", => "XXno drop counters; stop_report() returns the reportXX",
 nse.core.sniffer.xǁPCAPAsserterǁstop :: "use stop_report() for the counters", => "USE STOP_REPORT() FOR THE COUNTERS",
 nse.core.sniffer.xǁPCAPAsserterǁstop :: "use stop_report() for the counters", => "XXuse stop_report() for the countersXX",
 nse.core.sniffer.xǁPCAPAsserterǁstop :: + ", ".join(_gaps(report)) => + "XX, XX".join(_gaps(report))
@@ -186,6 +202,10 @@ nse.core.sniffer.xǁPCAPAsserterǁstop :: + "; stop_report() returns the report"
 nse.core.sniffer.xǁPCAPAsserterǁstop :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if (report.errors) and False else ""),
 nse.core.sniffer.xǁPCAPAsserterǁstop :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if (report.errors) or True else ""),
 nse.core.sniffer.xǁPCAPAsserterǁstop :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if report.errors else "XXXX"),
+nse.core.sniffer.xǁPCAPAsserterǁstop :: beacons += len(report.beacons_seen) => beacons -= len(report.beacons_seen)
+nse.core.sniffer.xǁPCAPAsserterǁstop :: beacons += len(report.beacons_seen) => beacons = len(report.beacons_seen)
+nse.core.sniffer.xǁPCAPAsserterǁstop :: if report.packets_stored < report.packets_observed - beacons: => if report.packets_stored < report.packets_observed + beacons:
+nse.core.sniffer.xǁPCAPAsserterǁstop :: if report.packets_stored < report.packets_observed - beacons: => if report.packets_stored <= report.packets_observed - beacons:
 nse.core.sniffer.xǁPCAPAsserterǁstop :: if report.packets_stored < report.packets_observed - len(report.beacons_seen): => if report.packets_stored < report.packets_observed + len(report.beacons_seen):
 nse.core.sniffer.xǁPCAPAsserterǁstop :: if report.packets_stored < report.packets_observed - len(report.beacons_seen): => if report.packets_stored <= report.packets_observed - len(report.beacons_seen):
 nse.core.sniffer.xǁPCAPAsserterǁstop :: report = await self.stop_report(timeout) => report = await self.stop_report(None)
@@ -222,6 +242,9 @@ nse.core.sniffer.xǁ_CaptureLoopǁ_loop :: timeout = remaining if timeout is Non
 nse.core.sniffer.xǁ_CaptureLoopǁ_loop :: timeout = remaining if timeout is None else min(timeout, remaining) => timeout = remaining if timeout is None else min(remaining)
 nse.core.sniffer.xǁ_CaptureLoopǁ_loop :: timeout = remaining if timeout is None else min(timeout, remaining) => timeout = remaining if timeout is None else min(timeout, )
 nse.core.sniffer.xǁ_CaptureLoopǁ_loop :: timeout = remaining if timeout is None else min(timeout, remaining) => timeout = remaining if timeout is None else min(timeout, None)
+nse.core.sniffer.xǁ_CaptureLoopǁ_read_one :: self.beacons_over += 1 => self.beacons_over += 2
+nse.core.sniffer.xǁ_CaptureLoopǁ_read_one :: self.beacons_over += 1 => self.beacons_over -= 1
+nse.core.sniffer.xǁ_CaptureLoopǁ_read_one :: self.beacons_over += 1 => self.beacons_over = 1
 nse.core.sniffer.xǁ_CaptureLoopǁ_read_one :: self.truncated += 1 => self.truncated = 1
 nse.core.sniffer.xǁ_CaptureLoopǁ_store :: and self.stored_bytes + size > limits.max_stored_bytes => and self.stored_bytes + size >= limits.max_stored_bytes
 nse.core.sniffer.xǁ_CaptureLoopǁ_store :: self.storing = False => self.storing = None
@@ -274,8 +297,12 @@ nse.core.sniffer.xǁ_PcapFileǁwrite :: self._file.write(struct.pack("<IIII", se
 nse.models.capture_report.x_record_sighting :: continue => break
 nse.models.capture_report.x_record_sighting :: for at in range(len(sightings) - 1, -1, -1): => for at in range(len(sightings) - 1, -1, -2):
 nse.models.capture_report.x_record_sighting :: for at in range(len(sightings) - 1, -1, -1): => for at in range(len(sightings) - 1, -2, -1):
+nse.models.capture_report.x_record_sighting :: for at in range(len(sightings) - 1, max(-1, len(sightings) - 1 - _FOLLOW_UP_REACH), -1): => for at in range(len(sightings) - 1, max(-1, len(sightings) + 1 - _FOLLOW_UP_REACH), -1):
+nse.models.capture_report.x_record_sighting :: for at in range(len(sightings) - 1, max(-1, len(sightings) - 1 - _FOLLOW_UP_REACH), -1): => for at in range(len(sightings) - 1, max(-1, len(sightings) - 1 - _FOLLOW_UP_REACH), -2):
+nse.models.capture_report.x_record_sighting :: for at in range(len(sightings) - 1, max(-1, len(sightings) - 1 - _FOLLOW_UP_REACH), -1): => for at in range(len(sightings) - 1, max(-1, len(sightings) - 2 - _FOLLOW_UP_REACH), -1):
 nse.models.capture_report.x_record_sighting :: if frame.boot_id is not None and frame.monotonic is not None and frame.boottime is not None: => if frame.boot_id is not None and frame.monotonic is not None or frame.boottime is not None:
 nse.models.capture_report.x_record_sighting :: if frame.boot_id is not None and frame.monotonic is not None and frame.boottime is not None: => if frame.boot_id is not None or frame.monotonic is not None and frame.boottime is not None:
+nse.models.capture_report.x_record_sighting :: return True => return False
 nse.models.capture_report.xǁCaptureReportǁbetween :: if first < index < last: => if first < index <= last:
 nse.models.capture_report.xǁCaptureReportǁbetween :: if first < index < last: => if first <= index < last:
 nse.models.capture_report.xǁCaptureReportǁbetween :: raise ValueError("a packet has no nse_index: it was not read by a capture report") => raise ValueError("XXa packet has no nse_index: it was not read by a capture reportXX")
@@ -305,6 +332,7 @@ nse.models.experiment_report.xǁExperimentReportǁto_json :: return json.dumps(d
 nse.models.experiment_report.xǁExperimentReportǁto_json :: return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n" => return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
 nse.models.experiment_report.xǁExperimentReportǁto_json :: return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n" => return json.dumps(data, sort_keys=True, indent=3, ensure_ascii=False) + "\n"
 nse.models.experiment_report.xǁExperimentReportǁto_json :: return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n" => return json.dumps(data, sort_keys=True, indent=None, ensure_ascii=False) + "\n"
+nse.receivers.x__drops :: count = event.get("dropped", 0) if isinstance(event, dict) else 0 => count = event.get("dropped", 0) if (isinstance(event, dict)) or True else 0
 nse.receivers.x__failure :: continue => break
 nse.receivers.x__failure :: for line in (result.stdout or b"").splitlines(): => for line in (result.stdout or b"XXXX").splitlines():
 nse.receivers.x__failure :: if isinstance(event, dict) and event.get("event") == "error": => if isinstance(event, dict) or event.get("event") == "error":
@@ -363,6 +391,7 @@ nse.streams.x_correlate :: if capture is not None => if (capture is not None) or
 nse.streams.x_correlate :: if capture is not None => if capture is None
 nse.streams.x_correlate :: if max_gap_periods < 1: => if max_gap_periods < 2:
 nse.streams.x_correlate :: if max_gap_periods < 1: => if max_gap_periods <= 1:
+nse.streams.x_correlate :: on_wire: Fact = UNKNOWN => on_wire: Fact = None
 nse.streams.x_correlate :: or (result.outcome == "refused" and result.stage == "send") => or (result.outcome == "refused" or result.stage == "send")
 nse.streams.x_correlate :: problems.append("no attempt of the stream could run: nothing was tested") => problems.append("XXno attempt of the stream could run: nothing was testedXX")
 nse.streams.x_correlate :: problems.append("stream log: not final (read it after stop() or wait())") => problems.append("XXstream log: not final (read it after stop() or wait())XX")
@@ -373,8 +402,10 @@ nse.streams.x_correlate :: raise ValueError("max_gap_periods must be at least 1"
 nse.streams.x_correlate :: raise ValueError("max_gap_periods must be at least 1") => raise ValueError("XXmax_gap_periods must be at least 1XX")
 nse.streams.x_correlate :: raise ValueError("max_gap_periods must be at least 1") => raise ValueError(None)
 nse.streams.x_correlate :: receipts=tuple(r for r in receipts.receipts if r.probe_id is None), complete=True => receipts=tuple(r for r in receipts.receipts if r.probe_id is None), complete=False
+nse.streams.x_correlate :: received: Fact = UNKNOWN => received: Fact = None
 nse.streams.x_correlate :: unmarked = ReceiptLog(complete=True) => unmarked = None
 nse.streams.x_correlate :: unmarked = ReceiptLog(complete=True) => unmarked = ReceiptLog(complete=False)
+nse.streams.xǁRunningStreamǁ_parse :: ["the stream's output exceeded the limit and was cut"] if dropped else [] => ["XXthe stream's output exceeded the limit and was cutXX"] if dropped else []
 nse.streams.xǁRunningStreamǁ_parse :: extra_problems=["the stream's output exceeded the limit and was cut"] => extra_problems=["XXthe stream's output exceeded the limit and was cutXX"]
 nse.streams.xǁRunningStreamǁ_parse :: how = "was killed" if result is None else f"ended ({result.termination})" => how = "XXwas killedXX" if result is None else f"ended ({result.termination})"
 nse.streams.xǁRunningStreamǁ_parse :: how = "was killed" if result is None else f"ended ({result.termination})" => how = "was killed" if (result is None) or True else f"ended ({result.termination})"

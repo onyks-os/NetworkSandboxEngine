@@ -1106,6 +1106,18 @@ async def test_marked_window_is_complete_and_beacons_stay_out_of_the_packets(
     assert first.netns is None
 
 
+async def test_a_beacon_of_another_capture_is_counted_not_kept(backend: Backend) -> None:
+    asserter = PCAPAsserter("veth0")
+    await asserter.start()
+    with patch.object(sniffer._beacons, "send", _fake_sender(backend)):
+        await asserter.mark("start")
+    backend.socket.send(_beacon_frame("other", "0" * 32))
+    await asserter.stop()
+    report = await asserter.stop_report()
+    assert [s.label for s in report.beacons_seen] == ["start"]
+    assert report.beacons_unexpected == 1
+
+
 async def test_a_beacon_the_capture_did_not_see_makes_the_window_incomplete(
     backend: Backend,
 ) -> None:
