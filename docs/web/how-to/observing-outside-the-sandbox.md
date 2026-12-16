@@ -143,8 +143,8 @@ report, packets = CaptureReport.from_pcap(
 ```
 
 `from_pcap` returns the report and the decoded packets, decoded according to
-the file's link type. Beacon frames go to `report.beacons_seen` and never into
-the packets.
+the file's link type. Beacon frames go to `report.beacons_seen` (only those
+of `expected_beacons`, when given) and never into the packets.
 
 **Memory stays bounded with `keep`.** The file is read one record at a time.
 `keep`, given each decoded packet (with its `time`), says which ones to

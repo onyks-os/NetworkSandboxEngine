@@ -35,6 +35,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
     named host file and echoed it in its errors.
   - nft's notice that it lost trace events is a health error, not noise.
   - `Machine.mark()` refuses a beacon other than the one the host drew.
+- Findings of the same review, at low severity:
+  - Release, docs, fuzzing and mutation jobs install their tools by hash from
+    `requirements-dev.txt`. The docs site is built in a job without the site
+    token, the issue-writing steps run in jobs that install nothing, and the
+    TestPyPI smoke test takes only NSE from TestPyPI (`--no-deps`).
+  - The docs site loads an exact mermaid version with a Subresource Integrity
+    hash, not the moving `mermaid@10`.
+  - A process started with a reduced `identity` and no `env` gets only `PATH`,
+    `LANG`, `LC_ALL`, `TZ` and its user's `HOME`, not NSE's environment.
+  - Beacon frames: one that carries data after its label is traffic, judged
+    like any frame. When beacons are expected, `beacons_seen` holds only
+    theirs (so a forged beacon no longer moves a `ClockMap`), and the others
+    are counted in the new `CaptureReport.beacons_unexpected`, which makes
+    `exposure()` and `ordering()` inconclusive. At most 4096 beacon frames
+    are kept per capture; more is a capture error.
+  - `Machine`: a guest-agent call has one deadline, which a guest sending
+    other lines cannot extend; `copy_from_machine()` stops at `max_bytes`
+    (1 GiB by default); `verify_image()` refuses MD5 and SHA-1 and an image
+    or folder another user can change.
+  - A receiver's UDP log is not complete once its socket dropped datagrams.
+  - A pcap record claiming more than 1 MiB is a damaged file, not a read.
+  - A stream log with a sequence number or attempt count far beyond its own
+    size is not complete.
+  - A canary trace that arrives after its probe ended is still a canary, not
+    a verdict on the stimuli.
 
 ## [3.0.0] - 2026-12-12
 

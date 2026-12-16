@@ -372,7 +372,11 @@ async def _execute(  # noqa: C901 - #68: may not grow; refactor only where mutan
         experiment.enter("monitor")
         logger.info("[%s] Starting nft monitor trace", run.test_id)
 
+        first_packet = req.packets[0]
+        canary = _canary_spec(dst_ip=first_packet.dst_ip, src_ip=first_packet.src_ip)
+
         def on_trace_event(evt: TraceEvent) -> None:
+            _note_canary(experiment.canary_trace_ids, evt, canary)
             attribution.observe(evt)
             collected_events.append(evt)
 
@@ -391,8 +395,6 @@ async def _execute(  # noqa: C901 - #68: may not grow; refactor only where mutan
 
         # 5. Readiness canary: prove the oracle can see before trusting it
         experiment.enter("readiness")
-        first_packet = req.packets[0]
-        canary = _canary_spec(dst_ip=first_packet.dst_ip, src_ip=first_packet.src_ip)
         probe_kwargs = {
             "harvester": harvester,
             "injector": injector,
@@ -680,6 +682,13 @@ def _build_report(experiment: _Experiment, controller: NetnsController) -> Exper
             phases=dict(experiment.phases),
         ),
     )
+
+
+def _note_canary(canary_trace_ids: set[str], event: TraceEvent, canary: PacketSpec) -> None:
+    """Classify a canary trace by its packet, not by when it came: an earlier
+    attempt's trace can arrive after its probe returned, and is no verdict."""
+    if event.trace_id and packet_matches(event, canary):
+        canary_trace_ids.add(event.trace_id)
 
 
 def _without_canaries(events: list[TraceEvent], canary_trace_ids: set[str]) -> list[TraceEvent]:

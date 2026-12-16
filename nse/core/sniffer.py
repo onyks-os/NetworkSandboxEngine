@@ -59,6 +59,7 @@ from nse.core import beacons as _beacons
 from nse.core.async_work import finish_work
 from nse.core.utils import enter_netns
 from nse.models.capture_report import (
+    MAX_SIGHTINGS,
     PCAP_HEADER_BYTES,
     PCAP_RECORD_HEADER_BYTES,
     Beacon,
@@ -68,6 +69,7 @@ from nse.models.capture_report import (
     LimitName,
     StartFailure,
     Termination,
+    expected_sightings,
     record_sighting,
 )
 
@@ -332,6 +334,7 @@ class _CaptureLoop(threading.Thread):
         self.kernel: tuple[int, int] | None = None
         self.stats_reason: str | None = None
         self.beacons: list[BeaconSighting] = []
+        self.beacons_over = 0  # beacon frames past MAX_SIGHTINGS
         self.truncated = 0
         self.hardware_type: int | None = None
         self.snaplen: int | None = None
@@ -479,7 +482,8 @@ class _CaptureLoop(threading.Thread):
             self.truncated += 1
         beacon = _beacons.decode(raw)
         if beacon is not None:  # recorded, written, never in the packet list
-            record_sighting(self.beacons, beacon, float(packet.time), self.observed - 1)
+            if not record_sighting(self.beacons, beacon, float(packet.time), self.observed - 1):
+                self.beacons_over += 1
         else:
             self._store(packet, len(raw))
         self._write(packet, raw)
@@ -769,7 +773,10 @@ class PCAPAsserter:
                 "no drop counters; stop_report() returns the report",
                 report,
             )
-        if report.packets_stored < report.packets_observed - len(report.beacons_seen):
+        beacons = report.beacons_unexpected  # with nothing expected, every beacon frame
+        if report.beacons_expected:
+            beacons += len(report.beacons_seen)
+        if report.packets_stored < report.packets_observed - beacons:
             logger.warning(
                 "capture on %s: returning %d of %d packet(s) observed (%s mode, limits %s); "
                 "use stop_report() for the counters",
@@ -856,6 +863,11 @@ class PCAPAsserter:
             )
 
         written, written_bytes, artifacts, artifact_complete = self._artifact_state(thread, alive)
+        if thread.beacons_over:
+            errors.append(
+                f"{thread.beacons_over} beacon frame(s) past {MAX_SIGHTINGS} not recorded"
+            )
+        seen, unexpected = expected_sightings(thread.beacons, self._expected)
 
         from scapy import VERSION as scapy_version
 
@@ -898,7 +910,8 @@ class PCAPAsserter:
             required_bytes=self.required_bytes,
             packets_truncated=thread.truncated,
             beacons_expected=list(self._expected),
-            beacons_seen=list(thread.beacons),
+            beacons_seen=seen,
+            beacons_unexpected=unexpected + thread.beacons_over,
         )
 
     def _artifact_state(

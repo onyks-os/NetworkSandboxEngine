@@ -37,7 +37,9 @@ namespace is the boundary NSE enforces before deleting it:
 :func:`terminate_namespace` stops every process in it. Membership is checked
 through a pidfd, so a recycled PID is never signalled, and crash recovery needs
 no PID records at all. A process that moves itself to another network namespace
-(which requires CAP_SYS_ADMIN) is outside this boundary.
+is outside this boundary, and so is one that also leaves the session: where
+unprivileged user namespaces are allowed (``unshare -Urn``), any UID can do
+both, and such a process outlives the teardown.
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ import ctypes
 import errno
 import logging
 import os
+import pwd
 import select
 import signal
 import socket
@@ -675,6 +678,24 @@ async def _stop_created(
     await proc.wait()
 
 
+_KEPT_ENV = ("PATH", "LANG", "LC_ALL", "TZ")
+
+
+def _child_env(env: Mapping[str, str] | None, requested: ProcessIdentity) -> dict[str, str] | None:
+    """*env*; with none given, a process with a reduced identity gets only a
+    minimal environment, never the caller's (root's tokens and credentials)."""
+    if env is not None:
+        return dict(env)
+    if not requested.requested:
+        return None
+    kept = {name: os.environ[name] for name in _KEPT_ENV if name in os.environ}
+    home = "/"
+    if requested.uid is not None:
+        with contextlib.suppress(KeyError):
+            home = pwd.getpwuid(requested.uid).pw_dir
+    return {"PATH": "/usr/local/bin:/usr/bin:/bin", **kept, "HOME": home}
+
+
 async def spawn_process(  # noqa: C901 - #68: may not grow; refactor only where mutants survive
     prefix: Sequence[str],
     argv: Sequence[str | os.PathLike[str]],
@@ -717,7 +738,7 @@ async def spawn_process(  # noqa: C901 - #68: may not grow; refactor only where 
                 stdout=asyncio.subprocess.DEVNULL if out_fd is None else out_fd,
                 stderr=asyncio.subprocess.DEVNULL if err_fd is None else err_fd,
                 start_new_session=True,
-                env=None if env is None else dict(env),
+                env=_child_env(env, requested),
                 cwd=cwd,
             )
         )

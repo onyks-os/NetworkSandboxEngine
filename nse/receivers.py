@@ -230,7 +230,7 @@ def _parse(output: bytes, problems: list[str], *, final: bool) -> ReceiptLog:
         problems.append("the log ends with an incomplete line")
     lines = lines[:-1]
     receipts = []
-    expected = 1
+    expected, dropped = 1, 0
     for line in lines:
         if not line.strip():
             continue
@@ -257,6 +257,12 @@ def _parse(output: bytes, problems: list[str], *, final: bool) -> ReceiptLog:
             continue
         if receipt.seq != expected:
             problems.append(f"receipt {expected} is missing (next was {receipt.seq})")
+        count = event.get("dropped", 0)
+        if not isinstance(count, int) or count > dropped:
+            dropped = count if isinstance(count, int) else dropped
+            problems.append(
+                f"the receiver's socket had dropped {count!r} datagram(s) by receipt {receipt.seq}"
+            )
         expected = receipt.seq + 1
         receipts.append(receipt)
     return ReceiptLog(receipts=tuple(receipts), complete=not problems, problems=tuple(problems))

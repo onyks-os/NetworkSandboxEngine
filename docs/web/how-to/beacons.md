@@ -31,8 +31,13 @@ assert report.window_complete is True, report
 `mark()` sends the frame and records it as expected. The report then lists:
 
 - `beacons_expected`: every beacon sent for this capture;
-- `beacons_seen`: every beacon frame the capture read, with its time and
-  position among the frames;
+- `beacons_seen`: the frames of the expected beacons the capture read, with
+  their time and position among the frames (every beacon frame when none is
+  expected);
+- `beacons_unexpected`: how many beacon frames carried a token no expected
+  beacon has. Anything on the link can send one, and its bytes are not
+  judged, so `exposure()` and `ordering()` are inconclusive while it is
+  above zero. Call `expect()` for a beacon another capture sent;
 - `beacons_missing`: the labels of expected beacons that were not seen.
 
 **A missing beacon makes the window incomplete:** `window_complete` is `False`.

@@ -37,8 +37,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Publish to onyks-os.github.io/nse
+  # The toolchain runs here, with no token for the site; only the built tree
+  # goes on to the job that pushes.
+  build:
+    name: Build the documentation
     runs-on: ubuntu-latest
     steps:
       # On a release event the default ref is the tag, so this checks out the
@@ -51,12 +53,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: "pip"
 
+      # By hash, from the lock of the ref being built (tags before 3.1 have none).
       - name: Install documentation toolchain
-        run: |
-          python -m pip install --upgrade pip
-          pip install mkdocs mkdocs-material "mkdocstrings[python]"
+        run: python -m pip install --require-hashes -r requirements-dev.txt
 
       # mkdocs.yml points site_dir at a sibling checkout of the site repository,
       # which does not exist on a runner; --site-dir overrides it. --strict keeps
@@ -65,6 +65,25 @@ jobs:
         run: |
           make docs-sync
           mkdocs build --strict --site-dir "${RUNNER_TEMP}/site"
+
+      - name: Upload the built site
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: ${{ runner.temp }}/site
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish to onyks-os.github.io/nse
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the built site
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: ${{ runner.temp }}/site
 
       - name: Check out the documentation site
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

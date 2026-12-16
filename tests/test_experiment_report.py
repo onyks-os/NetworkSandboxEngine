@@ -229,6 +229,24 @@ async def test_a_clean_run_reports_input_environment_verdicts_and_canaries() -> 
     assert {"setup", "rules", "injection", "teardown"} <= set(report.run.phases)
 
 
+class LateCanary(ScriptedKernel):
+    """An earlier canary attempt's trace arrives only once the stimuli are injected."""
+
+    def inject(self, spec: PacketSpec, *args: Any) -> None:
+        if spec.dst_port != CANARY_PORT and self.phase == "readiness":
+            canary = pipeline_module._canary_spec(dst_ip=spec.dst_ip, src_ip=spec.src_ip)
+            self._emit("late-canary", canary, "accept", table="nse_trace")
+        super().inject(spec, *args)
+
+
+async def test_a_canary_trace_that_arrives_late_is_not_a_verdict() -> None:
+    report = await _report(LateCanary({22: "drop"}), request=_request(22))
+    assert isinstance(report, ExperimentReport)
+    assert report.result.verdicts == ["DROP"]
+    assert "late-canary" not in {e.trace_id for e in report.observations.events}
+    assert "late-canary" in {e.trace_id for e in report.observations.canary_events}
+
+
 async def test_both_entry_points_run_the_same_experiment() -> None:
     events = await _report(ScriptedKernel({22: "drop"}), entry=run_test_pipeline)
     report = await _report(ScriptedKernel({22: "drop"}))

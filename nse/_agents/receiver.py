@@ -33,6 +33,7 @@ import time
 from typing import Any
 
 _MAX_DATAGRAM = 65535
+_SO_RXQ_OVFL = 40  # Linux: each datagram carries the socket's drop count
 _STUN_COOKIE = 0x2112A442
 _RCODES = {"answer": 0, "servfail": 2, "refused": 5}
 
@@ -142,6 +143,7 @@ class Receiver:
         self.selector = selectors.DefaultSelector()
         self.sequence = 0
         self.connections: dict[socket.socket, dict[str, Any]] = {}
+        self.dropped = 0  # datagrams the kernel dropped at a full socket queue
 
     def _socket(self, kind: int) -> socket.socket:
         sock = socket.socket(self.family, kind)
@@ -149,6 +151,8 @@ class Receiver:
             sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         if kind == socket.SOCK_STREAM:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, _SO_RXQ_OVFL, 1)
         return sock
 
     def bind(self) -> list[dict[str, Any]]:
@@ -188,6 +192,7 @@ class Receiver:
                 "size": len(data),
                 "data": data[: self.record_bytes].hex(),
                 "response": response,
+                "dropped": self.dropped,
             }
         )
 
@@ -202,11 +207,14 @@ class Receiver:
 
     def _datagram(self, sock: socket.socket) -> None:
         try:
-            data, source = sock.recvfrom(_MAX_DATAGRAM)
+            data, ancillary, _flags, source = sock.recvmsg(_MAX_DATAGRAM, socket.CMSG_SPACE(4))
         except (BlockingIOError, InterruptedError):  # pragma: no cover - spurious wakeup
             return
         except OSError:  # an ICMP error queued on the socket: nothing arrived
             return
+        for level, kind, value in ancillary:
+            if (level, kind) == (socket.SOL_SOCKET, _SO_RXQ_OVFL) and len(value) == 4:
+                self.dropped = max(self.dropped, int.from_bytes(value, sys.byteorder))
         reply, response = self._answer(data, source)
         self._receipt("udp", "datagram", source, sock.getsockname(), data, response)
         if reply is not None:

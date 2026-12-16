@@ -497,3 +497,14 @@ def test_a_sighting_carries_the_source_mac_of_its_frame(tmp_path: Path) -> None:
     frame = beacon_format.clocked_frame("a", START, BOOT, 1, 2, source_mac=mac)
     report, _ = _between(tmp_path, [(1.0, frame)])
     assert report.beacons_seen[0].mac == "52:54:00:12:34:56"
+
+
+def test_a_record_claiming_gigabytes_is_an_error_not_an_allocation(tmp_path: Path) -> None:
+    from nse.formats import pcap
+
+    path = tmp_path / "huge.pcap"
+    header = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 0, 1)  # snap length 0
+    path.write_bytes(header + struct.pack("<IIII", 0, 0, 0xFFFFFFFF, 0xFFFFFFFF))
+    scan = pcap.PcapScan(path)
+    assert list(scan) == []
+    assert "claims 4294967295 bytes" in str(scan.contents.error)

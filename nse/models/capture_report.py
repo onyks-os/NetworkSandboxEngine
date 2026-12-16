@@ -293,8 +293,15 @@ class CaptureReport(BaseModel):
     )
     beacons_seen: list[BeaconSighting] = Field(
         default_factory=list,
-        description="Beacon frames the capture read, in order. They count in "
-        "packets_observed but are never in the list stop() returns.",
+        description="Beacon frames the capture read, in order: only the expected ones when "
+        "any is expected. They count in packets_observed but are never in the list "
+        "stop() returns.",
+    )
+    beacons_unexpected: int = Field(
+        default=0,
+        ge=0,
+        description="Beacon frames read whose token no expected beacon has: anything on the "
+        "link can send them, so they are neither sightings nor judged packets.",
     )
 
     @classmethod
@@ -433,17 +440,37 @@ class CaptureReport(BaseModel):
         return self.packets_observed >= self.kernel_packets
 
 
+MAX_SIGHTINGS = 4096
+"""Beacon frames kept per capture; a capture that reads more says so in its errors."""
+_FOLLOW_UP_REACH = 64  # a follow-up is sent right after its beacon
+
+
+def expected_sightings(
+    sightings: list[BeaconSighting], expected: Iterable[Beacon]
+) -> tuple[list[BeaconSighting], int]:
+    """The *sightings* of *expected* beacons, and how many others there were.
+
+    With nothing expected every sighting is kept, and every one is unexpected.
+    """
+    tokens = {beacon.token for beacon in expected}
+    if not tokens:
+        return list(sightings), len(sightings)
+    kept = [sighting for sighting in sightings if sighting.token in tokens]
+    return kept, len(sightings) - len(kept)
+
+
 def record_sighting(
     sightings: list[BeaconSighting], frame: BeaconFrame, seen_at: float, index: int
-) -> None:
+) -> bool:
     """Add the beacon *frame* to *sightings*, or complete the clock of the beacon it follows.
 
     A follow-up only fills the ``*_after`` clocks of the latest sighting with
-    its token, and only once and from the same boot; any other follow-up is
-    ignored, so the sending time of that beacon stays unbracketed.
+    its token among the last few, and only once and from the same boot; any
+    other follow-up is ignored, so the sending time of that beacon stays
+    unbracketed. False when *sightings* already holds :data:`MAX_SIGHTINGS`.
     """
     if frame.follow_up:
-        for at in range(len(sightings) - 1, -1, -1):
+        for at in range(len(sightings) - 1, max(-1, len(sightings) - 1 - _FOLLOW_UP_REACH), -1):
             if sightings[at].token != frame.token:
                 continue
             clock = sightings[at].clock
@@ -452,8 +479,10 @@ def record_sighting(
                 sightings[at] = sightings[at].model_copy(
                     update={"clock": clock.model_copy(update=after)}
                 )
-            return
-        return
+            return True
+        return True
+    if len(sightings) >= MAX_SIGHTINGS:
+        return False
     clock = None
     if frame.boot_id is not None and frame.monotonic is not None and frame.boottime is not None:
         clock = SenderClock(
@@ -471,3 +500,4 @@ def record_sighting(
             mac=frame.mac,
         )
     )
+    return True

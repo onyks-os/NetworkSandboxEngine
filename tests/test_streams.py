@@ -376,6 +376,14 @@ def test_a_full_log_is_complete() -> None:
             _result().model_copy(update={"output_complete": False}),
             "held open",
         ),
+        # A sequence number or attempt count no log of this size can hold.
+        (START + _line(1) + _line(10**12), False, _result(), "beyond what this log"),
+        (
+            START + _line(1) + b'{"event": "end", "attempts": 1000000000000}\n',
+            False,
+            _result(),
+            "beyond what this log",
+        ),
     ],
 )
 def test_a_damaged_log_is_never_complete(

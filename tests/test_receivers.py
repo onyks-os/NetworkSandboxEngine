@@ -516,3 +516,25 @@ async def test_output_that_could_not_be_read_to_the_end_makes_the_log_incomplete
     log = await echo.stop()
     assert not log.complete
     assert "read to the end" in log.problems[0]
+
+
+def test_datagrams_dropped_at_a_full_socket_queue_make_the_log_incomplete(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    server, port = _serving("udp_echo")
+    [key] = list(server.selector.get_map().values())
+    key.fileobj.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1)  # type: ignore[union-attr]
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as flood:
+        for _ in range(200):
+            flood.sendto(b"x" * 1000, ("127.0.0.1", port))
+        key.fileobj.setblocking(False)  # type: ignore[union-attr]
+        for _ in range(200):  # what the queue held arrived before the drops
+            server._datagram(key.fileobj)  # type: ignore[arg-type]
+        flood.sendto(b"after", ("127.0.0.1", port))  # the next arrival carries the count
+        time.sleep(0.05)
+        server._datagram(key.fileobj)  # type: ignore[arg-type]
+    out = capsys.readouterr().out.encode()
+    assert json.loads(out.splitlines()[-1])["dropped"] > 0
+    log = receivers._parse(out, [], final=True)
+    assert not log.complete
+    assert any("dropped" in p for p in log.problems)

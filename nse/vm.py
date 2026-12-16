@@ -60,6 +60,9 @@ _CHUNK = 1 << 20  # bytes per guest-file read or write
 _MAX_REPLY = 64 << 20
 
 
+_STRONG_DIGESTS = frozenset({"sha256", "sha384", "sha512", "sha3_256", "sha3_384", "sha3_512"})
+
+
 class MachineError(RuntimeError):
     """QEMU, its monitor or the guest agent refused, or a guest command failed."""
 
@@ -93,8 +96,13 @@ def verify_image(
         digest = f"{algorithm}:{entries[0]}"
     assert digest is not None
     algorithm, _, expected = digest.partition(":")
-    if algorithm not in hashlib.algorithms_guaranteed or not expected:
-        raise ValueError(f"digest must be '<algorithm>:<hex>', not {digest!r}")
+    if algorithm not in _STRONG_DIGESTS or not expected:
+        raise ValueError(
+            f"digest must be '<algorithm>:<hex>' with one of {sorted(_STRONG_DIGESTS)}, "
+            f"not {digest!r}"
+        )
+    for where in (image, image.parent):
+        _refuse_shared(where)
     hasher = hashlib.new(algorithm)
     with image.open("rb") as source:
         while block := source.read(_CHUNK):
@@ -103,6 +111,14 @@ def verify_image(
     if actual != expected.lower():
         raise MachineError(f"{image} has {algorithm} {actual}, expected {expected}")
     return f"{algorithm}:{actual}"
+
+
+def _refuse_shared(path: Path) -> None:
+    """QEMU reopens the image after it is checked: nobody else may be able to swap it."""
+    status = path.stat()
+    others_write = status.st_mode & 0o022 and not (path.is_dir() and status.st_mode & 0o1000)
+    if others_write or status.st_uid not in (0, os.getuid()):
+        raise MachineError(f"{path} can be changed by another user, so its check would not hold")
 
 
 class _Lines:
@@ -195,8 +211,10 @@ def _agent(path: Path, command: str, arguments: dict[str, Any] | None, *, reply:
         token = secrets.randbits(52)
         sync = {"execute": "guest-sync-delimited", "arguments": {"id": token}}
         lines.send(b"\xff" + json.dumps(sync).encode() + b"\n")
+        # One deadline per phase, not per line: a guest sending other lines cannot extend it.
+        synced_by = time.monotonic() + 10
         while True:  # drop whatever an earlier, abandoned call left in the channel
-            line = lines.read(10)
+            line = lines.read(max(synced_by - time.monotonic(), 0.0))
             if b"\xff" in line and json.loads(line.rsplit(b"\xff", 1)[1]).get("return") == token:
                 break
         request: dict[str, Any] = {"execute": command, "id": token}
@@ -215,8 +233,9 @@ def _agent(path: Path, command: str, arguments: dict[str, Any] | None, *, reply:
             if "error" in answer:
                 raise MachineError(f"guest agent {command}: {answer['error'].get('desc', answer)}")
             return None
+        answered_by = time.monotonic() + 60
         while True:
-            answer = json.loads(lines.read(60))
+            answer = json.loads(lines.read(max(answered_by - time.monotonic(), 0.0)))
             if answer.get("id") != token:
                 continue
             if "error" in answer:
@@ -564,16 +583,25 @@ class Machine:
         finally:
             self._agent("guest-file-close", {"handle": handle})
 
-    def copy_from_machine(self, source: str, target: str | os.PathLike[str]) -> None:
-        """Copy one guest file to *target* on the host."""
+    def copy_from_machine(
+        self, source: str, target: str | os.PathLike[str], *, max_bytes: int = 1 << 30
+    ) -> None:
+        """Copy one guest file to *target* on the host; ``MachineError`` past *max_bytes*."""
         self.wait_for_agent()
         handle = self._agent("guest-file-open", {"path": source, "mode": "rb"})
         try:
             with open(target, "wb") as data:
+                copied = 0
                 while True:
                     block = self._agent("guest-file-read", {"handle": handle, "count": _CHUNK})
-                    data.write(base64.b64decode(block.get("buf-b64", "")))
-                    if block.get("eof") or not block.get("count"):
+                    chunk = base64.b64decode(block.get("buf-b64", ""))
+                    copied += len(chunk)
+                    if copied > max_bytes:
+                        raise MachineError(
+                            f"{self.name}: {source} is larger than {max_bytes} bytes"
+                        )
+                    data.write(chunk)
+                    if block.get("eof") or not chunk:
                         break
         finally:
             self._agent("guest-file-close", {"handle": handle})

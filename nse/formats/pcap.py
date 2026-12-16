@@ -24,6 +24,7 @@ from typing import BinaryIO
 #: Size of the global header and of each record header.
 FILE_HEADER = 24
 RECORD_HEADER = 16
+MAX_SNAPLEN = 1 << 20  # above any snap length a capture tool uses (tcpdump: 262144)
 
 #: magic -> (byte order, timestamp fraction units per second)
 _MAGIC = {
@@ -153,7 +154,8 @@ class PcapScan:
                 )
                 return
             sec, frac, incl, orig = struct.unpack(order + "IIII", header)
-            if incl > orig or (snaplen and incl > snaplen):
+            # A frame larger than the largest snap length is a damaged header, not a frame.
+            if incl > orig or incl > MAX_SNAPLEN or (snaplen and incl > snaplen):
                 contents.error = (
                     f"{name}: record {index} claims {incl} bytes of {orig} (snap length {snaplen})"
                 )

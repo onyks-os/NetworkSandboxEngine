@@ -229,10 +229,20 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+
+      # Only NSE comes from TestPyPI, where anyone can register a dependency's
+      # name: its dependencies come from PyPI, by hash.
+      - name: Install the dependencies from PyPI by hash
+        run: python -m pip install --require-hashes -r requirements-dev.txt
 
       # The index takes a little while to serve a freshly uploaded file, so poll
       # rather than sleeping for a guessed interval. --no-cache-dir: otherwise pip
@@ -243,11 +253,11 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           echo "Waiting for network-sandbox-engine==$version to appear on TestPyPI..."
           for attempt in $(seq 1 40); do
-            if pip install --no-cache-dir \
+            if pip install --no-cache-dir --no-deps \
                  --index-url https://test.pypi.org/simple/ \
-                 --extra-index-url https://pypi.org/simple/ \
-                 "network-sandbox-engine[cli]==$version"; then
+                 "network-sandbox-engine==$version"; then
               echo "Installed on attempt $attempt."
+              pip check
               exit 0
             fi
             echo "Not available yet (attempt $attempt/40), retrying in 15s..."
