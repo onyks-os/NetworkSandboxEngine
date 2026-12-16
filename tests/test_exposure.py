@@ -152,8 +152,14 @@ def _dns_over(transport: Packet, dns: Packet | bytes) -> Packet:
     ("frame", "allowed"),
     [
         (_dns_over(UDP(dport=53), DNS(qd=DNSQR(qname="example.org"), ar=DNSRROPT())), True),
+        # Two questions (by hand: Scapy 2.5 writes only the first of a list).
         (
-            _dns_over(UDP(dport=53), DNS(qd=[DNSQR(qname="example.org"), DNSQR(qname="leak.x")])),
+            _dns_over(
+                UDP(dport=53),
+                b"\x00\x01\x01\x00\x00\x02\x00\x00\x00\x00\x00\x00"
+                b"\x07example\x03org\x00\x00\x01\x00\x01"
+                b"\x04leak\x01x\x00\x00\x01\x00\x01",
+            ),
             False,
         ),
         (_dns_over(UDP(dport=53), DNS(qd=DNSQR(qname="example.org")) / Raw(b"data")), False),
