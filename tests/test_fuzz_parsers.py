@@ -1,8 +1,9 @@
 """Fuzz the parsers of untrusted bytes (#63): a result or a declared error, never a crash.
 
 Targets: the pcap reader (``nse.formats.pcap``, and ``CaptureReport.from_pcap``
-on top of it), the ``nft monitor trace`` line parser, ``formats.ip.classify``
-and the beacon decoder. Each gets random input and valid input damaged at
+on top of it), the ``nft monitor trace`` line parser, ``formats.ip.classify``,
+the beacon decoder, and the readers of what the agents in a sandbox print: a
+receiver's log, a probe's report and a stream's log. Each gets random input and valid input damaged at
 random: a flipped byte, a cut, a splice.
 
 In the unit suite these run on the fixed ``nse`` profile. ``fuzz.yml`` reruns
@@ -12,6 +13,7 @@ A hang is caught by the job's timeout; a slow case by the deadline below.
 
 from __future__ import annotations
 
+import json
 import struct
 import typing
 from datetime import timedelta
@@ -26,12 +28,17 @@ from scapy.layers.l2 import ARP, Dot1Q, Ether
 from scapy.layers.sctp import SCTP
 from scapy.packet import Raw
 
-from nse import classify
+from nse import StimulusStream, classify, stimuli
 from nse.core.trace_harvester import _parse_line
 from nse.formats import beacon, pcap
 from nse.formats.ip import PacketKind
 from nse.models.capture_report import CaptureReport
+from nse.models.process import EffectiveIdentity, ProcessResult
+from nse.models.stimulus import StimulusResult
+from nse.models.stream import StreamLog
 from nse.models.trace_event import TraceEvent
+from nse.receivers import ReceiptLog
+from nse.receivers import _parse as parse_receipts
 
 #: Far above any honest parse of these inputs; catches a super-linear slowdown.
 fuzz = settings(deadline=timedelta(seconds=2))
@@ -200,3 +207,115 @@ def test_a_damaged_beacon_decodes_or_is_not_a_beacon(data: bytes) -> None:
 @given(st.text(max_size=20).filter(lambda s: len(s.encode()) <= beacon.MAX_LABEL_BYTES))
 def test_a_beacon_round_trips(label: str) -> None:
     assert beacon.parse(beacon.frame(label, TOKEN)) == (TOKEN, label)
+
+
+# --------------------------------------------------------------------------- agent output
+
+
+def _lines(*events: dict[str, object]) -> bytes:
+    return b"".join(json.dumps(e).encode() + b"\n" for e in events)
+
+
+RECEIPT = {
+    "event": "receipt",
+    "seq": 1,
+    "transport": "udp",
+    "kind": "datagram",
+    "family": 4,
+    "source": ["10.0.1.2", 40000],
+    "destination": ["10.0.1.1", 9999],
+    "monotonic": 1.0,
+    "wall": 2.0,
+    "size": 3,
+    "data": "616263",
+    "response": "echo",
+    "dropped": 0,
+}
+RECEIVER_LOGS = [
+    _lines({"event": "ready", "bound": []}, RECEIPT, {**RECEIPT, "seq": 2}),
+    _lines(RECEIPT, {"event": "drops", "dropped": 3}),
+]
+STREAM_ID = "0123456789abcdef"
+BOOT_ID = "12345678-1234-5678-1234-567812345678"
+STREAM_LOGS = [
+    _lines(
+        {"event": "started", "monotonic": 100.0, "boottime": 150.0, "boot_id": BOOT_ID},
+        *(
+            {
+                "event": "attempt",
+                "seq": seq,
+                "probe_id": f"{STREAM_ID}{seq:08x}",
+                "started_monotonic": 100.0 + seq,
+                "started_boottime": 150.0 + seq,
+                "outcome": "sent",
+                "stage": None,
+            }
+            for seq in (1, 2)
+        ),
+        {"event": "end", "attempts": 2, "reason": "stopped"},
+    )
+]
+PROBE_REPORTS = [
+    _lines({"outcome": "sent", "stage": None, "source": ["10.0.0.2", 40000], "sent_at": 1.0}),
+    _lines({"outcome": "refused", "stage": "connect", "errno": 111}),
+]
+STATUS = "Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nGroups:\t\nCapInh:\t0\nCapPrm:\t0\nCapEff:\t0\nCapBnd:\t0\nCapAmb:\t0\n"
+PROBE = stimuli.udp("10.0.0.1", 9999)
+STREAM = StimulusStream(PROBE, period=0.1)
+
+
+def _output(valid: list[bytes]) -> st.SearchStrategy[bytes]:
+    seeds = st.sampled_from(valid).flatmap(lambda v: st.one_of(st.just(v), damaged(v)))
+    return st.one_of(st.binary(max_size=512), seeds)
+
+
+@fuzz
+@given(_output(RECEIVER_LOGS), st.booleans())
+def test_a_receiver_log_is_read_or_flagged_never_a_crash(data: bytes, final: bool) -> None:
+    log = parse_receipts(data, [], final=final)
+    assert isinstance(log, ReceiptLog)
+    assert not (log.complete and log.problems)
+
+
+@fuzz
+@given(_output(STREAM_LOGS), st.booleans())
+def test_a_stream_log_is_read_or_flagged_never_a_crash(data: bytes, final: bool) -> None:
+    log = StreamLog.parse(data, STREAM_ID, final=final, stream=STREAM)
+    assert isinstance(log, StreamLog)
+    assert not (log.complete and log.problems)
+
+
+@fuzz
+@given(_output(PROBE_REPORTS), st.booleans())
+def test_a_probe_report_is_a_result_never_a_crash(data: bytes, complete: bool) -> None:
+    process = ProcessResult(
+        argv=["python"],
+        command=["python"],
+        pid=1000,
+        identity=EffectiveIdentity.from_status(STATUS),
+        termination="exited",
+        returncode=0,
+        stdout=data,
+        stderr=b"",
+        started_at=0,
+        ended_at=1,
+        output_complete=complete,
+    )
+    result = PROBE._result("p" * 24, process)
+    assert isinstance(result, StimulusResult)
+    if not complete:
+        assert result.outcome == "could_not_run"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        {"event": "end", "attempts": 2, "reason": "       "},
+        {"event": "started", "monotonic": 1.0, "boot_id": 7},
+    ],
+)
+def test_a_stream_line_with_a_bad_field_makes_the_log_incomplete(line: dict[str, object]) -> None:
+    """Found by fuzzing: these raised a validation error out of the parser."""
+    log = StreamLog.parse(STREAM_LOGS[0] + _lines(line), STREAM_ID, final=True, stream=STREAM)
+    assert not log.complete
+    assert any("unreadable line" in p for p in log.problems)

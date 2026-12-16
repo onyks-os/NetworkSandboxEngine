@@ -19,7 +19,7 @@ import contextlib
 import itertools
 import json
 from collections.abc import Iterable
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -212,15 +212,9 @@ def parse_log(  # noqa: C901 - #68: may not grow; refactor only where mutants su
             event = json.loads(line)
             kind = event["event"]
             if kind == "started":
-                runs.append(
-                    {
-                        "monotonic": float(event["monotonic"]),
-                        "boottime": _optional_float(event.get("boottime")),
-                        "boot_id": event.get("boot_id"),
-                    }
-                )
+                runs.append(_started(event))
             elif kind == "end":
-                end = event
+                end = _end(event)
             elif kind == "attempt":
                 seq = _bounded(int(event["seq"]), len(lines), "seq")
                 if seq in attempts:
@@ -288,6 +282,23 @@ def parse_log(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         cut=cut,
         problems=tuple(problems),
     )
+
+
+def _started(event: dict[str, Any]) -> dict[str, Any]:
+    boot_id = event.get("boot_id")
+    if boot_id is not None and not isinstance(boot_id, str):
+        raise TypeError(f"boot_id is {boot_id!r}")
+    return {
+        "monotonic": float(event["monotonic"]),
+        "boottime": _optional_float(event.get("boottime")),
+        "boot_id": boot_id,
+    }
+
+
+def _end(event: dict[str, Any]) -> dict[str, Any]:
+    if event.get("reason") not in (None, *get_args(EndReason)):
+        raise ValueError(f"unknown end reason {event.get('reason')!r}")
+    return event
 
 
 def _machine_end(

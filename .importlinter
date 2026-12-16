@@ -23,3 +23,21 @@ source_modules = nse.formats
 forbidden_modules = nse.core
                     nse.models
                     nse.cli
+
+[importlinter:contract:pure-modules-have-no-effects]
+name = Pure modules start no process and open no socket
+type = forbidden
+source_modules = nse.formats
+                 nse.models
+                 nse.classifier
+                 nse.ordering
+                 nse.exposure
+                 nse.core.verdicts
+                 nse.core.trace_attribution
+                 nse.core.naming
+forbidden_modules = subprocess
+                    socket
+                    ctypes
+                    nse.core.process
+                    nse.core.netns_controller
+ignore_imports = nse.models.process -> subprocess
