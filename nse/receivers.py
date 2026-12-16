@@ -222,6 +222,15 @@ class Receiver:
         await self.stop()
 
 
+def _drops(event: Any, dropped: int, problems: list[str]) -> int:
+    """The socket's drop count after *event*; a rise (or a count that is no
+    number) is a problem: a datagram may be missing with no gap in seq."""
+    count = event.get("dropped", 0) if isinstance(event, dict) else 0
+    if not isinstance(count, int) or count > dropped:
+        problems.append(f"the receiver's socket had dropped {count!r} datagram(s)")
+    return count if isinstance(count, int) and count > dropped else dropped
+
+
 def _parse(output: bytes, problems: list[str], *, final: bool) -> ReceiptLog:
     lines = output.split(b"\n")
     # A last line without its newline is still being written while the receiver
@@ -236,6 +245,7 @@ def _parse(output: bytes, problems: list[str], *, final: bool) -> ReceiptLog:
             continue
         try:
             event = json.loads(line)
+            dropped = _drops(event, dropped, problems)
             if event.get("event") != "receipt":
                 continue
             receipt = Receipt(
@@ -257,12 +267,6 @@ def _parse(output: bytes, problems: list[str], *, final: bool) -> ReceiptLog:
             continue
         if receipt.seq != expected:
             problems.append(f"receipt {expected} is missing (next was {receipt.seq})")
-        count = event.get("dropped", 0)
-        if not isinstance(count, int) or count > dropped:
-            dropped = count if isinstance(count, int) else dropped
-            problems.append(
-                f"the receiver's socket had dropped {count!r} datagram(s) by receipt {receipt.seq}"
-            )
         expected = receipt.seq + 1
         receipts.append(receipt)
     return ReceiptLog(receipts=tuple(receipts), complete=not problems, problems=tuple(problems))

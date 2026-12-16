@@ -60,6 +60,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
     size is not complete.
   - A canary trace that arrives after its probe ended is still a canary, not
     a verdict on the stimuli.
+  - `SECURITY.md` lists two accepted risks: a sandboxed process that leaves
+    through an unprivileged user namespace outlives the teardown, and QEMU
+    reopens the image path that `verify_image()` checked.
 
 ## [3.0.0] - 2026-12-12
 

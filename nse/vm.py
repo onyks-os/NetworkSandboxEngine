@@ -77,7 +77,9 @@ def verify_image(
 
     Exactly one of the two. The checksums file must list the image's file name
     once; its algorithm is read from the digest's length. Returns
-    ``"<algorithm>:<hex>"``; ``MachineError`` on a mismatch.
+    ``"<algorithm>:<hex>"``; ``MachineError`` on a mismatch, or when the image
+    or its folder can be changed by another user: QEMU opens the path again
+    after the check (an accepted risk, see SECURITY.md).
     """
     image = Path(path)
     if (digest is None) == (checksums is None):

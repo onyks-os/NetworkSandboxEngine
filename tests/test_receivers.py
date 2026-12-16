@@ -538,3 +538,23 @@ def test_datagrams_dropped_at_a_full_socket_queue_make_the_log_incomplete(
     log = receivers._parse(out, [], final=True)
     assert not log.complete
     assert any("dropped" in p for p in log.problems)
+
+
+def test_a_drop_with_no_datagram_after_it_is_still_logged(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    server, port = _serving("udp_echo")
+    [key] = list(server.selector.get_map().values())
+    key.fileobj.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1)  # type: ignore[union-attr]
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as flood:
+        for _ in range(200):
+            flood.sendto(b"x" * 1000, ("127.0.0.1", port))
+    server.serve(rounds=1)  # one wakeup: one datagram read, then the count checked
+    out = capsys.readouterr().out.encode()
+    assert any(json.loads(line).get("event") == "drops" for line in out.splitlines())
+    log = receivers._parse(out, [], final=True)
+    assert not log.complete
+    assert any("dropped" in p for p in log.problems)
+    server.serve(rounds=1)
+    again = capsys.readouterr().out.encode()
+    assert b'"drops"' not in again  # logged once, until it rises again
