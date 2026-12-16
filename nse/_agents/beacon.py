@@ -117,8 +117,17 @@ def send(plan: dict[str, str]) -> dict[str, object]:
     }
 
 
+def _undumpable() -> None:
+    """Keep code with this process's UID out of it (/proc/<pid>/fd, ptrace): it reports verdicts."""
+    import ctypes
+
+    if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE, 0
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE, 0) failed")
+
+
 def main(argv: list[str]) -> int:
     try:
+        _undumpable()
         plan = json.loads(argv[1])
         if isinstance(plan, dict) and set(plan) == {"mark"}:
             report = mark(str(plan["mark"]))

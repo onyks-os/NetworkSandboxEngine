@@ -49,7 +49,7 @@ lang-audit:
 
 lang-build:
 	@echo "==> [$(PROJECT_SHORT)] Building sdist and wheel..."
-	@$(PYTHON) -m build --outdir $(DIST_DIR)
+	@$(PYTHON) -m build $(BUILD_FLAGS) --outdir $(DIST_DIR)
 
 lang-clean:
 	@rm -rf .pytest_cache .ruff_cache .mypy_cache .hypothesis *.egg-info htmlcov .coverage

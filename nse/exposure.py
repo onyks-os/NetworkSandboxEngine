@@ -51,8 +51,9 @@ class Allowance:
     * *port*: the destination port (TCP, UDP or SCTP);
     * *protocol*: a kind from :func:`nse.formats.ip.classify`, such as
       ``"udp"``, ``"tcp"``, ``"icmp"`` or ``"arp"``;
-    * *dns_name*: a DNS message asking for this name (case and a trailing dot
-      ignored), as Scapy decodes it;
+    * *dns_name*: a DNS query asking for this name and nothing else (case and a
+      trailing dot ignored): the UDP or TCP payload of the frame itself, one
+      question, no answer or authority records, and at most an EDNS record;
     * *window*: read between two beacons (or their tokens), or with a capture
       ``time`` within two capture-clock times (a
       :class:`~nse.models.clock.ClockMap` maps a machine's clock onto it).
@@ -160,6 +161,9 @@ def exposure(
             match = matches[id(frame)]
         elif _datagram(shape) in first_fragments:
             match = first_fragments[_datagram(shape)]
+            if isinstance(match, Allowance):  # the later fragment must be in its window too
+                inside = placed[next(i for i, a in enumerate(allowances) if a is match)]
+                match = "uncertain" if inside is None else match if id(frame) in inside else None
         else:
             match = _match(frame, shape, allowances, placed)
         if isinstance(match, Allowance):
@@ -243,19 +247,62 @@ def _meets(frame: Any, shape: PacketClass, allowance: Allowance) -> bool:
         not in ipaddress.ip_network(allowance.destination, strict=False)
     ):
         return False
-    return allowance.dns_name is None or allowance.dns_name.rstrip(".").lower() in _dns_names(frame)
+    if allowance.dns_name is None:
+        return True
+    labels = _dns_query(frame, shape)
+    return labels is not None and labels == allowance.dns_name.rstrip(".").lower().split(".")
 
 
-def _dns_names(frame: Any) -> set[str]:
-    from scapy.layers.dns import DNS
+def _dns_query(frame: Any, shape: PacketClass) -> list[str] | None:
+    """The labels of the one name a plain DNS query in the frame's own payload asks for.
 
-    if not hasattr(frame, "haslayer") or not frame.haslayer(DNS):
-        return set()
-    questions = frame[DNS].qd or []
-    names = set()
-    for question in questions:
-        name = question.qname
-        if isinstance(name, bytes):
-            name = name.decode("ascii", "replace")
-        names.add(str(name).rstrip(".").lower())
-    return names
+    Read from the wire, not from Scapy's dotted rendering, so a label that holds
+    a dot is not taken for two. ``None`` for anything else: another transport, a
+    tunnel, more than one question, records that could carry data, trailing bytes.
+    """
+    from scapy.layers.inet import TCP, UDP
+
+    if shape.kind not in ("udp", "tcp") or shape.fragment is not None:
+        return None
+    layer = UDP if shape.kind == "udp" else TCP
+    if not hasattr(frame, "haslayer") or not frame.haslayer(layer):
+        return None
+    transport = frame[layer]
+    wire = bytes(transport)
+    if shape.kind == "udp":
+        message = wire[8 : transport.len]
+    else:
+        stream = wire[transport.dataofs * 4 :]
+        if len(stream) < 2 or int.from_bytes(stream[:2], "big") != len(stream) - 2:
+            return None
+        message = stream[2:]
+    return _parse_query(message)
+
+
+def _parse_query(message: bytes) -> list[str] | None:
+    if len(message) < 12 or message[2] & 0x80:  # a response, not a query
+        return None
+    qd, an, ns, ar = (int.from_bytes(message[i : i + 2], "big") for i in (4, 6, 8, 10))
+    if qd != 1 or an or ns or ar > 1:
+        return None
+    labels: list[str] = []
+    at = 12
+    while True:
+        if at >= len(message):
+            return None
+        size = message[at]
+        if size == 0:
+            break
+        if size & 0xC0 or at + 1 + size > len(message):  # compression or cut short
+            return None
+        label = message[at + 1 : at + 1 + size]
+        if b"." in label:
+            return None
+        labels.append(label.decode("ascii", "replace").lower())
+        at += 1 + size
+    at += 1 + 4  # the root label, then type and class
+    if ar:  # only an EDNS OPT record, owned by the root
+        if at + 11 > len(message) or message[at] != 0 or message[at + 1 : at + 3] != b"\x00\x29":
+            return None
+        at += 11 + int.from_bytes(message[at + 9 : at + 11], "big")
+    return labels if labels and at == len(message) else None

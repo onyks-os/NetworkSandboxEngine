@@ -344,11 +344,20 @@ def run(plan: dict[str, Any]) -> dict[str, Any]:
     return report
 
 
+def _undumpable() -> None:
+    """Keep code with this process's UID out of it (/proc/<pid>/fd, ptrace): it reports verdicts."""
+    import ctypes
+
+    if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE, 0
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE, 0) failed")
+
+
 def main(argv: list[str]) -> int:
     try:
+        _undumpable()
         plan = json.loads(argv[1])
         report = run(plan)
-    except (ValueError, KeyError, IndexError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
         print(json.dumps({"event": "error", "error": repr(exc)}), flush=True)
         return 1
     print(json.dumps(report), flush=True)

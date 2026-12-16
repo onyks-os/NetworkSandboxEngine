@@ -692,7 +692,7 @@ class Machine:
         ).strip()
         if not iface:
             raise MachineError(f"{self.name}: no interface with MAC {mac} in the guest")
-        argv, _token = beacons.agent_command(iface, label)
+        argv, token = beacons.agent_command(iface, label)
         status, out, err = self._exec(shlex.join(argv), timeout=60)
         try:
             beacon = beacons.agent_report(out)
@@ -700,6 +700,9 @@ class Machine:
             raise MachineError(
                 f"{self.name}: beacon {label!r} not sent ({status}): {exc} {err[-500:]}"
             ) from None
+        if (beacon.token, beacon.label, beacon.iface) != (token, label, iface):
+            # The guest chose the beacon: it would place the window where it likes.
+            raise MachineError(f"{self.name}: the guest reported another beacon than {label!r}")
         expected.append(beacon)
         return beacon
 

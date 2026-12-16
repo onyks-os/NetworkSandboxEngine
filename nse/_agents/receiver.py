@@ -285,9 +285,18 @@ class Receiver:
                 rounds -= 1
 
 
+def _undumpable() -> None:
+    """Keep code with this process's UID out of it (/proc/<pid>/fd, ptrace): it reports verdicts."""
+    import ctypes
+
+    if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE, 0
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE, 0) failed")
+
+
 def main(argv: list[str]) -> int:
     receiver = Receiver(json.loads(argv[1]))
     try:
+        _undumpable()
         bound = receiver.bind()
     except OSError as exc:
         _emit({"event": "error", "stage": "bind", "errno": exc.errno, "error": str(exc)})

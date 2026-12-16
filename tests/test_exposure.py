@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from scapy.layers.dns import DNS, DNSQR
+from scapy.layers.dns import DNS, DNSQR, DNSRROPT
 from scapy.layers.inet import IP, TCP, UDP, fragment
-from scapy.layers.l2 import ARP, Ether
+from scapy.layers.l2 import ARP, GRE, Ether
 from scapy.packet import Packet, Raw
 
 from nse import Allowance, Beacon, CaptureReport, Exposure, exposure
@@ -144,6 +144,62 @@ def test_a_dns_name_never_matches_a_frame_that_is_not_dns(tmp_path: Path) -> Non
     assert verdict.status == "fail"
 
 
+def _dns_over(transport: Packet, dns: Packet | bytes) -> Packet:
+    return Ether() / IP(dst="10.0.2.3") / transport / dns
+
+
+@pytest.mark.parametrize(
+    ("frame", "allowed"),
+    [
+        (_dns_over(UDP(dport=53), DNS(qd=DNSQR(qname="example.org"), ar=DNSRROPT())), True),
+        # Two questions (by hand: Scapy 2.5 writes only the first of a list).
+        (
+            _dns_over(
+                UDP(dport=53),
+                b"\x00\x01\x01\x00\x00\x02\x00\x00\x00\x00\x00\x00"
+                b"\x07example\x03org\x00\x00\x01\x00\x01"
+                b"\x04leak\x01x\x00\x00\x01\x00\x01",
+            ),
+            False,
+        ),
+        (_dns_over(UDP(dport=53), DNS(qd=DNSQR(qname="example.org")) / Raw(b"data")), False),
+        (_dns_over(UDP(dport=53), DNS(qr=1, qd=DNSQR(qname="example.org"))), False),
+        # One label "example.org" on the wire, which Scapy renders as two.
+        (
+            _dns_over(
+                UDP(dport=53),
+                b"\x00\x01\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
+                b"\x0bexample.org\x00\x00\x01\x00\x01",
+            ),
+            False,
+        ),
+        # A tunnel carrying the query: the frame's own payload is not DNS.
+        (
+            Ether()
+            / IP(dst="10.0.2.3", proto=4)
+            / IP(dst="203.0.113.9")
+            / UDP(dport=53)
+            / DNS(qd=DNSQR(qname="example.org")),
+            False,
+        ),
+        (
+            Ether()
+            / IP(dst="10.0.2.3")
+            / GRE()
+            / IP(dst="203.0.113.9")
+            / UDP(dport=53)
+            / DNS(qd=DNSQR(qname="example.org")),
+            False,
+        ),
+    ],
+)
+def test_a_dns_name_matches_only_a_plain_query_for_that_name(
+    tmp_path: Path, frame: Packet, allowed: bool
+) -> None:
+    verdict = _judge(tmp_path, [(10, frame)], [Allowance("updates", dns_name="example.org")])
+    assert (verdict.status == "pass") is allowed, verdict.describe()
+
+
 # --------------------------------------------------------------------------- unused allowances
 
 
@@ -248,6 +304,14 @@ def test_later_fragments_follow_the_first(tmp_path: Path, reverse: bool) -> None
 def test_a_later_fragment_without_its_first_escapes_a_port_allowance(tmp_path: Path) -> None:
     verdict = _judge(tmp_path, [(10, _fragments(53)[1])], [RESOLVER])
     assert verdict.status == "fail"
+
+
+def test_a_later_fragment_outside_the_window_of_its_first_escapes(tmp_path: Path) -> None:
+    timed = Allowance("udp for a while", protocol="udp", port=53, window=(5.0, 15.0))
+    first, *rest = _fragments(53)
+    verdict = _judge(tmp_path, [(10, first), *((50 + i, p) for i, p in enumerate(rest))], [timed])
+    assert verdict.status == "fail", verdict.describe()
+    assert len(verdict.escaped) == len(rest)
 
 
 # --------------------------------------------------------------------------- blind instruments
