@@ -75,6 +75,24 @@ Out of scope:
   open an issue here referencing the advisory).
 - Findings that require an already-compromised host or physical access.
 
+### Accepted risks
+
+Known, and kept as they are on purpose:
+
+- **A sandboxed process can outlive the teardown.** NSE stops the processes of
+  the sandbox's network namespace and process group. Where unprivileged user
+  namespaces are allowed (the default on most distributions), a process can
+  move to a network namespace of its own (`unshare -Urn`) and leave its
+  session, and so the teardown misses it. It keeps only the UID it already had
+  and an empty network: it gains no privilege, and no verdict depends on it.
+  Containing it would take a cgroup per sandbox, in root code, on hosts where
+  cgroups are not always writable.
+- **`verify_image()` checks a path, which QEMU opens again.** The bytes QEMU
+  boots are not pinned to the bytes that were hashed. Instead, an image is
+  refused when the file or its folder can be changed by another user, so only
+  your own user or root could swap it, and either could change NSE itself.
+  Pinning would mean copying images of several gigabytes on every start.
+
 ## Informal Bug Bounty
 
 There is no financial budget for monetary rewards, but the project recognizes researchers who help

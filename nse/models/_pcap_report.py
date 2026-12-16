@@ -22,10 +22,12 @@ from typing import Any
 from nse.formats import beacon as beacon_format
 from nse.formats import pcap
 from nse.models.capture_report import (
+    MAX_SIGHTINGS,
     Beacon,
     BeaconSighting,
     CaptureLimits,
     CaptureReport,
+    expected_sightings,
     record_sighting,
 )
 
@@ -69,6 +71,7 @@ def report_from_pcap(
 
     packets: list[Any] = []
     sightings: list[BeaconSighting] = []
+    beacons_over = 0
     first = last = None
     observed = stored_bytes = observed_bytes = truncated = 0
     with scan:
@@ -80,7 +83,8 @@ def report_from_pcap(
             last = record.timestamp
             frame = beacon_format.decode(record.data) if ethernet else None
             if frame is not None:
-                record_sighting(sightings, frame, record.timestamp, position)
+                if not record_sighting(sightings, frame, record.timestamp, position):
+                    beacons_over += 1
                 continue
             if decode is None:
                 continue
@@ -103,6 +107,12 @@ def report_from_pcap(
     if contents.link_type is not None and decode is None:
         errors.append(f"{contents.path}: link type {contents.link_type} cannot be decoded")
     errors += decode_errors
+    if beacons_over:
+        errors.append(
+            f"{contents.path}: {beacons_over} beacon frame(s) past {MAX_SIGHTINGS} not recorded"
+        )
+    expected_beacons = list(expected_beacons)
+    seen, unexpected = expected_sightings(sightings, expected_beacons)
     readable = contents.link_type is not None
     if first is None or last is None:
         first = last = _mtime(contents.path)
@@ -138,7 +148,8 @@ def report_from_pcap(
         snaplen=contents.snaplen or None,
         required_bytes=required_bytes,
         packets_truncated=truncated,
-        beacons_expected=list(expected_beacons),
-        beacons_seen=sightings,
+        beacons_expected=expected_beacons,
+        beacons_seen=seen,
+        beacons_unexpected=unexpected + beacons_over,
     )
     return report, packets

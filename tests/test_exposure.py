@@ -47,7 +47,7 @@ def _capture(
         path.write_bytes(path.read_bytes()[:-cut])
     expected = [
         Beacon(label="edge", token=token, iface="eth0", netns=None, sent_at=0, sent_monotonic=0)
-        for token in (OPEN, CLOSE)
+        for _, token in tokens
     ]
     return CaptureReport.from_pcap(path, expected_beacons=expected)
 
@@ -347,3 +347,29 @@ def test_a_window_mixes_neither_times_and_beacons(tmp_path: Path) -> None:
     mixed = Allowance("mixed", window=(20.0, OFF))  # type: ignore[arg-type]  # deliberately wrong
     with pytest.raises(ValueError, match="two times or two beacons"):
         _judge(tmp_path, [(25, _udp())], [mixed])
+
+
+def test_a_beacon_frame_nse_did_not_send_is_not_judged_so_nothing_passes(tmp_path: Path) -> None:
+    stranger = (50.0, beacon_format.frame("edge", "e" * 32))
+    verdict = _judge(tmp_path, [stranger], [])
+    assert verdict.status == "inconclusive", verdict.describe()
+    assert any("no expected beacon has" in reason for reason in verdict.reasons)
+
+
+def test_a_beacon_frame_with_data_after_its_label_is_traffic(tmp_path: Path) -> None:
+    carrier = beacon_format.frame("edge", OPEN)[:-1] + b"x"  # last padding byte
+    assert beacon_format.decode(carrier) is None
+    verdict = _judge(tmp_path, [(50.0, carrier)], [])
+    assert verdict.status == "fail", verdict.describe()
+
+
+def test_beacon_sightings_are_bounded() -> None:
+    from nse.models.capture_report import MAX_SIGHTINGS, record_sighting
+
+    frame = beacon_format.decode(beacon_format.frame("x", OPEN))
+    assert frame is not None
+    sightings: list[Any] = []
+    for index in range(MAX_SIGHTINGS):
+        assert record_sighting(sightings, frame, 1.0, index)
+    assert not record_sighting(sightings, frame, 1.0, MAX_SIGHTINGS)
+    assert len(sightings) == MAX_SIGHTINGS

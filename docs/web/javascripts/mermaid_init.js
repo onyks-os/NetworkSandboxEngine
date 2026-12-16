@@ -1,7 +1,22 @@
 /**
  * Mermaid initialization for Material for MkDocs (instant navigation).
  */
+// An exact version and its hash: a moved tag or an altered file is not run.
+var mermaidLoaded = new Promise(function (resolve, reject) {
+    var script = document.createElement("script");
+    script.src = "https://unpkg.com/mermaid@10.9.8/dist/mermaid.min.js";
+    script.integrity = "sha384-N3QqR/7q+xm3BGX+CBbNI8AUmRRqcsDzToy+0z1NLDI0QmTKW8zvwLvqulJgk3dP";
+    script.crossOrigin = "anonymous";
+    script.onload = resolve;
+    script.onerror = reject;
+    document.head.appendChild(script);
+});
+
 document$.subscribe(function () {
+    mermaidLoaded.then(render);
+});
+
+function render() {
     var palette = __md_get("__palette");
     var isDark = palette && palette.color && palette.color.scheme === "slate";
 
@@ -25,4 +40,4 @@ document$.subscribe(function () {
         securityLevel: "loose",
     });
     mermaid.run({ querySelector: ".mermaid" });
-});
+}

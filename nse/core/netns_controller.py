@@ -112,6 +112,8 @@ class NamespaceSandbox:
         program is allowed to start; a mismatch raises
         :class:`~nse.core.process.IdentityError` and nothing runs. Without
         *identity* the program runs as NSE does, and that identity is recorded.
+        With *identity* and no *env*, the program gets only ``PATH``, ``LANG``,
+        ``LC_ALL``, ``TZ`` and the user's ``HOME``, not NSE's environment.
 
         stdin is ``/dev/null``. *stdout*/*stderr* are ``"capture"`` (keeping at
         most *max_output_bytes*, counting the rest), ``"discard"`` or a path to

@@ -29,12 +29,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -49,7 +49,7 @@ jobs:
           cdxgen -o sbom.json
 
       - name: Upload the SBOM
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom
           path: sbom.json
@@ -66,14 +66,14 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # Full history so the previous tag can be resolved for the compare link.
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: "pip"
@@ -118,7 +118,7 @@ jobs:
           ls -la dist/
 
       - name: Add the SBOM from its own job
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sbom
           path: dist/
@@ -130,7 +130,7 @@ jobs:
       # tag, so there is no long-lived private key to compromise.
       # Verification instructions live in docs/verification.md.
       - name: Sign artifacts with Sigstore
-        uses: sigstore/gh-action-sigstore-python@v3.5.0
+        uses: sigstore/gh-action-sigstore-python@790bc6befb9d733738f18d8f895854b453640ec9 # v3.5.0
         with:
           inputs: |
             dist/*.whl
@@ -163,7 +163,7 @@ jobs:
           cat RELEASE_NOTES.md
 
       - name: Create the GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: |
             dist/*.whl
@@ -185,7 +185,7 @@ jobs:
           ls -la dist_publish/
 
       - name: Upload the distributions as a workflow artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-distributions
           path: dist_publish/
@@ -210,13 +210,13 @@ jobs:
 
     steps:
       - name: Download the distributions built by the release job
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-distributions
           path: dist/
 
       - name: Publish to TestPyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
           # Re-running an already-published tag should be a no-op here rather than
@@ -229,10 +229,20 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+
+      # Only NSE comes from TestPyPI, where anyone can register a dependency's
+      # name: its dependencies come from PyPI, by hash.
+      - name: Install the dependencies from PyPI by hash
+        run: python -m pip install --require-hashes -r requirements-dev.txt
 
       # The index takes a little while to serve a freshly uploaded file, so poll
       # rather than sleeping for a guessed interval. --no-cache-dir: otherwise pip
@@ -243,11 +253,11 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           echo "Waiting for network-sandbox-engine==$version to appear on TestPyPI..."
           for attempt in $(seq 1 40); do
-            if pip install --no-cache-dir \
+            if pip install --no-cache-dir --no-deps \
                  --index-url https://test.pypi.org/simple/ \
-                 --extra-index-url https://pypi.org/simple/ \
-                 "network-sandbox-engine[cli]==$version"; then
+                 "network-sandbox-engine==$version"; then
               echo "Installed on attempt $attempt."
+              pip check
               exit 0
             fi
             echo "Not available yet (attempt $attempt/40), retrying in 15s..."
@@ -282,13 +292,13 @@ jobs:
 
     steps:
       - name: Download the distributions built by the release job
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-distributions
           path: dist/
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         # No skip-existing here on purpose: a version that already exists on PyPI
         # means something is wrong with the release, and must fail loudly.
 

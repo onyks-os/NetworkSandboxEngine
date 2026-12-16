@@ -185,9 +185,10 @@ def test_parse_nft_errors_keeps_unstructured_output() -> None:
 
 
 @pytest.mark.parametrize("load", [False, True])
-def test_a_ruleset_that_includes_a_file_is_refused_before_nft_runs(load: bool) -> None:
+@pytest.mark.parametrize("indent", ["  ", ""])
+def test_a_ruleset_that_includes_a_file_is_refused_before_nft_runs(load: bool, indent: str) -> None:
     engine = RuleEngine()
-    rules = 'table inet t {}\n  include "/etc/shadow"\n'
+    rules = f'table inet t {{}}\n{indent}include "/etc/shadow"\n'
     with (
         patch("nse.core.rule_engine.subprocess.run") as run,
         pytest.raises(RuleValidationError, match="include is not allowed"),

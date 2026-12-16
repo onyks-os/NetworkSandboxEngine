@@ -48,6 +48,7 @@ TimeBase = Literal["monotonic", "capture"]
 
 #: A suspend shorter than this (seconds) is clock noise between two readings.
 _SUSPEND_NOISE = 1e-3
+_MAX_LOST = 10_000  # attempt lines a log may lose; a seq further on is not believed
 
 
 class _Stimulus(Protocol):
@@ -221,7 +222,7 @@ def parse_log(  # noqa: C901 - #68: may not grow; refactor only where mutants su
             elif kind == "end":
                 end = event
             elif kind == "attempt":
-                seq = int(event["seq"])
+                seq = _bounded(int(event["seq"]), len(lines), "seq")
                 if seq in attempts:
                     repeated.add(seq)
                 attempts[seq] = StreamAttempt(
@@ -247,7 +248,7 @@ def parse_log(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         problems.append(f"{len(repeated)} sequence number(s) appear more than once")
     problems.extend(_order_problems(lines, attempts))
     problems.extend(extra_problems)
-    expected = max(attempts, default=0) if end is None else int(end.get("attempts", -1))
+    expected = _expected_attempts(end, attempts, len(lines), problems)
     missing = sorted(set(range(1, expected + 1)) - set(attempts))
     cut: str | None = None
     if final and end is None and (boot_id_after is not None or machine_gone):
@@ -329,6 +330,26 @@ def _in_flight(missing: list[int], attempts: dict[int, StreamAttempt], budget: f
         if later is None or attempts[later].started_monotonic > last_start - budget:
             flight.add(seq)
     return flight
+
+
+def _expected_attempts(
+    end: dict[str, Any] | None, attempts: dict[int, Any], lines: int, problems: list[str]
+) -> int:
+    """How many attempts the log should hold: what its end says, else the last one logged."""
+    if end is None:
+        return max(attempts, default=0)
+    try:
+        return _bounded(int(end.get("attempts", -1)), lines, "attempts", low=-1)
+    except (TypeError, ValueError) as exc:
+        problems.append(f"the end: {exc}")
+        return max(attempts, default=0)
+
+
+def _bounded(value: int, lines: int, name: str, *, low: int = 1) -> int:
+    """*value*, if a log of *lines* lines can account for it."""
+    if not low <= value <= lines + _MAX_LOST:
+        raise ValueError(f"{name} {value} is beyond what this log can account for")
+    return value
 
 
 def _order_problems(lines: list[str], attempts: dict[int, StreamAttempt]) -> list[str]:

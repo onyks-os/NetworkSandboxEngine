@@ -148,7 +148,10 @@ covers processes NSE started, anything they left behind (even detached with
   the namespace itself is the record.
 - **Refusal:** NSE's own network namespace and PID 1's are never swept.
 - **Outside the boundary:** a process that moved itself to another network
-  namespace, which requires `CAP_SYS_ADMIN`.
+  namespace and left its process group. Where unprivileged user namespaces are
+  allowed, any UID can do so (`unshare -Urn`, `setsid`), and such a process
+  outlives the teardown: an accepted risk, see
+  [SECURITY.md](https://github.com/onyks-os/NetworkSandboxEngine/blob/main/SECURITY.md#accepted-risks).
 
 Managed processes (`start_process()`) are additionally stopped as a process
 group, with a verified identity; see

@@ -44,8 +44,8 @@ CONFIG = f"""
 [tool.mutmut]
 source_paths = {list(MODULES)!r}
 pytest_add_cli_args_test_selection = ["tests/"]
-also_copy = ["conftest.py", "tests/", "scripts/", "examples/", "README.md", "docs/", "nse/"]
-pytest_add_cli_args = ["-q", "-p", "no:cacheprovider"]
+# test_complexity measures the source, which mutmut rewrites into trampolines.
+pytest_add_cli_args = ["-q", "-p", "no:cacheprovider", "--ignore=tests/test_complexity.py"]
 """
 HEADER = """\
 # Mutation survivors of the verdict path that a person has read (#61).
@@ -110,7 +110,9 @@ def main() -> int:
         check=True,
     )
     with (args.work / "pyproject.toml").open("a") as config:
-        config.write(CONFIG)
+        # The suite reads the repository (Makefile, workflows, docs): copy all of it.
+        top = sorted({p.decode().split("/")[0] for p in tracked if p})
+        config.write(f"{CONFIG}also_copy = {top!r}\n")
     run = subprocess.run(["mutmut", "run"], cwd=args.work, capture_output=True, text=True)
     summary = run.stdout.replace("\r", "\n").strip().splitlines()[-2:]
     if run.returncode:

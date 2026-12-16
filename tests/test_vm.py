@@ -296,6 +296,25 @@ def test_verify_image_refuses(tmp_path: Path, sums: str, match: str) -> None:
         vm.verify_image(image, checksums=tmp_path / "SUMS")
 
 
+def test_verify_image_refuses_a_weak_digest_and_a_shared_image(tmp_path: Path) -> None:
+    image = tmp_path / "base.qcow2"
+    image.write_bytes(b"image")
+    with pytest.raises(ValueError, match="one of"):
+        vm.verify_image(image, digest=f"md5:{hashlib.md5(b'image').hexdigest()}")
+    good = f"sha256:{hashlib.sha256(b'image').hexdigest()}"
+    assert vm.verify_image(image, digest=good) == good
+    image.chmod(0o666)
+    with pytest.raises(vm.MachineError, match="another user"):
+        vm.verify_image(image, digest=good)
+    image.chmod(0o644)
+    tmp_path.chmod(0o777)
+    try:
+        with pytest.raises(vm.MachineError, match="another user"):
+            vm.verify_image(image, digest=good)
+    finally:
+        tmp_path.chmod(0o700)
+
+
 def test_verify_image_needs_exactly_one_reference(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="exactly one"):
         vm.verify_image(tmp_path / "x")
@@ -455,6 +474,44 @@ def test_copy_both_ways(machine: tuple[vm.Machine, FakeGuest], tmp_path: Path) -
         m.copy_from_machine(str(tmp_path / "missing"), tmp_path / "out2")
 
 
+def test_copy_from_machine_stops_at_max_bytes(
+    machine: tuple[vm.Machine, FakeGuest], tmp_path: Path
+) -> None:
+    m, _guest = machine
+    (tmp_path / "in").write_bytes(b"x" * (vm._CHUNK + 1))
+    m.copy_from_host(tmp_path / "in", str(tmp_path / "guest" / "big"))
+    with pytest.raises(vm.MachineError, match="larger than"):
+        m.copy_from_machine(str(tmp_path / "guest" / "big"), tmp_path / "out", max_bytes=vm._CHUNK)
+
+
+def test_a_chatty_guest_cannot_hold_an_agent_call_past_its_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [0.0]
+
+    class Chatty:
+        def __init__(self, path: Path, timeout: float) -> None:
+            pass
+
+        def send(self, data: bytes) -> None:
+            pass
+
+        def read(self, timeout: float | None) -> bytes:
+            if timeout is not None and timeout <= 0:
+                raise TimeoutError("no reply")
+            now[0] += 1
+            return b'{"other": 1}'
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(vm, "_Lines", Chatty)
+    monkeypatch.setattr(vm.time, "monotonic", lambda: now[0])
+    with pytest.raises(TimeoutError):
+        vm._agent(Path("qga"), "guest-ping", None, reply=True)
+    assert now[0] <= 11
+
+
 def test_an_agent_error_is_a_machine_error(machine: tuple[vm.Machine, FakeGuest]) -> None:
     m, _guest = machine
     with pytest.raises(vm.MachineError, match="unknown command guest-nope"):
@@ -561,9 +618,15 @@ def test_a_missing_closing_beacon_makes_the_window_incomplete(
     m, guest = machine
     m.start_capture()
     guest.beacon_frames = 0  # QEMU never forwarded it
-    real_monotonic = time.monotonic
-    calls = iter(range(1000))
-    monkeypatch.setattr(time, "monotonic", lambda: real_monotonic() + 5 * next(calls))
+    # Each wait jumps 5 s ahead, so the wait for the closing beacon gives up at once.
+    real_monotonic, real_sleep, skipped = time.monotonic, time.sleep, [0.0]
+
+    def sleep(seconds: float) -> None:
+        skipped[0] += 5
+        real_sleep(min(seconds, 0.01))
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    monkeypatch.setattr(time, "monotonic", lambda: real_monotonic() + skipped[0])
     report, _packets = m.stop_capture()
     assert report.beacons_missing == ["stop"]
     assert report.window_complete is False

@@ -203,6 +203,11 @@ def _capture_doubts(report: CaptureReport) -> list[str]:
         )
     if report.beacons_missing:
         doubts.append(f"beacons missing {report.beacons_missing}")
+    if report.beacons_unexpected:
+        doubts.append(
+            f"{report.beacons_unexpected} beacon frame(s) with a token no expected beacon has: "
+            "their bytes were not judged (expect() them if another capture sent them)"
+        )
     if report.window_complete is not True:
         doubts.append(
             f"the capture cannot vouch for an absence (window_complete={report.window_complete})"

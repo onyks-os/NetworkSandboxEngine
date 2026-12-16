@@ -958,3 +958,20 @@ async def test_a_leftover_is_described_with_its_state_parent_and_group() -> None
     assert "cmd=b'sleep 30'" in text
     assert "state=" in text
     assert "gone" in _describe(2**22 + 1)  # above pid_max: never a live process
+
+
+def test_a_reduced_identity_does_not_inherit_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nse.core.process import _child_env
+
+    monkeypatch.setenv("CI_TOKEN", "secret")
+    monkeypatch.setenv("LANG", "C.UTF-8")
+    reduced = _child_env(None, ProcessIdentity(uid=os.getuid(), gid=os.getgid()))
+    assert reduced is not None
+    assert "CI_TOKEN" not in reduced
+    assert reduced["LANG"] == "C.UTF-8"
+    assert reduced["HOME"]
+    assert reduced["PATH"]
+    assert _child_env(None, ProcessIdentity()) is None  # same identity: inherited
+    assert _child_env({"A": "1"}, ProcessIdentity(uid=0)) == {"A": "1"}
