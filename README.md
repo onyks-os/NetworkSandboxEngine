@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT
   <img src="https://raw.githubusercontent.com/onyks-os/NetworkSandboxEngine/main/assets/logo.svg" alt="Network Sandbox Engine" width="720">
 </p>
 
-<!-- --- -->
+---
 
 <!-- <h1 align="center">
   Network Sandbox Engine (NSE)
