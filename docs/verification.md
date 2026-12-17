@@ -1,7 +1,7 @@
 # Release Verification
 
-Every NSE release is published with checksums, a Sigstore signature, and a CycloneDX
-SBOM. This guide shows how to verify an artifact before installing it.
+Every NSE release is published with checksums, a Sigstore signature, SLSA build
+provenance, and a CycloneDX SBOM. This guide shows how to verify an artifact before installing it.
 
 ## 1. Verify the Checksums
 
@@ -34,7 +34,17 @@ The `--cert-identity` value must exactly match the release workflow path and the
 A signature that verifies against a *different* identity is not a valid NSE release,
 even if the cryptography checks out.
 
-## 4. Inspect the SBOM
+## 4. Verify the Build Provenance
+
+From the first release after 3.0.0, each artifact also has a SLSA build provenance attestation, stored
+by GitHub. It records the workflow run, commit and tag that built the file. With
+the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify <artifact> --repo onyks-os/NetworkSandboxEngine
+```
+
+## 5. Inspect the SBOM
 
 ```bash
 jq '.components[] | {name, version, licenses}' sbom.json
@@ -43,7 +53,7 @@ jq '.components[] | {name, version, licenses}' sbom.json
 Compare the component list against [the dependency list](web/reference/dependencies.md). Any component present in
 the SBOM but absent from that file should be reported as an issue.
 
-## 5. Reproducing the Build
+## 6. Reproducing the Build
 
 ```bash
 git clone --branch v2.1.0 https://github.com/onyks-os/NetworkSandboxEngine.git
