@@ -71,6 +71,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 - A new import contract keeps the pure modules (`nse.formats`, `nse.models`,
   `classifier`, `ordering`, `exposure`, the verdict code) from importing
   `subprocess`, `socket`, `ctypes` or the process and namespace code.
+- The release workflow runs the tests and the build in a job with a
+  read-only token. The job that signs and publishes the GitHub Release runs
+  no code from the repository or its dependencies.
+- Release artifacts now carry SLSA build provenance, which
+  `gh attestation verify` checks; see `docs/verification.md`.
 
 ## [3.0.0] - 2026-12-12
 

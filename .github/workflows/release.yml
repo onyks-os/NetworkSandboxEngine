@@ -13,7 +13,8 @@ on:
       - 'v*'
 
 # Declared per job rather than globally: only `release` writes to the repository,
-# and each publishing job gets its own OIDC token scoped to its own environment.
+# and it runs no code from the repository or its dependencies; each publishing
+# job gets its own OIDC token scoped to its own environment.
 permissions:
   contents: read
 
@@ -56,13 +57,14 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  release:
-    name: Build, sign, and publish the GitHub Release
+  # The tests, the build and their dependencies run here, with a read-only
+  # token and no OIDC token: whatever they do cannot sign or release.
+  build:
+    name: Test and build the distributions
     needs: sbom
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # create the GitHub Release and upload assets
-      id-token: write   # Sigstore keyless signing via OIDC
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -76,7 +78,6 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: "pip"
 
       # Every tool of this job by hash (requirements-dev.txt, pip-compile
       # --generate-hashes, kept fresh by Dependabot), NSE itself with --no-deps.
@@ -126,18 +127,6 @@ jobs:
       - name: Generate checksums
         run: make checksums
 
-      # Keyless signing: the certificate binds each artifact to this workflow and
-      # tag, so there is no long-lived private key to compromise.
-      # Verification instructions live in docs/verification.md.
-      - name: Sign artifacts with Sigstore
-        uses: sigstore/gh-action-sigstore-python@790bc6befb9d733738f18d8f895854b453640ec9 # v3.5.0
-        with:
-          inputs: |
-            dist/*.whl
-            dist/*.tar.gz
-            dist/SHA256SUMS
-            dist/sbom.json
-
       # The release body is the curated CHANGELOG section rather than a list of
       # merged pull requests: on a repository whose work lands as direct commits,
       # generate_release_notes produces a near-empty changelog.
@@ -161,6 +150,57 @@ jobs:
             echo "**Verifying these artifacts**: see [docs/verification.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/verification.md)"
           } >> RELEASE_NOTES.md
           cat RELEASE_NOTES.md
+
+      - name: Upload what the release job publishes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            dist/
+            RELEASE_NOTES.md
+          if-no-files-found: error
+          retention-days: 1
+
+  # Signs, attests and publishes the bytes the build job made. No checkout and
+  # no Python: nothing from the repository runs with these permissions.
+  release:
+    name: Sign and publish the GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # create the GitHub Release and upload assets
+      id-token: write      # Sigstore keyless signing and the provenance, via OIDC
+      attestations: write  # store the build provenance
+
+    steps:
+      - name: Download the build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: .
+
+      # Keyless signing: the certificate binds each artifact to this workflow and
+      # tag, so there is no long-lived private key to compromise.
+      # Verification instructions live in docs/verification.md.
+      - name: Sign artifacts with Sigstore
+        uses: sigstore/gh-action-sigstore-python@790bc6befb9d733738f18d8f895854b453640ec9 # v3.5.0
+        with:
+          inputs: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS
+            dist/sbom.json
+
+      # SLSA build provenance for the same files: `gh attestation verify
+      # <file> --repo onyks-os/NetworkSandboxEngine` checks it.
+      - name: Attest the build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS
+            dist/sbom.json
 
       - name: Create the GitHub Release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
