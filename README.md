@@ -30,12 +30,25 @@ SPDX-License-Identifier: MIT
   <a href="#asserting-on-the-wire">Wire assertions</a> •
   <a href="#features">Features</a> •
   <a href="#requirements">Requirements</a> •
+  <a href="#download">Download</a> •
   <a href="#installation">Installation</a> •
   <a href="#quickstart">Quickstart</a> •
   <a href="#examples">Examples</a> •
   <a href="#how-it-works">How It Works</a> •
   <a href="#project-structure">Project Structure</a>
 </p>
+
+## Download
+
+| Platform | Download | Install |
+| --- | --- | --- |
+| Any Linux · Python 3.10+ | [![NSE on PyPI](https://img.shields.io/badge/PyPI-network--sandbox--engine-3775A9?style=for-the-badge&logo=pypi&logoColor=white)](https://pypi.org/project/network-sandbox-engine/) | `pip install "network-sandbox-engine[cli]"` |
+| Arch Linux | [![Arch Linux AUR package](https://img.shields.io/badge/AUR-package-1793D1?style=for-the-badge&logo=archlinux&logoColor=white)](https://aur.archlinux.org/packages/network-sandbox-engine) | `yay -S network-sandbox-engine` |
+| From source | [![Latest release on GitHub](https://img.shields.io/badge/GitHub-latest_release-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/onyks-os/NetworkSandboxEngine/releases/latest) | `git clone https://github.com/onyks-os/NetworkSandboxEngine.git && cd NetworkSandboxEngine && make setup` |
+
+<sub>Wheel, sdist, SBOM and checksums: [latest release](https://github.com/onyks-os/NetworkSandboxEngine/releases/latest). System requirements, the 3.0 migration notes and the AUR details: [Requirements](#requirements) and [Installation](#installation).</sub>
+
+---
 
 ## Why NSE?
 
@@ -218,11 +231,8 @@ sudo dnf install -y nftables iproute util-linux conntrack-tools
 
 ### 1. PyPI Package (Recommended)
 
-Install the core engine with CLI support:
-
-```bash
-pip install "network-sandbox-engine[cli]"
-```
+Install the core engine with CLI support, `pip install "network-sandbox-engine[cli]"`,
+as in the [Download](#download) table above.
 
 Upgrading to 3.0 can need code changes. The public API is what `nse.__all__`
 and the documented submodules declare, and a test checks it. Imports from
