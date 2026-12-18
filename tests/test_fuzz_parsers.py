@@ -190,6 +190,8 @@ def test_classify_gives_a_damaged_frame_one_kind(data: bytes, link_type: int) ->
     assert shape.kind in KINDS
     assert shape.unparsed == (shape.reason is not None)
     assert isinstance(shape.describe(), str)
+    if shape.carried is not None:  # what probes and DNS are read from: bytes of this frame
+        assert shape.carried in data
 
 
 @fuzz
