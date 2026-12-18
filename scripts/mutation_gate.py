@@ -33,8 +33,10 @@ ROOT = Path(__file__).resolve().parents[1]
 REVIEWED = ROOT / "tests" / "data" / "mutation-survivors.txt"
 MODULES = (
     "nse/classifier.py",
+    "nse/core/probe_packets.py",
     "nse/core/rule_engine.py",
     "nse/core/sniffer.py",
+    "nse/formats/ip.py",
     "nse/models/capture_report.py",
     "nse/models/experiment_report.py",
     "nse/receivers.py",

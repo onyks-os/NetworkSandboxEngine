@@ -21,6 +21,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   no longer counts as the probe: a probe ID found only past the IP datagram's
   length, a TCP header shorter than 20 bytes, a UDP length below 8, an IPv6
   header whose version is not 6.
+- The weekly mutation gate now also covers that frame reader and the probe
+  matching (`nse/formats/ip.py`, `nse/core/probe_packets.py`). New tests
+  check what its first run found untested, such as a frame that is not the
+  probe coming before it in a capture. The survivors left (messages, and
+  mutants equivalent for any frame a capture can hold) are reviewed in
+  `tests/data/mutation-survivors.txt`.
 
 ### Added
 

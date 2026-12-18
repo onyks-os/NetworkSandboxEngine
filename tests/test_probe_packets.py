@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from typing import Any
 
 import pytest
@@ -56,6 +57,10 @@ def test_icmp_echo_is_a_valid_echo_request(family: int) -> None:
         assert raw[2:4] == b"\x00\x00"
 
 
+def test_checksum_pads_only_an_odd_length() -> None:
+    assert probe_packets.checksum(b"\x00\x00\x01") == 0xFEFF  # 0x0100, not 0x0001
+
+
 def test_checksum_of_odd_length_data() -> None:
     assert probe_packets.checksum(b"\x01") == 0xFEFF
     assert probe_packets.checksum(b"\xff\xff\xff\xff") == 0
@@ -99,6 +104,18 @@ def test_malformed_dns_is_a_value_error(message: bytes) -> None:
         probe_packets.parse_dns(message)
 
 
+def test_a_header_alone_is_a_dns_message() -> None:
+    parsed = probe_packets.parse_dns(bytes(12))
+    assert (parsed.qname, parsed.addresses) == (None, ())
+
+
+def test_a_dns_name_far_into_the_message_and_not_ascii() -> None:
+    # The second question points at offset 256, past what one byte of a pointer holds.
+    long_name = (b"\x3c" + b"a" * 60) * 4 + b"\x02n\xff\x00"
+    message = b"\x00\x00\x81\x80\x00\x02" + bytes(6) + long_name + bytes(4) + b"\xc1\x00" + bytes(4)
+    assert probe_packets.parse_dns(message).qname == "n\ufffd"
+
+
 def test_invalid_dns_names_are_refused() -> None:
     for name in ("a..b", "x" * 64 + ".test"):
         with pytest.raises(ValueError):
@@ -125,6 +142,52 @@ def test_stun_parsing_ignores_what_is_not_a_success_response() -> None:
     # A success response with only an unknown, padded attribute.
     other = b"\x01\x01\x00\x08" + request[4:20] + b"\x80\x22\x00\x03abc\x00"
     assert probe_packets.parse_stun_mapped_address(other) is None
+
+
+def _xor_mapped(address: str, port: int) -> bytes:
+    cookie = probe_packets.STUN_COOKIE.to_bytes(4, "big")
+    raw = bytes(a ^ b for a, b in zip(ipaddress.ip_address(address).packed, cookie, strict=True))
+    value = b"\x00\x01" + (port ^ (probe_packets.STUN_COOKIE >> 16)).to_bytes(2, "big") + raw
+    return b"\x00\x20\x00\x08" + value
+
+
+def _stun(kind: int, attributes: bytes, length: int | None = None) -> bytes:
+    declared = len(attributes) if length is None else length
+    return (
+        kind.to_bytes(2, "big")
+        + declared.to_bytes(2, "big")
+        + probe_packets.STUN_COOKIE.to_bytes(4, "big")
+        + bytes.fromhex(PROBE)
+        + attributes
+    )
+
+
+def test_stun_attributes_are_walked_to_the_mapped_address() -> None:
+    padded = b"\x80\x22\x01\x2d" + bytes(301) + bytes(3)  # 301 bytes, padded to 304
+    cut_ipv6 = b"\x00\x20\x00\x08\x00\x02" + bytes(6)  # an IPv6 address in 4 bytes
+    mapped = _xor_mapped("10.0.1.2", 40000)
+    response = _stun(0x0101, padded + cut_ipv6 + mapped)
+    assert probe_packets.parse_stun_mapped_address(response) == Endpoint(
+        address="10.0.1.2", port=40000
+    )
+    assert probe_packets.extract_probe_id(response) == PROBE
+    # Past the declared length, or in what is not a success response: not an answer.
+    assert probe_packets.parse_stun_mapped_address(_stun(0x0101, mapped, length=0)) is None
+    assert probe_packets.parse_stun_mapped_address(_stun(0x0001, mapped)) is None
+    assert probe_packets.extract_probe_id(_stun(0x0201, b"")) is None
+
+
+def test_probe_ids_are_found_past_a_packet_that_cannot_be_read() -> None:
+    class Broken:
+        def __bytes__(self) -> bytes:
+            raise RuntimeError("gone")
+
+    marked = b"xx" + probe_packets.marker(PROBE)
+    query = probe_packets.dns_query(PROBE, probe_packets.dns_qname(PROBE, "nse.test"), "A")
+    found = probe_packets.probe_ids_anywhere([Broken(), marked, query])
+    assert list(found) == [PROBE]
+    assert found[PROBE][0] is marked
+    assert found[PROBE][1] is query
 
 
 def test_quic_initial_shape() -> None:
@@ -173,9 +236,15 @@ def test_udp_requests_and_replies_are_found_by_probe_or_port() -> None:
     unrelated = _frame(IP(src="192.0.2.1", dst="10.0.1.2") / UDP(sport=53, dport=1))
     tcp = _frame(IP(dst="192.0.2.1") / TCP(sport=40000, dport=53))
     arp_like = Ether() / Raw(b"\x00" * 30)
-    packets = [out, natted, other_probe, wrong_port, back, unrelated, tcp, arp_like]
+    # From another host: a reply only under NAT, where any source may answer.
+    stranger = _frame(IP(src="198.51.100.7", dst="10.0.1.2") / UDP(sport=53, dport=40000))
+    other_service = _frame(IP(src="192.0.2.1", dst="10.0.1.2") / UDP(sport=123, dport=40000))
+    # What is not the probe comes first: a skipped packet never ends the search.
+    packets = [arp_like, tcp, other_service, back, stranger, unrelated, out, natted, other_probe]
+    packets.append(wrong_port)
     assert probe_packets.request_packets(result, packets) == [out, natted]
     assert probe_packets.reply_packets(result, packets) == [back]
+    assert probe_packets.RequestIndex(result, packets).requests(result) == [out, natted]
 
 
 def test_a_bare_syn_is_found_by_its_source_port() -> None:
@@ -217,7 +286,7 @@ def test_icmp_echo_and_reply_are_found_by_probe(family: int) -> None:
         reply = _frame(IPv6(src=dst, dst=src) / ICMPv6EchoReply(data=data))
         foreign = _frame(IPv6(src=src, dst=dst) / ICMPv6EchoRequest(data=b"ping"))
         error = _frame(IPv6(src=dst, dst=src) / UDP(sport=1, dport=2) / Raw(data))
-    packets = [request, reply, foreign, error]
+    packets = [foreign, error, request, reply]  # what is not the probe comes first
     assert probe_packets.request_packets(result, packets) == [request]
     assert probe_packets.reply_packets(result, packets) == [reply]
 
@@ -250,7 +319,7 @@ def test_nat_matches_a_rewritten_bare_syn_by_its_bound_port() -> None:
     syn = IP(src="10.0.1.2", dst="192.0.2.9") / TCP(sport=41000, dport=5353, flags="S")
     synack = IP(src="192.0.2.9", dst="10.0.1.2") / TCP(sport=5353, dport=41000, flags="SA")
     other = IP(src="10.0.1.2", dst="192.0.2.9") / TCP(sport=41001, dport=5353, flags="S")
-    packets = [syn, synack, other]
+    packets = [other, synack, syn]  # what is not the probe comes first
     assert probe_packets.request_packets(result, packets) == []
     assert probe_packets.request_packets(result, packets, nat=True) == [syn]
     assert probe_packets.reply_packets(result, packets, nat=True) == [synack]
@@ -266,6 +335,10 @@ def test_nat_with_an_unspecified_or_unknown_source() -> None:
     wildcard = _nat_result("udp", ("0.0.0.0", 40000))
     assert probe_packets.request_packets(wildcard, [out, back], nat=True) == [out]
     assert probe_packets.reply_packets(wildcard, [out, back], nat=True) == [back]
+    for anywhere in ("", "::"):
+        assert probe_packets.request_packets(
+            _nat_result("udp", (anywhere, 40000)), [out, back], nat=True
+        ) == [out]
     unknown = _nat_result("udp", None)  # no source: only the probe ID identifies it
     assert probe_packets.request_packets(unknown, [out, back], nat=True) == [out, back]
 
