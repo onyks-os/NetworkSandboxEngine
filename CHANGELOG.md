@@ -37,6 +37,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   `classify()` reads a frame with its own link type.
 - `PacketClass.carried`: the bytes a frame's transport carries (TCP or UDP
   payload, or the whole ICMP message).
+- A verdict-cost benchmark (`benchmarks/verdict_cost.py`, in the
+  benchmarks page): reading 50,000 frames as NSE frames instead of Scapy
+  packets takes about 40 times less time and 6 times less memory, and the
+  verdict functions run 1.5 to 1.8 times faster on them.
 
 ### Fixed
 
