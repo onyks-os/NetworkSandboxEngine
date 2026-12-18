@@ -41,6 +41,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   benchmarks page): reading 50,000 frames as NSE frames instead of Scapy
   packets takes about 40 times less time and 6 times less memory, and the
   verdict functions run 1.5 to 1.8 times faster on them.
+- Detection and capture-load benchmarks (`benchmarks/detection.py`,
+  `benchmarks/capture_load.py`, root only, in the benchmarks page). Over 15
+  leak shapes, 20 windows each: every leak found on its own packets, every
+  clean window passed. A capture holds every frame up to about 5,000 frames
+  per second on the machine measured; past that the kernel drops frames and
+  NSE refuses the capture, never vouching for one with a gap.
 
 ### Fixed
 
