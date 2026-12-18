@@ -55,6 +55,7 @@ def test_icmp_echo_is_a_valid_echo_request(family: int) -> None:
     else:
         assert raw[0] == 128
         assert raw[2:4] == b"\x00\x00"
+    assert raw[1] == 0  # code 0: an echo request has no other
 
 
 def test_checksum_pads_only_an_odd_length() -> None:

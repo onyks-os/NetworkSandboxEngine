@@ -47,11 +47,15 @@ nse.core.probe_packets.x__read_name :: raise ValueError("DNS name compression lo
 nse.core.probe_packets.x__read_name :: raise ValueError("DNS name compression loop") => raise ValueError(None)
 nse.core.probe_packets.x_checksum :: if len(data) % 2: => if len(data) / 2:
 nse.core.probe_packets.x_checksum :: total = sum(int.from_bytes(data[i : i + 2], "big") for i in range(0, len(data), 2)) => total = sum(int.from_bytes(data[i : i + 2], ) for i in range(0, len(data), 2))
+nse.core.probe_packets.x_extract_probe_id :: and int.from_bytes(data[0:2], "big") in (0x0001, 0x0101) => and int.from_bytes(data[0:2], ) in (0x0001, 0x0101)
+nse.core.probe_packets.x_extract_probe_id :: and int.from_bytes(data[4:8], "big") == STUN_COOKIE => and int.from_bytes(data[4:8], ) == STUN_COOKIE
+nse.core.probe_packets.x_extract_probe_id :: return found.group(1).decode("ascii") => return found.group(1).decode("ASCII")
 nse.core.probe_packets.x_icmp_echo :: header = bytes([kind, 0]) + b"\x00\x00" + identifier.to_bytes(2, "big") + b"\x00\x01" => header = bytes([kind, 0]) + b"\x00\x00" + identifier.to_bytes(2, ) + b"\x00\x01"
 nse.core.probe_packets.x_icmp_echo :: return header[:2] + total.to_bytes(2, "big") + header[4:] + data => return header[:2] + total.to_bytes(2, ) + header[4:] + data
 nse.core.probe_packets.x_marker :: return MARKER + probe_id.encode("ascii") => return MARKER + probe_id.encode("ASCII")
 nse.core.probe_packets.x_parse_dns :: ancount = int.from_bytes(message[6:8], "big") => ancount = int.from_bytes(message[6:8], )
 nse.core.probe_packets.x_parse_dns :: ancount = int.from_bytes(message[6:8], "big") => ancount = int.from_bytes(message[7:8], "big")
+nse.core.probe_packets.x_parse_dns :: length = int.from_bytes(message[offset + 8 : offset + 10], "big") => length = int.from_bytes(message[offset + 8 : offset + 10], )
 nse.core.probe_packets.x_parse_dns :: qdcount = int.from_bytes(message[4:6], "big") => qdcount = int.from_bytes(message[4:6], )
 nse.core.probe_packets.x_parse_dns :: qdcount = int.from_bytes(message[4:6], "big") => qdcount = int.from_bytes(message[5:6], "big")
 nse.core.probe_packets.x_parse_dns :: raise ValueError("shorter than a DNS header") => raise ValueError("SHORTER THAN A DNS HEADER")
@@ -227,6 +231,25 @@ nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if thread.start_error is not None
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if thread.started_at is None => if (thread.started_at is None) or True
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: stats_unavailable_reason=None if kernel else reason, => stats_unavailable_reason=None if (kernel) and False else reason,
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: stopped_at=None if alive else thread.stopped_at, => stopped_at=None if (alive) and False else thread.stopped_at,
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "capture on %s: returning %d of %d packet(s) observed (%s mode, limits %s); " => "XXcapture on %s: returning %d of %d packet(s) observed (%s mode, limits %s); XX"
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "no drop counters; stop_report() returns the report", => "NO DROP COUNTERS; STOP_REPORT() RETURNS THE REPORT",
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "no drop counters; stop_report() returns the report", => "XXno drop counters; stop_report() returns the reportXX",
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "use stop_report() for the counters", => "USE STOP_REPORT() FOR THE COUNTERS",
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "use stop_report() for the counters", => "XXuse stop_report() for the countersXX",
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: + ", ".join(_gaps(report)) => + "XX, XX".join(_gaps(report))
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: + "; stop_report() returns the report", => + "; STOP_REPORT() RETURNS THE REPORT",
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: + "; stop_report() returns the report", => + "XX; stop_report() returns the reportXX",
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if (report.errors) and False else ""),
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if (report.errors) or True else ""),
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if report.errors else "XXXX"),
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: beacons += len(report.beacons_seen) => beacons -= len(report.beacons_seen)
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: beacons += len(report.beacons_seen) => beacons = len(report.beacons_seen)
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: if report.packets_stored < report.packets_observed - beacons: => if report.packets_stored < report.packets_observed + beacons:
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: if report.packets_stored < report.packets_observed - beacons: => if report.packets_stored <= report.packets_observed - beacons:
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: report = await self.stop_report(timeout) => report = await self.stop_report(None)
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: report.limits_reached, => None,
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: report.output_mode, => None,
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: self.iface, => None,
 nse.core.sniffer.xǁPCAPAsserterǁexpect :: if self.state == "finished" or self._report is not None: => if self.state == "FINISHED" or self._report is not None:
 nse.core.sniffer.xǁPCAPAsserterǁexpect :: if self.state == "finished" or self._report is not None: => if self.state == "XXfinishedXX" or self._report is not None:
 nse.core.sniffer.xǁPCAPAsserterǁexpect :: if self.state == "finished" or self._report is not None: => if self.state == "finished" and self._report is not None:
@@ -252,6 +275,7 @@ nse.core.sniffer.xǁPCAPAsserterǁstop :: + "; stop_report() returns the report"
 nse.core.sniffer.xǁPCAPAsserterǁstop :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if (report.errors) and False else ""),
 nse.core.sniffer.xǁPCAPAsserterǁstop :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if (report.errors) or True else ""),
 nse.core.sniffer.xǁPCAPAsserterǁstop :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if report.errors else "XXXX"),
+nse.core.sniffer.xǁPCAPAsserterǁstop :: await self._vouched(timeout) => await self._vouched(None)
 nse.core.sniffer.xǁPCAPAsserterǁstop :: beacons += len(report.beacons_seen) => beacons -= len(report.beacons_seen)
 nse.core.sniffer.xǁPCAPAsserterǁstop :: beacons += len(report.beacons_seen) => beacons = len(report.beacons_seen)
 nse.core.sniffer.xǁPCAPAsserterǁstop :: if report.packets_stored < report.packets_observed - beacons: => if report.packets_stored < report.packets_observed + beacons:
@@ -262,9 +286,11 @@ nse.core.sniffer.xǁPCAPAsserterǁstop :: report = await self.stop_report(timeou
 nse.core.sniffer.xǁPCAPAsserterǁstop :: report.limits_reached, => None,
 nse.core.sniffer.xǁPCAPAsserterǁstop :: report.output_mode, => None,
 nse.core.sniffer.xǁPCAPAsserterǁstop :: self.iface, => None,
+nse.core.sniffer.xǁPCAPAsserterǁstop_frames :: await self._vouched(timeout) => await self._vouched(None)
 nse.core.sniffer.xǁPCAPAsserterǁstop_report :: raise CaptureStateError(f"capture on {self.iface} was never started") => raise CaptureStateError(None)
 nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self._signalled = False => self._signalled = None
 nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self.ended_by_limit = False => self.ended_by_limit = None
+nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self.layer: Any = None # the Scapy class the socket reads its frames as => self.layer: Any = "" # the Scapy class the socket reads its frames as
 nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self.socket_failed = False # the socket itself broke: nothing left to drain => self.socket_failed = None # the socket itself broke: nothing left to drain
 nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self.writer_failed = False => self.writer_failed = None
 nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self.written_bytes: int | None = None => self.written_bytes: int | None = ""
@@ -274,7 +300,6 @@ nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: super().__init__(name=f"nse-captur
 nse.core.sniffer.xǁ_CaptureLoopǁ_close_writer :: self.writer = None => self.writer = ""
 nse.core.sniffer.xǁ_CaptureLoopǁ_close_writer :: self.written_bytes = writer.bytes => self.written_bytes = None
 nse.core.sniffer.xǁ_CaptureLoopǁ_describe_link :: self.hardware_type = _hardware_type(sock) => self.hardware_type = _hardware_type(None)
-nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: break => return
 nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: break => return
 nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: def _finish(self, sock: Any, drain_budget: float = 1.0) -> None: => def _finish(self, sock: Any, drain_budget: float = 2.0) -> None:
 nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: if time.monotonic() >= deadline: => if time.monotonic() > deadline:
@@ -297,7 +322,6 @@ nse.core.sniffer.xǁ_CaptureLoopǁ_read_one :: self.beacons_over += 1 => self.be
 nse.core.sniffer.xǁ_CaptureLoopǁ_read_one :: self.beacons_over += 1 => self.beacons_over = 1
 nse.core.sniffer.xǁ_CaptureLoopǁ_read_one :: self.truncated += 1 => self.truncated = 1
 nse.core.sniffer.xǁ_CaptureLoopǁ_store :: and self.stored_bytes + size > limits.max_stored_bytes => and self.stored_bytes + size >= limits.max_stored_bytes
-nse.core.sniffer.xǁ_CaptureLoopǁ_store :: self.storing = False => self.storing = None
 nse.core.sniffer.xǁ_CaptureLoopǁ_store :: self.storing = False => self.storing = None
 nse.core.sniffer.xǁ_CaptureLoopǁ_store :: self.storing = False => self.storing = True
 nse.core.sniffer.xǁ_CaptureLoopǁ_write :: if limit is not None and writer.bytes + PCAP_RECORD_HEADER_BYTES + len(raw) > limit: => if limit is not None and writer.bytes + PCAP_RECORD_HEADER_BYTES + len(raw) >= limit:
