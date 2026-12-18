@@ -6,6 +6,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
+## [Unreleased]
+
+### Security
+
+- The capture thread no longer dissects frames with Scapy: it keeps each
+  frame's bytes, and `PCAPAsserter.stop()` builds the Scapy packets when it is
+  called, once. Traffic from the sandbox is no longer parsed by Scapy inside
+  the capture loop of the root process.
+- Finding a probe and its reply (`observe()`, `correlate()`, streams) and
+  reading the DNS question of an `Allowance(dns_name=...)` now use NSE's own
+  frame reader (`nse.formats.ip`, the one `classify()` uses and the fuzzer
+  exercises) instead of Scapy's layers. A frame the network would not carry
+  no longer counts as the probe: a probe ID found only past the IP datagram's
+  length, a TCP header shorter than 20 bytes, a UDP length below 8, an IPv6
+  header whose version is not 6.
+
+### Added
+
+- `PacketClass.carried`: the bytes a frame's transport carries (TCP or UDP
+  payload, or the whole ICMP message).
+
+### Fixed
+
+- `exposure()` reads the DNS question of frames given as bytes: an
+  `Allowance(dns_name=...)` used to match only Scapy packets, so a query for
+  an allowed name, given as bytes, was reported as escaped.
+
 ## [3.1.0] - 2026-12-17
 
 ### Security

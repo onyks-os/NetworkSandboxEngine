@@ -249,33 +249,24 @@ def _meets(frame: Any, shape: PacketClass, allowance: Allowance) -> bool:
         return False
     if allowance.dns_name is None:
         return True
-    labels = _dns_query(frame, shape)
+    labels = _dns_query(shape)
     return labels is not None and labels == allowance.dns_name.rstrip(".").lower().split(".")
 
 
-def _dns_query(frame: Any, shape: PacketClass) -> list[str] | None:
+def _dns_query(shape: PacketClass) -> list[str] | None:
     """The labels of the one name a plain DNS query in the frame's own payload asks for.
 
     Read from the wire, not from Scapy's dotted rendering, so a label that holds
     a dot is not taken for two. ``None`` for anything else: another transport, a
     tunnel, more than one question, records that could carry data, trailing bytes.
     """
-    from scapy.layers.inet import TCP, UDP
-
-    if shape.kind not in ("udp", "tcp") or shape.fragment is not None:
+    if shape.kind not in ("udp", "tcp") or shape.fragment is not None or shape.carried is None:
         return None
-    layer = UDP if shape.kind == "udp" else TCP
-    if not hasattr(frame, "haslayer") or not frame.haslayer(layer):
-        return None
-    transport = frame[layer]
-    wire = bytes(transport)
-    if shape.kind == "udp":
-        message = wire[8 : transport.len]
-    else:
-        stream = wire[transport.dataofs * 4 :]
-        if len(stream) < 2 or int.from_bytes(stream[:2], "big") != len(stream) - 2:
+    message = shape.carried
+    if shape.kind == "tcp":
+        if len(message) < 2 or int.from_bytes(message[:2], "big") != len(message) - 2:
             return None
-        message = stream[2:]
+        message = message[2:]
     return _parse_query(message)
 
 

@@ -41,7 +41,7 @@ from nse.core.sniffer import DEFAULT_FILTER
 pytestmark = pytest.mark.asyncio
 
 CRASH = b"\x00crash"
-IGNORED = b"\x00ignored"  # a frame scapy reads as nothing: recv() returns None
+IGNORED = b"\x00ignored"  # a frame scapy hands back as nothing (an outgoing one)
 
 
 class FakeSocket:
@@ -50,13 +50,13 @@ class FakeSocket:
         self.closed = False
         self.recv_gate = recv_gate
 
-    def recv(self) -> Raw | None:
+    def recv_raw(self) -> tuple[type[Raw] | None, bytes | None, float | None]:
         data = self.ins.recv(65535)
         if self.recv_gate is not None:
             self.recv_gate.wait(10)
         if data == CRASH:
             raise OSError(errno.ENETDOWN, "Network is down")
-        return None if data == IGNORED else Raw(data)
+        return (None, None, None) if data == IGNORED else (Raw, data, time.time())
 
     def send(self, payload: bytes) -> None:
         self.peer.send(payload)
@@ -515,12 +515,6 @@ async def test_read_stats_decodes_tpacket_stats() -> None:
         ins = Ins()
 
     assert sniffer._read_stats(Sock()) == (7, 2)
-
-
-async def test_raw_bytes_fall_back_to_serialisation() -> None:
-    packet = Raw(b"abcd")
-    packet.original = None  # e.g. a packet rebuilt by a session
-    assert sniffer._raw_bytes(packet) == b"abcd"
 
 
 async def test_exceptional_socket_condition_terminates_the_backend(backend: Backend) -> None:
@@ -1277,3 +1271,14 @@ async def test_a_clocked_beacon_and_its_follow_up_are_one_sighting(backend: Back
     assert sighting.clock.bracketed
     assert sighting.clock.boottime_before == 2.0
     assert sighting.clock.boottime_after == pytest.approx(2.000001)
+
+
+async def test_every_stop_hands_back_the_same_packets(backend: Backend) -> None:
+    asserter = PCAPAsserter("veth-test")
+    await asserter.start()
+    backend.socket.send(b"\x01" * 20)
+    assert _wait_for(lambda: asserter._loop_thread.observed == 1, 5)  # type: ignore[union-attr]
+    first = await asserter.stop()
+    again = await asserter.stop()
+    assert len(first) == 1
+    assert first[0] is again[0]

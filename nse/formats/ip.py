@@ -14,7 +14,7 @@ import ipaddress
 import itertools
 import struct
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from nse.formats import beacon as _beacon
@@ -86,6 +86,10 @@ class PacketClass:
     #: The protocol a GRE header says it carries.
     gre_protocol: int | None = None
     vlan_ids: tuple[int, ...] = ()
+    #: What the transport carries: a TCP or UDP payload, or a whole ICMP message.
+    #: ``None`` when there is none to read: a non-first fragment, a header length
+    #: below the minimum, or another protocol.
+    carried: bytes | None = field(default=None, repr=False, compare=False)
 
     @property
     def unparsed(self) -> bool:
@@ -328,7 +332,20 @@ def _upper(protocol: int, payload: bytes, base: dict[str, Any]) -> PacketClass:
         base["icmp_type"] = payload[0]
     elif protocol == 47:
         base["gre_protocol"] = struct.unpack("!H", payload[2:4])[0]
-    return PacketClass(kind, **base)
+    return PacketClass(kind, carried=_carried(protocol, payload), **base)
+
+
+def _carried(protocol: int, payload: bytes) -> bytes | None:
+    """The bytes above the transport header, read from its own length fields."""
+    if protocol in (1, 58):
+        return payload
+    if protocol == 6:
+        start = (payload[12] >> 4) * 4
+        return payload[start:] if start >= 20 else None
+    if protocol == 17 and len(payload) >= 8:
+        end = struct.unpack("!H", payload[4:6])[0]
+        return payload[8:end] if end >= 8 else None  # a first fragment holds only a part
+    return None
 
 
 def _address(raw: bytes) -> str:

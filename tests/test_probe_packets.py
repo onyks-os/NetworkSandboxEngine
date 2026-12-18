@@ -282,3 +282,48 @@ def test_nat_icmp_still_tells_requests_from_replies_by_type() -> None:
     reply = IP(src="192.0.2.9", dst="10.0.1.2") / ICMP(type=0) / Raw(probe_packets.marker(probe))
     assert probe_packets.request_packets(result, [request, reply], nat=True) == [request]
     assert probe_packets.reply_packets(result, [request, reply], nat=True) == [reply]
+
+
+def _bare(packet: Any) -> Any:
+    """A frame Scapy still dissects as *packet*, whatever its length fields say."""
+    return Ether(bytes(Ether() / packet))
+
+
+MARKED = Raw(probe_packets.marker(PROBE))
+
+
+@pytest.mark.parametrize(
+    ("kind", "frame"),
+    [
+        # The probe ID only whole past the datagram's own length (link padding).
+        ("icmp", _bare(IP(src="10.0.1.2", dst="192.0.2.1", len=40) / ICMP() / MARKED)),
+        # A TCP header shorter than its 20-byte minimum, from the bound port.
+        ("tcp", _bare(IP(src="10.0.1.2", dst="192.0.2.1") / TCP(sport=40000, dport=53, dataofs=0))),
+        # A UDP length shorter than its own header, from the bound port.
+        ("udp", _bare(IP(src="10.0.1.2", dst="192.0.2.1") / UDP(sport=40000, dport=53, len=2))),
+        # Not IPv6 at all: the version field says 7.
+        (
+            "udp6",
+            _bare(
+                IPv6(version=7, src="fd00::2", dst="2001:db8::1")
+                / UDP(sport=40000, dport=53)
+                / MARKED
+            ),
+        ),
+    ],
+)
+def test_a_frame_the_network_would_not_carry_is_not_the_probe(kind: str, frame: Any) -> None:
+    # Scapy reads each of these anyway; NSE reads them with its own parser and
+    # matches none: the stimulus was not on the wire in a form anything would deliver.
+    fields: dict[str, Any] = {}
+    if kind == "icmp":
+        fields = {"kind": "icmp_echo", "transport": "icmp", "source": None}
+    elif kind == "tcp":
+        fields = {"kind": "tcp_connect", "transport": "tcp"}
+    elif kind == "udp6":
+        fields = {
+            "family": 6,
+            "destination": Endpoint(address="2001:db8::1", port=53),
+            "source": Endpoint(address="fd00::2", port=40000),
+        }
+    assert probe_packets.request_packets(_result(**fields), [frame]) == []
