@@ -301,3 +301,19 @@ def test_an_authentication_header_is_walked() -> None:
         ("authentication",),
         53,
     )
+
+
+def test_a_frame_is_read_with_its_own_link_type() -> None:
+    import pickle
+
+    from nse.classifier import Frame
+
+    ip = bytes(IP(src="10.0.0.1", dst="10.0.0.2") / UDP(sport=1, dport=53) / Raw(b"q"))
+    frame = Frame(ip, time=1.5, index=7, link_type=LINKTYPE_RAW)
+    assert classify(frame).kind == "udp"  # raw IP, not taken for Ethernet
+    assert classify(frame).carried == b"q"
+    unknown = Frame(ip, time=1.5, index=7, link_type=None)
+    assert classify(unknown).unparsed  # a capture that could not tell is never guessed
+    again = pickle.loads(pickle.dumps(frame))
+    assert isinstance(again, Frame)
+    assert (bytes(again), again.time, again.nse_index, again.link_type) == (ip, 1.5, 7, 101)

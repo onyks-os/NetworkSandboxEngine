@@ -312,6 +312,7 @@ class CaptureReport(BaseModel):
         required_bytes: int | None = None,
         expected_beacons: Iterable[Beacon] = (),
         keep: Callable[[Any], bool] | None = None,
+        dissect: bool = True,
     ) -> tuple[CaptureReport, list[Any]]:
         """The report and the packets of a pcap file NSE did not capture.
 
@@ -330,11 +331,19 @@ class CaptureReport(BaseModel):
         the packets kept, not with the file. The report is computed over every
         record whatever *keep* says, except ``packets_stored`` and
         ``bytes_stored``, which count the packets returned.
+
+        With ``dissect=False`` the packets are :class:`~nse.Frame`\\ s: the
+        records' bytes, never dissected by Scapy, which every function that
+        judges captured packets takes in their place.
         """
         from nse.models._pcap_report import report_from_pcap
 
         return report_from_pcap(
-            path, required_bytes=required_bytes, expected_beacons=expected_beacons, keep=keep
+            path,
+            required_bytes=required_bytes,
+            expected_beacons=expected_beacons,
+            keep=keep,
+            dissect=dissect,
         )
 
     def between(

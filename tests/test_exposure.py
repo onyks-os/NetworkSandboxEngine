@@ -17,7 +17,7 @@ from scapy.layers.inet import IP, TCP, UDP, fragment
 from scapy.layers.l2 import ARP, GRE, Ether
 from scapy.packet import Packet, Raw
 
-from nse import Allowance, Beacon, CaptureReport, Exposure, exposure
+from nse import Allowance, Beacon, CaptureReport, Exposure, Frame, exposure
 from nse.formats import beacon as beacon_format
 from nse.formats import pcap
 
@@ -386,3 +386,25 @@ def test_beacon_sightings_are_bounded() -> None:
         assert record_sighting(sightings, frame, 1.0, index)
     assert not record_sighting(sightings, frame, 1.0, MAX_SIGHTINGS)
     assert len(sightings) == MAX_SIGHTINGS
+
+
+def test_frames_never_dissected_are_judged_as_their_packets(tmp_path: Path) -> None:
+    sent = [(10, _udp()), (11, _query("example.org")), (12, _udp(dport=443))]
+    sent += [(13, f) for f in fragment(Ether() / IP(dst="10.0.2.3") / UDP() / Raw(b"x" * 64), 24)]
+    allowances = [RESOLVER, Allowance("updates", dns_name="example.org", port=53)]
+    report, packets = _capture(tmp_path, sent)
+    path = report.artifacts[0]
+    frames_report, frames = CaptureReport.from_pcap(
+        path, expected_beacons=report.beacons_expected, dissect=False
+    )
+    assert all(isinstance(f, Frame) for f in frames)
+    assert [bytes(f) for f in frames] == [bytes(p) for p in packets]
+    assert frames_report == report
+    by_packet = exposure(report, packets, allowances, window=(OPEN, CLOSE))
+    by_frame = exposure(frames_report, frames, allowances, window=(OPEN, CLOSE))
+    assert by_frame.status == by_packet.status
+    assert by_frame.reasons == by_packet.reasons
+    assert [bytes(f) for f in by_frame.escaped] == [bytes(p) for p in by_packet.escaped]
+    assert [(bytes(f), a) for f, a in by_frame.allowed] == [
+        (bytes(p), a) for p, a in by_packet.allowed
+    ]

@@ -125,6 +125,21 @@ read matches no probe.
 `fragments_overlap(classes)` says whether fragments of one datagram cover the
 same bytes.
 
+### Frames without Scapy
+
+`PCAPAsserter.stop_frames()` and `CaptureReport.from_pcap(path, dissect=False)`
+return each frame as an `nse.Frame`: its bytes, with `time`, `nse_index` and
+`link_type`. Scapy never dissects them. `classify()` reads a frame with its own
+link type, and `observe()`, `correlate()`, `exposure()`, `ordering()` and
+`shape_absent()` take frames wherever they take Scapy packets, with the same
+verdicts (a `keep=` callable then receives frames). Use them when the frames come from code you do not trust and you do
+not need Scapy's layers.
+
+```python
+frames = await capture.stop_frames()
+verdict = exposure(await capture.stop_report(), frames, allowances)
+```
+
 ### Unparsed means inconclusive
 
 `classify()` returns `kind="unparsed"` with a `reason` for anything it cannot

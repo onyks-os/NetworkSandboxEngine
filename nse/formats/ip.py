@@ -124,6 +124,47 @@ class PacketClass:
         return " ".join(parts)
 
 
+# ------------------------------------------------------------------ frames
+
+
+class Frame(bytes):
+    """One captured frame: its bytes, with when, where and how it was captured.
+
+    A ``bytes`` object, so whatever reads bytes reads it. ``time`` and
+    ``nse_index`` are what NSE's verdicts read from a captured Scapy packet, so
+    a frame goes wherever one does, undissected; :func:`classify` reads its
+    ``link_type`` (``None`` when the capture could not tell: then unparsed).
+    """
+
+    time: float
+    nse_index: int
+    link_type: int | None
+    sniffed_on: str | None
+
+    def __new__(
+        cls,
+        data: bytes,
+        *,
+        time: float,
+        index: int,
+        link_type: int | None,
+        iface: str | None = None,
+    ) -> Frame:
+        frame = super().__new__(cls, data)
+        frame.time = time
+        frame.nse_index = index
+        frame.link_type = link_type
+        frame.sniffed_on = iface
+        return frame
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return _frame, (bytes(self), self.time, self.nse_index, self.link_type, self.sniffed_on)
+
+
+def _frame(data: bytes, time: float, index: int, link_type: int | None, iface: str | None) -> Frame:
+    return Frame(data, time=time, index=index, link_type=link_type, iface=iface)
+
+
 # ------------------------------------------------------------------ classify
 
 
@@ -131,12 +172,17 @@ def classify(packet: Any, *, link_type: int | None = None) -> PacketClass:
     """Classify one captured frame: a Scapy packet, or its bytes.
 
     *link_type* is the capture's (``CaptureReport.link_type``); by default it
-    comes from a Scapy packet's first layer, and is Ethernet for bytes. Ethernet
+    comes from a :class:`Frame`'s own, from a Scapy packet's first layer, and
+    is Ethernet for other bytes. Ethernet
     (with 802.1Q/802.1ad tags), raw IP and Linux cooked captures are decoded;
     anything else is unparsed.
     """
     if isinstance(packet, (bytes, bytearray, memoryview)):
-        return _classify_bytes(bytes(packet), LINKTYPE_ETHERNET if link_type is None else link_type)
+        if link_type is None:
+            link_type = packet.link_type if isinstance(packet, Frame) else LINKTYPE_ETHERNET
+            if link_type is None:
+                return PacketClass("unparsed", "the capture could not tell its link type")
+        return _classify_bytes(bytes(packet), link_type)
     if link_type is None:
         link_type = _link_type_of(packet)
         if link_type is None:

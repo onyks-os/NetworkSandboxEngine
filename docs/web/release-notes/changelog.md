@@ -24,6 +24,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Added
 
+- `nse.Frame`, `PCAPAsserter.stop_frames()` and
+  `CaptureReport.from_pcap(..., dissect=False)`: captured frames as bytes,
+  with `time`, `nse_index` and `link_type`, never dissected by Scapy. Every
+  function that judges captured packets takes them in their place, and
+  `classify()` reads a frame with its own link type.
 - `PacketClass.carried`: the bytes a frame's transport carries (TCP or UDP
   payload, or the whole ICMP message).
 

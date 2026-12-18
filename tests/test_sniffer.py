@@ -33,6 +33,7 @@ from nse import (
     CaptureReport,
     CaptureStartError,
     CaptureStateError,
+    Frame,
     PCAPAsserter,
 )
 from nse.core import sniffer
@@ -1282,3 +1283,30 @@ async def test_every_stop_hands_back_the_same_packets(backend: Backend) -> None:
     again = await asserter.stop()
     assert len(first) == 1
     assert first[0] is again[0]
+
+
+async def test_stop_frames_hands_back_the_bytes_undissected(backend: Backend) -> None:
+    asserter = PCAPAsserter("veth0")
+    await asserter.start()
+    sent = [b"\x01" * 20, b"\x02" * 30]
+    for data in sent:
+        backend.socket.send(data)
+    assert _wait_for(lambda: asserter._loop_thread.observed == 2, 5)  # type: ignore[union-attr]
+    frames = await asserter.stop_frames()
+    assert all(isinstance(frame, Frame) for frame in frames)
+    assert [bytes(frame) for frame in frames] == sent
+    assert [frame.nse_index for frame in frames] == [0, 1]
+    assert {frame.link_type for frame in frames} == {1}  # from the interface's hardware type
+    assert {frame.sniffed_on for frame in frames} == {"veth0"}
+    assert (await asserter.stop_frames())[0] is frames[0]
+    packets = await asserter.stop()
+    assert [bytes(packet) for packet in packets] == sent
+    assert [packet.time for packet in packets] == [frame.time for frame in frames]
+
+
+async def test_stop_frames_refuses_what_stop_refuses(backend: Backend) -> None:
+    backend.stats = None
+    asserter = PCAPAsserter("veth0")
+    await asserter.start()
+    with pytest.raises(CaptureError, match="cannot show it saw the whole window"):
+        await asserter.stop_frames()
