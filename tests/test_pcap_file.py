@@ -72,6 +72,10 @@ def _record(incl: int, orig: int, data: bytes | None = None, frac: int = 0) -> b
         (_header() + _record(60, 50), "record 1 claims 60 bytes of 50"),
         (_header(snaplen=40) + _record(60, 60), "record 1 claims 60 bytes of 60 (snap length 40)"),
         (_header() + _record(10, 10, frac=1_000_000), "invalid timestamp fraction"),
+        (
+            _header(snaplen=0) + _record(pcap.MAX_SNAPLEN + 1, pcap.MAX_SNAPLEN + 1, b""),
+            f"record 1 claims {pcap.MAX_SNAPLEN + 1} bytes",
+        ),
     ],
 )
 def test_every_structural_damage_is_refused(tmp_path: Path, raw: bytes, error: str) -> None:

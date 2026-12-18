@@ -58,6 +58,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from nse.core import beacons as _beacons
 from nse.core.async_work import finish_work
 from nse.core.utils import enter_netns
+from nse.formats.ip import Frame
 from nse.models.capture_report import (
     MAX_SIGHTINGS,
     PCAP_HEADER_BYTES,
@@ -221,23 +222,17 @@ def _read_stats(sock: Any) -> tuple[int, int]:
     return packets, drops
 
 
-#: One stored frame: the class Scapy would dissect it with, its bytes, its
-#: capture time and its index among the frames observed.
-_Frame = tuple[Any, bytes, float, int]
-
-
-def _dissect(frame: _Frame, iface: str) -> Packet:
-    """*frame* as a Scapy packet, as ``sock.recv()`` would have built it."""
+def _dissect(frame: Frame, layer: Any) -> Packet:
+    """*frame* as a Scapy packet of *layer*, as ``sock.recv()`` would have built it."""
     from scapy.packet import Raw
 
-    cls, raw, when, index = frame
     try:
-        packet: Packet = cls(raw)
+        packet: Packet = layer(bytes(frame))
     except Exception:
-        packet = Raw(raw)  # what Scapy's own recv() falls back to
-    packet.time = when
-    packet.sniffed_on = iface
-    packet.nse_index = index  # the frame's place, as BeaconSighting.index
+        packet = Raw(bytes(frame))  # what Scapy's own recv() falls back to
+    packet.time = frame.time
+    packet.sniffed_on = frame.sniffed_on
+    packet.nse_index = frame.nse_index  # the frame's place, as BeaconSighting.index
     return packet
 
 
@@ -326,7 +321,9 @@ class _CaptureLoop(threading.Thread):
         # the loop has already closed (its number may belong to another file).
         self._fd_lock = threading.Lock()
         self.stop_requested = threading.Event()
-        self.packets: list[_Frame] = []  # bytes only: dissected after the capture
+        self.packets: list[Frame] = []  # bytes only: dissected after the capture
+        self.layer: Any = None  # the Scapy class the socket reads its frames as
+        self.link_type: int | None = None
         self.observed = 0
         self.bytes = 0
         self.stored_bytes = 0
@@ -410,6 +407,8 @@ class _CaptureLoop(threading.Thread):
 
         self.snaplen = int(MTU)  # what the backend asks for on every read
         self.hardware_type = _hardware_type(sock)
+        if self.hardware_type is not None:
+            self.link_type = _ARPHRD_TO_LINKTYPE.get(self.hardware_type)
 
     def close_pipe(self) -> None:
         with self._fd_lock:
@@ -423,7 +422,7 @@ class _CaptureLoop(threading.Thread):
         if name not in self.limits_reached:
             self.limits_reached.append(name)
 
-    def _store(self, frame: _Frame, size: int) -> None:
+    def _store(self, frame: Frame, size: int) -> None:
         if not self.storing:
             return
         limits = self.limits
@@ -497,7 +496,9 @@ class _CaptureLoop(threading.Thread):
             if not record_sighting(self.beacons, beacon, when, index):
                 self.beacons_over += 1
         else:
-            self._store((cls, raw, when, index), len(raw))
+            self.layer = cls
+            frame = Frame(raw, time=when, index=index, link_type=self.link_type, iface=self.iface)
+            self._store(frame, len(raw))
         self._write(when, raw)
         limit = self.limits.max_packets
         if limit is not None and self.observed >= limit:
@@ -766,6 +767,23 @@ class PCAPAsserter:
         only the declared sample: assert on the report and its counters, not
         on the list.
         """
+        await self._vouched(timeout)
+        return self._stored()
+
+    async def stop_frames(self, timeout: float = DEFAULT_STOP_TIMEOUT) -> list[Frame]:
+        """Like :meth:`stop`, with the same checks and errors, but the frames as captured.
+
+        Each is a :class:`~nse.Frame`: the bytes, with ``time``, ``nse_index``
+        and ``link_type``, never dissected by Scapy. Every function that judges
+        captured packets takes them in their place.
+        """
+        await self._vouched(timeout)
+        thread = self._loop_thread
+        assert thread is not None
+        return list(thread.packets)
+
+    async def _vouched(self, timeout: float) -> CaptureReport:
+        """The report, once it shows the capture saw the whole window; else CaptureError."""
         report = await self.stop_report(timeout)
         if not report.instrument_healthy:
             raise CaptureError(
@@ -799,7 +817,7 @@ class PCAPAsserter:
                 report.output_mode,
                 report.limits_reached,
             )
-        return self._stored()
+        return report
 
     def _stored(self) -> list[Packet]:
         """The packets kept so far, whatever the report says about the window."""
@@ -807,7 +825,7 @@ class PCAPAsserter:
         assert thread is not None
         # Dissect each frame once: every call hands back the same packet objects.
         for frame in thread.packets[len(self._dissected) :]:
-            self._dissected.append(_dissect(frame, self.iface))
+            self._dissected.append(_dissect(frame, thread.layer))
         return list(self._dissected)
 
     async def stop_report(self, timeout: float = DEFAULT_STOP_TIMEOUT) -> CaptureReport:
@@ -918,11 +936,7 @@ class PCAPAsserter:
             kernel_drops=kernel[1] if kernel else None,
             stats_unavailable_reason=None if kernel else reason,
             hardware_type=thread.hardware_type,
-            link_type=(
-                None
-                if thread.hardware_type is None
-                else _ARPHRD_TO_LINKTYPE.get(thread.hardware_type)
-            ),
+            link_type=thread.link_type,
             snaplen=thread.snaplen,
             required_bytes=self.required_bytes,
             packets_truncated=thread.truncated,

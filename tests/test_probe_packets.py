@@ -327,3 +327,18 @@ def test_a_frame_the_network_would_not_carry_is_not_the_probe(kind: str, frame: 
             "source": Endpoint(address="fd00::2", port=40000),
         }
     assert probe_packets.request_packets(_result(**fields), [frame]) == []
+
+
+def test_a_frame_is_matched_as_its_packet() -> None:
+    from nse import Frame
+
+    result = _result()
+    out = _frame(IP(src="10.0.1.2", dst="192.0.2.1") / UDP(sport=40000, dport=53) / MARKED)
+    back = _frame(IP(src="192.0.2.1", dst="10.0.1.2") / UDP(sport=53, dport=40000) / Raw(b"x"))
+    frames = [
+        Frame(bytes(p), time=float(i), index=i, link_type=1) for i, p in enumerate([out, back])
+    ]
+    assert probe_packets.request_packets(result, frames) == [frames[0]]
+    assert probe_packets.reply_packets(result, frames) == [frames[1]]
+    index = probe_packets.RequestIndex(result, frames)
+    assert index.requests(result) == [frames[0]]

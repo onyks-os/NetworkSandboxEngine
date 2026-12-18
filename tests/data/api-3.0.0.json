@@ -139,6 +139,7 @@
     "beacons_expected",
     "beacons_missing",
     "beacons_seen",
+    "beacons_unexpected",
     "bytes_observed",
     "bytes_stored",
     "bytes_written",
@@ -234,6 +235,11 @@
        "default": true,
        "kind": "keyword",
        "name": "keep"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "dissect"
       }
      ],
      "returns": "tuple[CaptureReport, list[Any]]"
@@ -680,6 +686,19 @@
    ],
    "bases": [
     "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
+  "Frame": {
+   "attributes": [
+    "link_type",
+    "nse_index",
+    "sniffed_on",
+    "time"
+   ],
+   "bases": [
+    "bytes"
    ],
    "kind": "class",
    "methods": {}
@@ -1704,6 +1723,23 @@
      ],
      "returns": "list[Packet]"
     },
+    "stop_frames": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "positional",
+       "name": "timeout"
+      }
+     ],
+     "returns": "list[Frame]"
+    },
     "stop_report": {
      "async": true,
      "kind": "function",
@@ -1725,6 +1761,7 @@
   },
   "PacketClass": {
    "attributes": [
+    "carried",
     "destination",
     "destination_port",
     "extension_headers",
@@ -2981,6 +3018,7 @@
   "TraceHarvester": {
    "attributes": [
     "error",
+    "lost_event_notices",
     "matched_trace_ids",
     "seen_trace_ids",
     "state",
@@ -3760,6 +3798,19 @@
   "Fragment": {
    "kind": "value"
   },
+  "Frame": {
+   "attributes": [
+    "link_type",
+    "nse_index",
+    "sniffed_on",
+    "time"
+   ],
+   "bases": [
+    "bytes"
+   ],
+   "kind": "class",
+   "methods": {}
+  },
   "LINKTYPE_ETHERNET": {
    "kind": "reexport",
    "target": "nse.formats.ip.LINKTYPE_ETHERNET"
@@ -3786,6 +3837,7 @@
   },
   "PacketClass": {
    "attributes": [
+    "carried",
     "destination",
     "destination_port",
     "extension_headers",
@@ -4340,6 +4392,9 @@
  },
  "nse.formats.pcap": {
   "FILE_HEADER": {
+   "kind": "value"
+  },
+  "MAX_SNAPLEN": {
    "kind": "value"
   },
   "PcapContents": {
@@ -6014,6 +6069,11 @@
        "default": false,
        "kind": "positional",
        "name": "target"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "max_bytes"
       }
      ],
      "returns": "None"

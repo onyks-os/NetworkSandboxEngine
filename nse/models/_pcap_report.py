@@ -21,6 +21,7 @@ from typing import Any
 
 from nse.formats import beacon as beacon_format
 from nse.formats import pcap
+from nse.formats.ip import Frame
 from nse.models.capture_report import (
     MAX_SIGHTINGS,
     Beacon,
@@ -62,10 +63,11 @@ def report_from_pcap(
     required_bytes: int | None = None,
     expected_beacons: Iterable[Beacon] = (),
     keep: Callable[[Any], bool] | None = None,
+    dissect: bool = True,
 ) -> tuple[CaptureReport, list[Any]]:
     scan = pcap.PcapScan(path)
     contents = scan.contents
-    decode = _decoder(contents.link_type)
+    decode = _decoder(contents.link_type) if dissect else None
     decode_errors: list[str] = []
     ethernet = contents.link_type == _LINKTYPE_ETHERNET
 
@@ -86,17 +88,22 @@ def report_from_pcap(
                 if not record_sighting(sightings, frame, record.timestamp, position):
                     beacons_over += 1
                 continue
-            if decode is None:
-                continue
-            try:
-                packet = decode(record.data)
-            except Exception as exc:
-                decode_errors.append(
-                    f"{contents.path}: record {record.index} cannot be decoded ({exc!r})"
+            if not dissect:
+                packet: Any = Frame(
+                    record.data, time=record.timestamp, index=position, link_type=contents.link_type
                 )
+            elif decode is None:
                 continue
-            packet.time = record.timestamp
-            packet.nse_index = position
+            else:
+                try:
+                    packet = decode(record.data)
+                except Exception as exc:
+                    decode_errors.append(
+                        f"{contents.path}: record {record.index} cannot be decoded ({exc!r})"
+                    )
+                    continue
+                packet.time = record.timestamp
+                packet.nse_index = position
             if keep is not None and not keep(packet):
                 continue
             packets.append(packet)
@@ -104,7 +111,7 @@ def report_from_pcap(
 
     # The structural error is known only once the scan has ended.
     errors = [contents.error] if contents.error else []
-    if contents.link_type is not None and decode is None:
+    if dissect and contents.link_type is not None and decode is None:
         errors.append(f"{contents.path}: link type {contents.link_type} cannot be decoded")
     errors += decode_errors
     if beacons_over:

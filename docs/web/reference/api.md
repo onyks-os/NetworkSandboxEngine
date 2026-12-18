@@ -254,6 +254,8 @@ so anything it excludes never reaches userspace.
 
 `stop_report()` returns the `CaptureReport` documented below; `stop()` keeps
 returning `list[Packet]` and raises `CaptureError` for an unhealthy capture.
+`stop_frames()` makes the same checks and returns the frames as captured
+(`nse.Frame`), never dissected by Scapy.
 
 `netns=` captures on an interface in another network namespace; only the
 capture thread enters it.
