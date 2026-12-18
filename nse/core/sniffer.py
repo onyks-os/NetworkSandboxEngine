@@ -221,12 +221,24 @@ def _read_stats(sock: Any) -> tuple[int, int]:
     return packets, drops
 
 
-def _raw_bytes(packet: Any) -> bytes:
-    """The bytes as received; re-serialised only when the original is not kept."""
-    original = getattr(packet, "original", None)
-    if isinstance(original, (bytes, bytearray)):
-        return bytes(original)
-    return bytes(packet)
+#: One stored frame: the class Scapy would dissect it with, its bytes, its
+#: capture time and its index among the frames observed.
+_Frame = tuple[Any, bytes, float, int]
+
+
+def _dissect(frame: _Frame, iface: str) -> Packet:
+    """*frame* as a Scapy packet, as ``sock.recv()`` would have built it."""
+    from scapy.packet import Raw
+
+    cls, raw, when, index = frame
+    try:
+        packet: Packet = cls(raw)
+    except Exception:
+        packet = Raw(raw)  # what Scapy's own recv() falls back to
+    packet.time = when
+    packet.sniffed_on = iface
+    packet.nse_index = index  # the frame's place, as BeaconSighting.index
+    return packet
 
 
 def _hardware_type(sock: Any) -> int | None:
@@ -314,7 +326,7 @@ class _CaptureLoop(threading.Thread):
         # the loop has already closed (its number may belong to another file).
         self._fd_lock = threading.Lock()
         self.stop_requested = threading.Event()
-        self.packets: list[Packet] = []
+        self.packets: list[_Frame] = []  # bytes only: dissected after the capture
         self.observed = 0
         self.bytes = 0
         self.stored_bytes = 0
@@ -411,7 +423,7 @@ class _CaptureLoop(threading.Thread):
         if name not in self.limits_reached:
             self.limits_reached.append(name)
 
-    def _store(self, packet: Packet, size: int) -> None:
+    def _store(self, frame: _Frame, size: int) -> None:
         if not self.storing:
             return
         limits = self.limits
@@ -425,10 +437,10 @@ class _CaptureLoop(threading.Thread):
             self.storing = False
             self._reach("max_stored_bytes")
         else:
-            self.packets.append(packet)
+            self.packets.append(frame)
             self.stored_bytes += size
 
-    def _write(self, packet: Packet, raw: bytes) -> None:
+    def _write(self, when: float, raw: bytes) -> None:
         writer = self.writer
         if writer is None or not self.writing:
             return
@@ -438,7 +450,7 @@ class _CaptureLoop(threading.Thread):
             self._reach("max_file_bytes")
             return
         try:
-            writer.write(float(packet.time), raw)
+            writer.write(when, raw)
         except Exception as exc:
             self.writing = False
             self.writer_failed = True
@@ -470,23 +482,23 @@ class _CaptureLoop(threading.Thread):
 
     def _read_one(self, sock: Any) -> bool:
         """Read one packet; ``False`` once max_packets is reached."""
-        packet = sock.recv()
-        if packet is None:
+        # Bytes only: no Scapy dissection of sandbox traffic in this thread.
+        cls, raw, ts = sock.recv_raw()
+        if not raw or cls is None:
             return True
-        packet.sniffed_on = self.iface
-        raw = _raw_bytes(packet)
+        when = float(ts) if ts else time.time()
         self.observed += 1
-        packet.nse_index = self.observed - 1  # the frame's place, as BeaconSighting.index
+        index = self.observed - 1
         self.bytes += len(raw)
         if self.snaplen is not None and len(raw) >= self.snaplen:
             self.truncated += 1
         beacon = _beacons.decode(raw)
         if beacon is not None:  # recorded, written, never in the packet list
-            if not record_sighting(self.beacons, beacon, float(packet.time), self.observed - 1):
+            if not record_sighting(self.beacons, beacon, when, index):
                 self.beacons_over += 1
         else:
-            self._store(packet, len(raw))
-        self._write(packet, raw)
+            self._store((cls, raw, when, index), len(raw))
+        self._write(when, raw)
         limit = self.limits.max_packets
         if limit is not None and self.observed >= limit:
             self._reach("max_packets")
@@ -626,6 +638,7 @@ class PCAPAsserter:
         self._start_failure: StartFailure | None = None
         self._final: asyncio.Future[CaptureReport] | None = None
         self._report: CaptureReport | None = None
+        self._dissected: list[Packet] = []  # the stored frames as packets, built on demand
         self._settled = asyncio.Event()  # set once start() has succeeded or failed
 
     # ------------------------------------------------------------------ start
@@ -790,8 +803,12 @@ class PCAPAsserter:
 
     def _stored(self) -> list[Packet]:
         """The packets kept so far, whatever the report says about the window."""
-        assert self._loop_thread is not None
-        return list(self._loop_thread.packets)
+        thread = self._loop_thread
+        assert thread is not None
+        # Dissect each frame once: every call hands back the same packet objects.
+        for frame in thread.packets[len(self._dissected) :]:
+            self._dissected.append(_dissect(frame, self.iface))
+        return list(self._dissected)
 
     async def stop_report(self, timeout: float = DEFAULT_STOP_TIMEOUT) -> CaptureReport:
         """Stop the capture (once) and return its :class:`CaptureReport`.

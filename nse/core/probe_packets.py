@@ -248,61 +248,36 @@ def quic_initial(probe_id: str) -> bytes:
 # --------------------------------------------------------------------------- captures
 
 
-def _layers(packet: Any) -> tuple[Any, Any] | None:
-    """(network layer, layer above it) of a captured packet, or None."""
-    from scapy.layers.inet import IP
-    from scapy.layers.inet6 import (
-        IPv6,
-        IPv6ExtHdrDestOpt,
-        IPv6ExtHdrFragment,
-        IPv6ExtHdrHopByHop,
-        IPv6ExtHdrRouting,
-    )
+def _shape(packet: Any) -> ip_format.PacketClass | None:
+    """What *packet* is, read from its bytes by :mod:`nse.formats.ip`; None if not IP.
 
-    extensions = (IPv6ExtHdrHopByHop, IPv6ExtHdrDestOpt, IPv6ExtHdrRouting, IPv6ExtHdrFragment)
-    for network in (IP, IPv6):
-        if packet.haslayer(network):
-            layer = packet.getlayer(network)
-            upper = layer.payload
-            # The transport header comes after IPv6's extension headers (#91); a
-            # non-first fragment holds data after them, which matches nothing.
-            while isinstance(upper, extensions):
-                upper = upper.payload
-            return layer, upper
-    return None
+    Scapy's dissection is never consulted: a frame from the sandbox is read by
+    the one parser NSE fuzzes, and a frame it cannot read matches nothing.
+    """
+    shape = ip_format.classify(packet)
+    return shape if shape.is_ip and shape.carried is not None else None
 
 
-def _transport_matches(result: StimulusResult, upper: Any) -> bool:
-    from scapy.layers.inet import ICMP, TCP, UDP
-
-    name = {"udp": UDP, "tcp": TCP}.get(result.transport)
-    if name is not None:
-        return isinstance(upper, name)
-    if result.family == 4:
-        return isinstance(upper, ICMP)
-    return bool(upper.name.startswith("ICMPv6"))
+def _transport_matches(result: StimulusResult, shape: ip_format.PacketClass) -> bool:
+    if result.transport in ("udp", "tcp"):
+        return shape.kind == result.transport
+    return shape.kind == ("icmp" if result.family == 4 else "icmpv6")
 
 
-def _carried_probe(result: StimulusResult, upper: Any) -> str | None:
-    # Scapy keeps an ICMPv6 echo's data in a field, not a payload layer, so for
-    # ICMP the whole message is searched (the type is checked by the caller).
-    data = bytes(upper) if result.transport == "icmp" else bytes(upper.payload)
-    return extract_probe_id(data)
+def _carried_probe(shape: ip_format.PacketClass) -> str | None:
+    # For ICMP the whole message is searched (the type is checked by the caller).
+    return None if shape.carried is None else extract_probe_id(shape.carried)
 
 
-def _carries_probe(result: StimulusResult, upper: Any) -> bool:
-    return _carried_probe(result, upper) == result.probe_id
-
-
-def _is_probes(result: StimulusResult, upper: Any, port: int) -> bool:
-    """*upper* is *result*'s: it carries its probe ID, or it carries none and
+def _is_probes(result: StimulusResult, shape: ip_format.PacketClass, port: int | None) -> bool:
+    """*shape* is *result*'s: it carries its probe ID, or it carries none and
     *port* (the packet's port on the probe's side) is the one the probe bound.
 
     A packet that carries another probe's ID is never matched by its port: an
     ephemeral port is reused, by a later probe or by an earlier stream in the
     same capture.
     """
-    carried = _carried_probe(result, upper)
+    carried = _carried_probe(shape)
     if carried is not None:
         return carried == result.probe_id
     return result.source is not None and port == result.source.port
@@ -328,28 +303,25 @@ def request_packets(
         return [p for p in shape_packets(result, packets) if not _toward_source(result, p)]
     found = []
     for packet in packets:
-        layers = _layers(packet)
-        if layers is None:
+        shape = _shape(packet)
+        if shape is None or not _transport_matches(result, shape):
             continue
-        network, upper = layers
-        if not _transport_matches(result, upper):
-            continue
-        if not nat and network.dst != result.destination.address:
+        if not nat and shape.destination != result.destination.address:
             continue
         if result.transport == "icmp":
-            if upper.type in (8, 128) and _carries_probe(result, upper):
+            if shape.icmp_type in (8, 128) and _carried_probe(shape) == result.probe_id:
                 found.append(packet)
             continue
         if nat:
             # Any destination, so the direction comes from the probe's own end:
             # an echoed reply carries the same probe ID.
             if result.source is not None and not _from_endpoint(
-                network.src, upper.sport, result.source
+                shape.source, shape.source_port, result.source
             ):
                 continue
-        elif upper.dport != result.destination.port:
+        elif shape.destination_port != result.destination.port:
             continue
-        if _is_probes(result, upper, upper.sport):
+        if _is_probes(result, shape, shape.source_port):
             found.append(packet)
     return found
 
@@ -381,7 +353,7 @@ def _toward_source(result: StimulusResult, packet: Any) -> bool:
     return ip_format.classify(packet).destination == result.source.address
 
 
-def _from_endpoint(address: str, port: int, endpoint: Endpoint) -> bool:
+def _from_endpoint(address: str | None, port: int | None, endpoint: Endpoint) -> bool:
     """*address*:*port* is *endpoint*, an unspecified address matching any."""
     if port != endpoint.port:
         return False
@@ -404,20 +376,18 @@ class RequestIndex:
         self.by_probe: dict[str, list[Any]] = {}
         self.by_port: dict[int, list[Any]] = {}
         for packet in packets:
-            layers = _layers(packet)
-            if layers is None:
+            shape = _shape(packet)
+            if shape is None:
                 continue
-            network, upper = layers
-            if not nat and network.dst != template.destination.address:
+            if not nat and shape.destination != template.destination.address:
                 continue
-            if not _transport_matches(template, upper):
+            if not _transport_matches(template, shape):
                 continue
-            data = bytes(upper) if template.transport == "icmp" else bytes(upper.payload)
-            probe_id = extract_probe_id(data)
+            probe_id = _carried_probe(shape)
             if probe_id is not None:
                 self.by_probe.setdefault(probe_id, []).append(packet)
-            if template.transport != "icmp":
-                self.by_port.setdefault(int(upper.sport), []).append(packet)
+            if template.transport != "icmp" and shape.source_port is not None:
+                self.by_port.setdefault(shape.source_port, []).append(packet)
 
     def probe_ids(self, prefix: str) -> list[str]:
         """The probe IDs starting with *prefix* (a stream's ID) that indexed packets carry."""
@@ -448,26 +418,23 @@ def reply_packets(
         return [p for p in shape_packets(result, packets) if _toward_source(result, p)]
     found = []
     for packet in packets:
-        layers = _layers(packet)
-        if layers is None:
+        shape = _shape(packet)
+        if shape is None or not _transport_matches(result, shape):
             continue
-        network, upper = layers
-        if not _transport_matches(result, upper):
-            continue
-        if not nat and network.src != result.destination.address:
+        if not nat and shape.source != result.destination.address:
             continue
         if result.transport == "icmp":
-            if upper.type in (0, 129) and _carries_probe(result, upper):
+            if shape.icmp_type in (0, 129) and _carried_probe(shape) == result.probe_id:
                 found.append(packet)
             continue
         if nat:
             # Any source answered, so the reply must be addressed to the probe.
             if result.source is not None and not _from_endpoint(
-                network.dst, upper.dport, result.source
+                shape.destination, shape.destination_port, result.source
             ):
                 continue
-        elif upper.sport != result.destination.port:
+        elif shape.source_port != result.destination.port:
             continue
-        if _is_probes(result, upper, upper.dport):
+        if _is_probes(result, shape, shape.destination_port):
             found.append(packet)
     return found

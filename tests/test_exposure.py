@@ -139,6 +139,19 @@ def test_a_dns_name_matches_the_question_ignoring_case_and_the_dot(
     assert (verdict.status == "pass") is allowed, verdict.describe()
 
 
+@pytest.mark.parametrize(
+    ("asked", "allowed"),
+    [("example.org", True), ("leak.example", False)],
+)
+def test_a_dns_name_is_read_from_frames_given_as_bytes(
+    tmp_path: Path, asked: str, allowed: bool
+) -> None:
+    report, packets = _capture(tmp_path, [(10, _query(asked))])
+    frames = [bytes(packet) for packet in packets]
+    verdict = exposure(report, frames, [Allowance("updates", dns_name="example.org", port=53)])
+    assert (verdict.status == "pass") is allowed, verdict.describe()
+
+
 def test_a_dns_name_never_matches_a_frame_that_is_not_dns(tmp_path: Path) -> None:
     verdict = _judge(tmp_path, [(10, _udp())], [Allowance("updates", dns_name="example.org")])
     assert verdict.status == "fail"

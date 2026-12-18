@@ -115,10 +115,13 @@ It returns a `PacketClass`:
 | `source_port`, `destination_port` | For TCP, UDP and SCTP, unless the packet is a non-first fragment |
 | `tcp_flags`, `icmp_type`, `gre_protocol` | Where the packet holds them |
 | `vlan_ids` | 802.1Q and 802.1ad tags it read through |
+| `carried` | What the transport carries: the TCP or UDP payload, or the whole ICMP message, cut where the packet's own length fields end it. `None` for a non-first fragment, a header length below its minimum, or another protocol |
 
 A non-first fragment has `kind` set to its protocol, but no ports and no
 flags, because its bytes are data. Scapy's dissection decodes them as a
-header; `classify()` reads the bytes itself and does not.
+header; `classify()` reads the bytes itself and does not. NSE finds its own
+probes and reads DNS questions with this reader as well, so a frame it cannot
+read matches no probe.
 `fragments_overlap(classes)` says whether fragments of one datagram cover the
 same bytes.
 
