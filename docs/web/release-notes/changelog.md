@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
-## [Unreleased]
+## [3.2.0] - 2026-12-19
 
 ### Security
 
@@ -52,7 +52,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 - A verdict-cost benchmark (`benchmarks/verdict_cost.py`, in the
   benchmarks page): reading 50,000 frames as NSE frames instead of Scapy
   packets takes about 40 times less time and 6 times less memory, and the
-  verdict functions run 1.5 to 1.8 times faster on them.
+  verdict functions run 1.6 to 1.8 times faster on them.
 - Detection and capture-load benchmarks (`benchmarks/detection.py`,
   `benchmarks/capture_load.py`, root only, in the benchmarks page). Over 15
   leak shapes, 20 windows each: every leak found on its own packets, every
