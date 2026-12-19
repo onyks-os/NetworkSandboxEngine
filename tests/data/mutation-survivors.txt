@@ -301,6 +301,7 @@ nse.core.sniffer.xǁ_CaptureLoopǁ_close_writer :: self.writer = None => self.wr
 nse.core.sniffer.xǁ_CaptureLoopǁ_close_writer :: self.written_bytes = writer.bytes => self.written_bytes = None
 nse.core.sniffer.xǁ_CaptureLoopǁ_describe_link :: self.hardware_type = _hardware_type(sock) => self.hardware_type = _hardware_type(None)
 nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: break => return
+nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: break => return
 nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: def _finish(self, sock: Any, drain_budget: float = 1.0) -> None: => def _finish(self, sock: Any, drain_budget: float = 2.0) -> None:
 nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: if time.monotonic() >= deadline: => if time.monotonic() > deadline:
 nse.core.sniffer.xǁ_CaptureLoopǁ_finish :: self.kernel = _read_stats(sock) => self.kernel = _read_stats(None)
@@ -322,6 +323,7 @@ nse.core.sniffer.xǁ_CaptureLoopǁ_read_one :: self.beacons_over += 1 => self.be
 nse.core.sniffer.xǁ_CaptureLoopǁ_read_one :: self.beacons_over += 1 => self.beacons_over = 1
 nse.core.sniffer.xǁ_CaptureLoopǁ_read_one :: self.truncated += 1 => self.truncated = 1
 nse.core.sniffer.xǁ_CaptureLoopǁ_store :: and self.stored_bytes + size > limits.max_stored_bytes => and self.stored_bytes + size >= limits.max_stored_bytes
+nse.core.sniffer.xǁ_CaptureLoopǁ_store :: self.storing = False => self.storing = None
 nse.core.sniffer.xǁ_CaptureLoopǁ_store :: self.storing = False => self.storing = None
 nse.core.sniffer.xǁ_CaptureLoopǁ_store :: self.storing = False => self.storing = True
 nse.core.sniffer.xǁ_CaptureLoopǁ_write :: if limit is not None and writer.bytes + PCAP_RECORD_HEADER_BYTES + len(raw) > limit: => if limit is not None and writer.bytes + PCAP_RECORD_HEADER_BYTES + len(raw) >= limit:
