@@ -14,16 +14,20 @@ number, so moving code does not invalidate the review; changing a reviewed line
 does. Entries no longer surviving are reported, not failed: a flaky test can
 kill a mutant in one run and miss it in the next.
 
-    python scripts/mutation_gate.py WORKDIR [--report FILE] [--update]
+    python scripts/mutation_gate.py WORKDIR [--module PATH ...] [--report FILE] [--update]
+    python scripts/mutation_gate.py --list
 
-WORKDIR is created and may be deleted afterwards. --update adds the current
-survivors to the list: run it only after reading the new ones.
+WORKDIR is created and may be deleted afterwards. --module limits the run, and
+the comparison with the list, to those modules (CI runs one job per module).
+--update adds the current survivors to the list: run it only after reading the
+new ones. --list prints the modules as JSON.
 """
 
 from __future__ import annotations
 
 import argparse
 import collections
+import json
 import re
 import subprocess
 import sys
@@ -42,9 +46,9 @@ MODULES = (
     "nse/receivers.py",
     "nse/streams.py",
 )
-CONFIG = f"""
+CONFIG = """
 [tool.mutmut]
-source_paths = {list(MODULES)!r}
+source_paths = {modules!r}
 pytest_add_cli_args_test_selection = ["tests/"]
 # test_complexity measures the source, which mutmut rewrites into trampolines.
 pytest_add_cli_args = ["-q", "-p", "no:cacheprovider", "--ignore=tests/test_complexity.py"]
@@ -95,12 +99,26 @@ def reviewed() -> collections.Counter[str]:
     return collections.Counter(line for line in lines if line and not line.startswith("#"))
 
 
+def of_modules(entries: collections.Counter[str], modules: list[str]) -> collections.Counter[str]:
+    """The entries of functions in *modules* (``nse/core/sniffer.py`` -> ``nse.core.sniffer.``)."""
+    prefixes = tuple(m.removesuffix(".py").replace("/", ".") + "." for m in modules)
+    return collections.Counter({k: n for k, n in entries.items() if k.startswith(prefixes)})
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("work", type=Path)
+    parser.add_argument("work", type=Path, nargs="?")
+    parser.add_argument("--module", action="append", choices=MODULES, dest="modules")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--update", action="store_true")
+    parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
+    if args.list:
+        print(json.dumps(list(MODULES)))
+        return 0
+    if args.work is None:
+        parser.error("WORKDIR is required")
+    modules = args.modules or list(MODULES)
 
     args.work.mkdir(parents=True)
     tracked = subprocess.run(
@@ -114,7 +132,7 @@ def main() -> int:
     with (args.work / "pyproject.toml").open("a") as config:
         # The suite reads the repository (Makefile, workflows, docs): copy all of it.
         top = sorted({p.decode().split("/")[0] for p in tracked if p})
-        config.write(f"{CONFIG}also_copy = {top!r}\n")
+        config.write(f"{CONFIG.format(modules=modules)}also_copy = {top!r}\n")
     run = subprocess.run(["mutmut", "run"], cwd=args.work, capture_output=True, text=True)
     summary = run.stdout.replace("\r", "\n").strip().splitlines()[-2:]
     if run.returncode:
@@ -123,9 +141,9 @@ def main() -> int:
 
     found = survivors(args.work)
     current = collections.Counter({k: len(v) for k, v in found.items()})
-    known = reviewed()
+    known = of_modules(reviewed(), modules)
     if args.update:
-        merged = known | current
+        merged = reviewed() | current
         REVIEWED.write_text(HEADER + "".join(f"{k}\n" for k in sorted(merged.elements())))
         print(f"{sum(merged.values())} survivors in {REVIEWED.relative_to(ROOT)}")
         return 0
@@ -133,7 +151,7 @@ def main() -> int:
     new = current - known
     gone = known - current
     lines = [
-        f"mutmut on {len(MODULES)} verdict-path modules: {' '.join(summary)}",
+        f"mutmut on {', '.join(modules)}: {' '.join(summary)}",
         f"{sum(current.values())} survivors, {sum(new.values())} not reviewed, "
         f"{sum(gone.values())} reviewed ones no longer survive.",
     ]
