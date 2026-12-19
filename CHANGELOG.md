@@ -30,6 +30,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Added
 
+- `Allowance(endpoints=...)`: (address, port) pairs looked up in a set, any
+  one of which a frame may go to. The relays of a Tor consensus (about 9,000)
+  are one allowance, judged against 100,000 frames in under a second, and
+  reported unused only when none of them was used (#127).
 - `nse.Frame`, `PCAPAsserter.stop_frames()` and
   `CaptureReport.from_pcap(..., dissect=False)`: captured frames as bytes,
   with `time`, `nse_index` and `link_type`, never dissected by Scapy. Every
@@ -53,6 +57,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 - A receiver on port 0 with two transports (`receivers.dns(host, 0)`) could
   fail to start with "Address already in use": UDP picked a free port and TCP
   took the same number, which another socket could hold. It now picks again.
+- `exposure()` with many allowances: each allowance's network is parsed once
+  instead of for every frame, and allowances without a window share one set
+  of the frames instead of building one each (8,000 allowances, 1,000 frames:
+  14.4 s before, 5.6 s now).
 - `exposure()` reads the DNS question of frames given as bytes: an
   `Allowance(dns_name=...)` used to match only Scapy packets, so a query for
   an allowed name, given as bytes, was reported as escaped.

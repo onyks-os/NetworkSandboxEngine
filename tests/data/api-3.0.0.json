@@ -4,6 +4,7 @@
    "attributes": [
     "destination",
     "dns_name",
+    "endpoints",
     "port",
     "protocol",
     "reason",
