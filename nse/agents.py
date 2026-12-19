@@ -11,6 +11,7 @@ argument::
 
     python3 -I -S beacon-agent.py '{"iface": "eth0", "label": "phase-1"}'
     python3 -I -S stimulus-agent.py "$(plan from StimulusStream.agent_plan())"
+    python3 -I -S shape-agent.py "$(json.dumps(stimulus.plan(probe_id)))"
 
 Both are standard-library Python, as NSE runs them itself.
 """
@@ -24,13 +25,21 @@ from nse import _agents
 
 __all__ = ["write_agents"]
 
-_FILES = {"stimulus": "stimulus-agent.py", "beacon": "beacon-agent.py"}
+_FILES = {
+    "stimulus": "stimulus-agent.py",
+    "shape": "shape-agent.py",
+    "beacon": "beacon-agent.py",
+}
 
 
 def write_agents(directory: str | os.PathLike[str]) -> dict[str, Path]:
-    """Write ``stimulus-agent.py`` and ``beacon-agent.py`` into *directory*; return their paths.
+    """Write ``stimulus-agent.py``, ``shape-agent.py`` and ``beacon-agent.py`` into
+    *directory*; return their paths.
 
-    The keys are ``"stimulus"`` and ``"beacon"``. Existing files are replaced.
+    The keys are ``"stimulus"``, ``"shape"`` and ``"beacon"``. The shape agent runs
+    the stimuli with a shape (fragments, extension headers, TCP flags, SCTP, GRE,
+    another IP protocol) with the plan of ``Stimulus.plan(probe_id)``. Existing
+    files are replaced.
     """
     written = {}
     for name, filename in _FILES.items():

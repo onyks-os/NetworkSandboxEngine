@@ -409,6 +409,7 @@ def test_the_agents_run_from_the_files_write_agents_writes(tmp_path: Path) -> No
     paths = write_agents(tmp_path)
     assert paths == {
         "stimulus": tmp_path / "stimulus-agent.py",
+        "shape": tmp_path / "shape-agent.py",
         "beacon": tmp_path / "beacon-agent.py",
     }
     for name, path in paths.items():

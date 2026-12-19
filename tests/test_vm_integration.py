@@ -8,6 +8,7 @@ the expensive part. NSE_VM_REQUIRE=1 (CI) turns a skip into a failure.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import struct
 import time
@@ -16,8 +17,9 @@ from typing import Any
 
 import pytest
 
-from nse import vm
+from nse import stimuli, vm
 from nse.models.clock import ClockMap
+from nse.models.process import ProcessIdentity
 
 IMAGE = os.environ.get("NSE_VM_IMAGE")
 CHECKSUMS = os.environ.get("NSE_VM_CHECKSUMS")
@@ -51,6 +53,12 @@ def _udp_to_gateway(packets: list[Any]) -> int:
         and bytes(p)[30:34] == bytes([10, 0, 2, 2])
         and struct.unpack("!H", bytes(p)[36:38])[0] == 9
     )
+
+
+def vm_identity(m: vm.Machine) -> ProcessIdentity:
+    """The guest's nobody, with no capabilities."""
+    uid, gid = (int(v) for v in m.succeed("id -u nobody; id -g nobody").split())
+    return ProcessIdentity(uid=uid, gid=gid, groups=(), capabilities=set())
 
 
 def test_a_guest_end_to_end(tmp_path: Path) -> None:
@@ -93,6 +101,22 @@ def test_a_guest_end_to_end(tmp_path: Path) -> None:
         report, packets = m.stop_capture(keep=lambda p: bytes(p)[12:14] == b"\x08\x00")
         assert report.window_complete is True
         assert _udp_to_gateway(packets) == 0
+
+        # Stimuli sent from the guest (#126), a shape included, found in its capture.
+        m.start_capture()
+        udp = asyncio.run(stimuli.udp("10.0.2.2", 9).run(m, python="python3"))
+        cut = asyncio.run(stimuli.fragments("10.0.2.2", 9).run(m, python="python3"))
+        report, packets = m.stop_capture()
+        assert report.window_complete is True, report.errors
+        for result in (udp, cut):
+            assert result.outcome == "sent", result.describe()
+            assert stimuli.requests_in(result, packets), result.describe()
+        assert len(stimuli.requests_in(cut, packets)) == 2  # both fragments
+        nobody = vm_identity(m)
+        as_nobody = asyncio.run(
+            stimuli.udp("10.0.2.2", 9).run(m, python="python3", identity=nobody)
+        )
+        assert as_nobody.outcome == "sent", as_nobody.describe()  # as nobody, verified
 
         iface = m.succeed(f"grep -l {m.macs[0]} /sys/class/net/*/address").split("/")[4]
         m.block()

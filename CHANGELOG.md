@@ -30,6 +30,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Added
 
+- `vm.Machine.run_process()`: a `Machine` is a sandbox for stimuli, so
+  `await stimulus.run(machine, python="python3")` sends one from the guest,
+  shapes included, and NSE reads the result. The identity is applied with
+  `setpriv` and checked before the application starts; when it cannot be
+  applied, nothing runs as root instead (#126).
+- `write_agents()` also writes `shape-agent.py`, the agent of the stimuli with
+  a shape (fragments, extension headers, TCP flags, SCTP, GRE), for machines
+  where NSE is not installed (#126).
 - `Allowance(endpoints=...)`: (address, port) pairs looked up in a set, any
   one of which a frame may go to. The relays of a Tor consensus (about 9,000)
   are one allowance, judged against 100,000 frames in under a second, and

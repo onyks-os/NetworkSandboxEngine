@@ -8,6 +8,7 @@ have seen. tests/test_vm_integration.py does the same against a real guest.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -17,6 +18,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -25,9 +27,11 @@ from typing import Any
 
 import pytest
 
-from nse import vm
+from nse import _agents, stimuli, vm
 from nse.core import beacons
+from nse.core.process import ProcessStartError
 from nse.formats.beacon import clocked_frame
+from nse.models.process import ProcessIdentity
 
 BOOT = "0f0e0d0c-0b0a-0908-0706-050403020100"
 
@@ -669,3 +673,67 @@ def test_no_interface_with_the_mac(
     )
     with pytest.raises(vm.MachineError, match="no interface with MAC"):
         m.start_capture()
+
+
+# --------------------------------------------------------------------------- run_process (#126)
+
+
+def test_run_process_reports_how_it_ended(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, _guest = machine
+    result = asyncio.run(m.run_process(["/bin/sh", "-c", "echo out; echo err >&2; exit 3"]))
+    assert (result.termination, result.returncode) == ("exited", 3)
+    assert (result.stdout, result.stderr) == (b"out\n", b"err\n")
+    assert result.argv == ["/bin/sh", "-c", "echo out; echo err >&2; exit 3"]
+    assert result.identity.uids[0] == os.getuid()  # the process's own report
+    assert result.output_complete
+    assert result.started_at <= result.ended_at
+    assert asyncio.run(m.run_process(["sh", "-c", "echo TRUNCATE"])).output_complete is False
+    assert asyncio.run(m.run_process(["sh", "-c", "kill -9 $$"])).returncode == -9
+
+
+def test_run_process_kills_past_its_timeout(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, guest = machine
+    result = asyncio.run(m.run_process(["sleep", "30"], timeout=0.3))
+    assert (result.termination, result.stdout) == ("timeout", None)
+    sleeper = next(p for p in guest.processes.values() if p.pid == result.pid)
+    assert sleeper.wait(5) == -9
+
+
+def test_run_process_never_falls_back_to_root(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, guest = machine
+    if os.getuid() == 0:
+        pytest.skip("as root, setpriv can apply any identity")
+    before = len(guest.processes)
+    with pytest.raises(ProcessStartError) as caught:
+        asyncio.run(m.run_process(["true"], identity=ProcessIdentity(uid=0, gid=0)))
+    assert caught.value.reason == "identity_unsupported"
+    assert len(guest.processes) == before + 1  # only the check ran, not the application
+
+
+def test_an_identity_report_that_does_not_match_is_refused() -> None:
+    report = Path("/proc/self/status").read_bytes()
+    other = os.getuid() + 1
+    with pytest.raises(ProcessStartError) as caught:
+        vm._verified(report, ProcessIdentity(uid=other, gid=other), "guest")
+    assert caught.value.reason == "identity_mismatch"
+    with pytest.raises(ProcessStartError, match="no identity report"):
+        vm._verified(b"not a status", ProcessIdentity(), "guest")
+    assert vm._verified(report, ProcessIdentity(), "guest").uids[0] == os.getuid()
+
+
+def test_a_stimulus_runs_in_the_guest(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    """The fake guest runs locally: the stimulus reaches a UDP socket on this host."""
+    m, _guest = machine
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+        server.bind(("127.0.0.1", 0))
+        server.settimeout(5)
+        stimulus = stimuli.udp("127.0.0.1", server.getsockname()[1])
+        result = asyncio.run(stimulus.run(m, python=sys.executable))
+        assert result.outcome == "sent", result.describe()
+        assert result.probe_id.encode() in server.recv(2048)
+
+
+def test_the_agents_fit_in_one_argument() -> None:
+    """Linux limits one argv element to 128 KiB (MAX_ARG_STRLEN); the agents travel in one."""
+    for name in ("stimulus", "shape", "beacon"):
+        assert len(_agents.source(name).encode()) < 128 * 1024 // 2

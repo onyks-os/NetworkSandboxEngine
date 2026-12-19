@@ -19,6 +19,10 @@ control traffic. Its method names follow the NixOS test driver's ``Machine``::
         report, packets = m.stop_capture()
         assert report.window_complete
 
+A machine is also a sandbox for stimuli: :meth:`Machine.run_process` is what
+:meth:`nse.Stimulus.run` asks for, so ``await stimulus.run(m, python="python3")``
+sends a stimulus from the guest and returns its ``StimulusResult``.
+
 The capture is QEMU's ``filter-dump`` on the NIC's backend: what the guest sent
 and received, below anything that runs inside it. :meth:`Machine.start_capture`
 and :meth:`Machine.stop_capture` bracket it with beacons sent from inside the
@@ -52,10 +56,20 @@ from pathlib import Path
 from typing import Any
 
 from nse.core import beacons
+from nse.core.async_work import run_blocking
+from nse.core.process import ProcessStartError, _setpriv_args
 from nse.models.capture_report import Beacon, CaptureReport
+from nse.models.process import EffectiveIdentity, ProcessIdentity, ProcessResult
 
 __all__ = ["Machine", "MachineError", "verify_image"]
 
+#: Runs as the final process (setpriv execs it): reports its own identity, then
+#: becomes the application. "$@" is the application's argv.
+_PROBE = """while IFS= read -r line; do printf '%s\\n' "$line"; done </proc/$$/status
+printf 'nse-identity-end\\n'
+exec "$@" </dev/null
+"""
+_IDENTITY_END = b"nse-identity-end\n"
 _CHUNK = 1 << 20  # bytes per guest-file read or write
 _MAX_REPLY = 64 << 20
 
@@ -493,18 +507,9 @@ class Machine:
         )["pid"]
         if not wait:
             return -1, "", ""
-        deadline = None if timeout is None else time.monotonic() + timeout
-        delay = 0.05
-        while True:
-            status = self._agent("guest-exec-status", {"pid": pid})
-            if status.get("exited"):
-                break
-            if deadline is not None and time.monotonic() > deadline:
-                with contextlib.suppress(MachineError, OSError, TimeoutError):
-                    self._agent("guest-exec", {"path": "/bin/kill", "arg": ["-KILL", str(pid)]})
-                raise TimeoutError(f"{self.name}: {command!r} still running after {timeout}s")
-            time.sleep(delay)
-            delay = min(delay * 2, 1.0)
+        status = self._wait_exec(pid, timeout)
+        if status is None:
+            raise TimeoutError(f"{self.name}: {command!r} still running after {timeout}s")
         if status.get("out-truncated") or status.get("err-truncated"):
             raise MachineError(f"{self.name}: the guest agent truncated the output of {command!r}")
         out, err = (
@@ -513,6 +518,94 @@ class Machine:
         )
         code = status["exitcode"] if "exitcode" in status else 128 + status.get("signal", 0)
         return code, out, err
+
+    def _wait_exec(self, pid: int, timeout: float | None) -> dict[str, Any] | None:
+        """The guest-exec-status of *pid* once it exited; ``None`` when killed past *timeout*."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        delay = 0.05
+        while True:
+            status: dict[str, Any] = self._agent("guest-exec-status", {"pid": pid})
+            if status.get("exited"):
+                return status
+            if deadline is not None and time.monotonic() > deadline:
+                with contextlib.suppress(MachineError, OSError, TimeoutError):
+                    self._agent("guest-exec", {"path": "/bin/kill", "arg": ["-KILL", str(pid)]})
+                return None
+            time.sleep(delay)
+            delay = min(delay * 2, 1.0)
+
+    async def run_process(
+        self,
+        argv: Sequence[str | os.PathLike[str]],
+        *,
+        identity: ProcessIdentity | None = None,
+        timeout: float | None = None,
+        **_options: Any,
+    ) -> ProcessResult:
+        """Run *argv* in the guest as *identity* (default: root); how it ended.
+
+        What :meth:`nse.Stimulus.run` needs from a sandbox, so
+        ``await stimulus.run(machine, python="python3")`` sends a stimulus from
+        the guest (pass the guest's interpreter: the default is the host's).
+        The identity is applied with ``setpriv``, first checked by a command
+        that only reports it, then reported again by the process itself before
+        the application starts: when it cannot be applied or does not match,
+        ``ProcessStartError`` is raised and nothing runs as root instead.
+        Past *timeout* the process is killed (``termination="timeout"``).
+        Output the guest agent truncated gives ``output_complete=False``.
+        """
+        return await run_blocking(
+            self._run_process, [os.fspath(a) for a in argv], identity, timeout
+        )
+
+    def _run_process(
+        self, argv: list[str], identity: ProcessIdentity | None, timeout: float | None
+    ) -> ProcessResult:
+        requested = identity or ProcessIdentity()
+        prefix = ["setpriv", *_setpriv_args(requested), "--"] if requested.requested else []
+        checked = self._identity([*prefix, "cat", "/proc/self/status"], requested)
+        command = [*prefix, "/bin/sh", "-c", _PROBE, "nse-launch", *argv]
+        self.wait_for_agent()
+        started = time.time()
+        pid = self._agent(
+            "guest-exec", {"path": command[0], "arg": command[1:], "capture-output": True}
+        )["pid"]
+        status = self._wait_exec(pid, timeout)
+        base = {"argv": argv, "command": command, "pid": pid, "started_at": started}
+        if status is None:  # killed: no output, and the identity its check reported
+            return ProcessResult(
+                **base, identity=checked, termination="timeout", returncode=-9, ended_at=time.time()
+            )
+        report, found, out = base64.b64decode(status.get("out-data", "")).partition(_IDENTITY_END)
+        if not found:  # the shell never reached the application
+            raise ProcessStartError(
+                f"{self.name}: {argv[0]!r} did not start", "launch_failed", _err(status)
+            )
+        return ProcessResult(
+            **base,
+            identity=_verified(report, requested, self.name),
+            termination="exited",
+            returncode=status["exitcode"] if "exitcode" in status else -status.get("signal", 0),
+            ended_at=time.time(),
+            stdout=out,
+            stderr=_err(status),
+            output_complete=not (status.get("out-truncated") or status.get("err-truncated")),
+        )
+
+    def _identity(self, command: list[str], requested: ProcessIdentity) -> EffectiveIdentity:
+        """What *command* (``setpriv ... cat /proc/self/status``) reports, checked against *requested*."""
+        self.wait_for_agent()
+        pid = self._agent(
+            "guest-exec", {"path": command[0], "arg": command[1:], "capture-output": True}
+        )["pid"]
+        status = self._wait_exec(pid, 60)
+        if status is None or status.get("exitcode") != 0:
+            detail = "" if status is None else _err(status).decode(errors="replace").strip()
+            raise ProcessStartError(
+                f"{self.name}: identity {requested} cannot be applied: {detail[-2000:]}",
+                "identity_unsupported",
+            )
+        return _verified(base64.b64decode(status.get("out-data", "")), requested, self.name)
 
     def succeed(self, *commands: str, timeout: float | None = None) -> str:
         """Run each command; their stdout, or ``MachineError`` at the first that fails."""
@@ -777,6 +870,24 @@ class Machine:
         with contextlib.suppress(OSError):
             return (self.work / "qemu.log").read_text(errors="replace")[-2000:]
         return ""
+
+
+def _err(status: dict[str, Any]) -> bytes:
+    return base64.b64decode(status.get("err-data", ""))
+
+
+def _verified(report: bytes, requested: ProcessIdentity, name: str) -> EffectiveIdentity:
+    """The identity in a ``/proc/<pid>/status`` *report*; ``ProcessStartError`` unless it matches."""
+    try:
+        seen = EffectiveIdentity.from_status(report.decode(errors="replace"))
+    except ValueError as exc:
+        raise ProcessStartError(f"{name}: no identity report: {exc}", "launch_failed") from None
+    problems = seen.mismatches(requested)
+    if problems:
+        raise ProcessStartError(
+            f"{name}: identity mismatch: {'; '.join(problems)}", "identity_mismatch"
+        )
+    return seen
 
 
 def _run(argv: list[str]) -> str:
