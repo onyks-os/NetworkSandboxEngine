@@ -24,6 +24,7 @@ Standard library only: this runs as the identity under test.
 from __future__ import annotations
 
 import contextlib
+import errno
 import ipaddress
 import json
 import selectors
@@ -132,6 +133,9 @@ def stun_response(request: bytes, source: tuple[Any, ...]) -> tuple[bytes | None
 # --------------------------------------------------------------------------- serving
 
 
+_ANY_PORT_TRIES = 20  # port 0 with two transports: picks before giving up
+
+
 class Receiver:
     """Serve the plan's sockets until killed."""
 
@@ -157,22 +161,42 @@ class Receiver:
         return sock
 
     def bind(self) -> list[dict[str, Any]]:
-        bound = []
-        port = int(self.plan["port"])
-        for transport in self.plan["transports"]:
-            kind = socket.SOCK_DGRAM if transport == "udp" else socket.SOCK_STREAM
-            sock = self._socket(kind)
+        # With port 0 the first transport picks a free port and the second takes the
+        # same number, which another socket may already hold: then pick again.
+        tries = _ANY_PORT_TRIES if int(self.plan["port"]) == 0 else 1
+        for attempt in range(tries):
             try:
-                sock.bind((self.plan["address"], port))
-            except OSError:
-                sock.close()
-                raise
-            if transport == "tcp":
-                sock.listen(64)
-            sock.setblocking(False)
-            port = sock.getsockname()[1]  # a second transport shares the first's port
-            self.selector.register(sock, selectors.EVENT_READ, transport)
-            bound.append({"transport": transport, "address": self.plan["address"], "port": port})
+                return self._bind_all()
+            except OSError as exc:
+                if exc.errno != errno.EADDRINUSE or attempt == tries - 1:
+                    raise
+        raise AssertionError("unreachable")
+
+    def _bind_all(self) -> list[dict[str, Any]]:
+        bound: list[dict[str, Any]] = []
+        port = int(self.plan["port"])
+        try:
+            for transport in self.plan["transports"]:
+                kind = socket.SOCK_DGRAM if transport == "udp" else socket.SOCK_STREAM
+                sock = self._socket(kind)
+                try:
+                    sock.bind((self.plan["address"], port))
+                except OSError:
+                    sock.close()
+                    raise
+                if transport == "tcp":
+                    sock.listen(64)
+                sock.setblocking(False)
+                port = sock.getsockname()[1]  # a second transport shares the first's port
+                self.selector.register(sock, selectors.EVENT_READ, transport)
+                bound.append(
+                    {"transport": transport, "address": self.plan["address"], "port": port}
+                )
+        except OSError:
+            for key in list(self.selector.get_map().values()):  # undo this try's sockets
+                self.selector.unregister(key.fileobj)
+                key.fileobj.close()  # type: ignore[union-attr]
+            raise
         return bound
 
     def _receipt(

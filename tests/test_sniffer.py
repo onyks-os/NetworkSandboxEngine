@@ -24,7 +24,7 @@ from unittest.mock import patch
 import pytest
 from pydantic import ValidationError
 from scapy.error import Scapy_Exception
-from scapy.packet import Raw
+from scapy.packet import Packet, Raw
 from scapy.utils import rdpcap
 
 from nse import (
@@ -50,14 +50,18 @@ class FakeSocket:
         self.ins, self.peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
         self.closed = False
         self.recv_gate = recv_gate
+        self.layer: type[Packet] = Raw  # the class the socket reads frames as
+        self.stamp: float | None = None  # the kernel's timestamp; None: the time read
 
-    def recv_raw(self) -> tuple[type[Raw] | None, bytes | None, float | None]:
+    def recv_raw(self) -> tuple[type[Packet] | None, bytes | None, float | None]:
         data = self.ins.recv(65535)
         if self.recv_gate is not None:
             self.recv_gate.wait(10)
         if data == CRASH:
             raise OSError(errno.ENETDOWN, "Network is down")
-        return (None, None, None) if data == IGNORED else (Raw, data, time.time())
+        if data == IGNORED:
+            return (None, None, None)
+        return (self.layer, data, time.time() if self.stamp is None else self.stamp)
 
     def send(self, payload: bytes) -> None:
         self.peer.send(payload)
@@ -1302,6 +1306,46 @@ async def test_stop_frames_hands_back_the_bytes_undissected(backend: Backend) ->
     packets = await asserter.stop()
     assert [bytes(packet) for packet in packets] == sent
     assert [packet.time for packet in packets] == [frame.time for frame in frames]
+
+
+async def test_frames_keep_the_kernel_time_and_the_socket_layer(backend: Backend) -> None:
+    from scapy.layers.inet import IP
+    from scapy.layers.l2 import Ether
+
+    backend.socket.layer = Ether
+    backend.socket.stamp = 1234.5
+    asserter = PCAPAsserter("veth0")
+    await asserter.start()
+    backend.socket.send(b"")  # an empty read is no frame
+    frame = bytes(Ether() / IP(dst="10.0.0.1"))
+    backend.socket.send(frame)
+    assert _wait_for(lambda: asserter._loop_thread.observed == 1, 5)  # type: ignore[union-attr]
+    backend.socket.stamp = 0.0  # no kernel timestamp: the time the frame was read
+    before = time.time()
+    backend.socket.send(frame)
+    assert _wait_for(lambda: asserter._loop_thread.observed == 2, 5)  # type: ignore[union-attr]
+    frames = await asserter.stop_frames()
+    assert frames[0].time == 1234.5
+    assert frames[1].time >= before
+    packets = await asserter.stop()
+    assert isinstance(packets[0], Ether)  # dissected as the socket would have
+    assert packets[0][IP].dst == "10.0.0.1"
+
+
+async def test_a_frame_scapy_cannot_dissect_comes_back_raw(backend: Backend) -> None:
+    class Broken(Raw):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            raise ValueError("cannot dissect")
+
+    backend.socket.layer = Broken
+    asserter = PCAPAsserter("veth0")
+    await asserter.start()
+    backend.socket.send(b"\x07" * 20)
+    assert _wait_for(lambda: asserter._loop_thread.observed == 1, 5)  # type: ignore[union-attr]
+    (packet,) = await asserter.stop()
+    assert type(packet) is Raw
+    assert bytes(packet) == b"\x07" * 20
+    assert packet.nse_index == 0
 
 
 async def test_stop_frames_refuses_what_stop_refuses(backend: Backend) -> None:

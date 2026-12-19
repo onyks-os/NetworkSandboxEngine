@@ -371,6 +371,39 @@ def test_dns_over_tcp_reassembles_a_query_split_across_segments(
     assert [r["seq"] for r in records] == [1, 2, 3]
 
 
+def test_any_port_is_one_both_transports_can_take(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With port 0, a TCP port already taken at the number UDP got is not an error."""
+    taken: list[socket.socket] = []
+    original = agent.Receiver._socket
+
+    class Blocked(socket.socket):
+        def bind(self, address: Any) -> None:
+            if not taken:
+                blocker = socket.socket()
+                blocker.bind(address)  # someone else holds this TCP port
+                blocker.listen(1)
+                taken.append(blocker)
+            super().bind(address)
+
+    def first_tcp_port_taken(self: Any, kind: int) -> socket.socket:
+        if kind != socket.SOCK_STREAM:
+            return original(self, kind)
+        sock = Blocked(self.family, kind)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        return sock
+
+    monkeypatch.setattr(agent.Receiver, "_socket", first_tcp_port_taken)
+    plan = {"kind": "dns", "family": 4, "address": "127.0.0.1", "port": 0}
+    server = agent.Receiver(plan | {"transports": ["udp", "tcp"], "dns": {"mode": "answer"}})
+    try:
+        udp, tcp = server.bind()
+        assert udp["port"] == tcp["port"] != taken[0].getsockname()[1]
+        assert len(server.selector.get_map()) == 2  # the first try's sockets are gone
+    finally:
+        for sock in taken:
+            sock.close()
+
+
 def test_the_agent_reports_a_bind_failure_as_an_event(capsys: pytest.CaptureFixture[str]) -> None:
     plan = {"kind": "udp_echo", "family": 4, "address": "192.0.2.1", "port": 9}
     assert agent.main(["-c", json.dumps(plan | {"transports": ["udp"]})]) == 1

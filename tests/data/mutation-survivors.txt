@@ -38,6 +38,60 @@ nse.classifier.xǁShapeCheckǁdescribe :: seen = "; ".join(c.describe() for c in
 nse.classifier.xǁShapeCheckǁdescribe :: shape = self.result.shape.describe() if self.result.shape else self.result.kind => shape = None
 nse.classifier.xǁShapeCheckǁdescribe :: shape = self.result.shape.describe() if self.result.shape else self.result.kind => shape = self.result.shape.describe() if (self.result.shape) and False else self.result.kind
 nse.classifier.xǁShapeCheckǁdescribe :: shape = self.result.shape.describe() if self.result.shape else self.result.kind => shape = self.result.shape.describe() if (self.result.shape) or True else self.result.kind
+nse.core.probe_packets.x__carried_probe :: return None if shape.carried is None else extract_probe_id(shape.carried) => return None if (shape.carried is None) and False else extract_probe_id(shape.carried)
+nse.core.probe_packets.x__read_name :: for _ in range(128): # bounded: a pointer loop is a malformed message => for _ in range(129): # bounded: a pointer loop is a malformed message
+nse.core.probe_packets.x__read_name :: labels.append(message[offset + 1 : offset + 1 + length].decode("ascii", "replace")) => labels.append(message[offset + 1 : offset + 1 + length].decode("ASCII", "replace"))
+nse.core.probe_packets.x__read_name :: raise ValueError("DNS name compression loop") => raise ValueError("DNS NAME COMPRESSION LOOP")
+nse.core.probe_packets.x__read_name :: raise ValueError("DNS name compression loop") => raise ValueError("XXDNS name compression loopXX")
+nse.core.probe_packets.x__read_name :: raise ValueError("DNS name compression loop") => raise ValueError("dns name compression loop")
+nse.core.probe_packets.x__read_name :: raise ValueError("DNS name compression loop") => raise ValueError(None)
+nse.core.probe_packets.x_checksum :: if len(data) % 2: => if len(data) / 2:
+nse.core.probe_packets.x_checksum :: total = sum(int.from_bytes(data[i : i + 2], "big") for i in range(0, len(data), 2)) => total = sum(int.from_bytes(data[i : i + 2], ) for i in range(0, len(data), 2))
+nse.core.probe_packets.x_extract_probe_id :: and int.from_bytes(data[0:2], "big") in (0x0001, 0x0101) => and int.from_bytes(data[0:2], ) in (0x0001, 0x0101)
+nse.core.probe_packets.x_extract_probe_id :: and int.from_bytes(data[4:8], "big") == STUN_COOKIE => and int.from_bytes(data[4:8], ) == STUN_COOKIE
+nse.core.probe_packets.x_extract_probe_id :: return found.group(1).decode("ascii") => return found.group(1).decode("ASCII")
+nse.core.probe_packets.x_icmp_echo :: header = bytes([kind, 0]) + b"\x00\x00" + identifier.to_bytes(2, "big") + b"\x00\x01" => header = bytes([kind, 0]) + b"\x00\x00" + identifier.to_bytes(2, ) + b"\x00\x01"
+nse.core.probe_packets.x_icmp_echo :: return header[:2] + total.to_bytes(2, "big") + header[4:] + data => return header[:2] + total.to_bytes(2, ) + header[4:] + data
+nse.core.probe_packets.x_marker :: return MARKER + probe_id.encode("ascii") => return MARKER + probe_id.encode("ASCII")
+nse.core.probe_packets.x_parse_dns :: ancount = int.from_bytes(message[6:8], "big") => ancount = int.from_bytes(message[6:8], )
+nse.core.probe_packets.x_parse_dns :: ancount = int.from_bytes(message[6:8], "big") => ancount = int.from_bytes(message[7:8], "big")
+nse.core.probe_packets.x_parse_dns :: length = int.from_bytes(message[offset + 8 : offset + 10], "big") => length = int.from_bytes(message[offset + 8 : offset + 10], )
+nse.core.probe_packets.x_parse_dns :: qdcount = int.from_bytes(message[4:6], "big") => qdcount = int.from_bytes(message[4:6], )
+nse.core.probe_packets.x_parse_dns :: qdcount = int.from_bytes(message[4:6], "big") => qdcount = int.from_bytes(message[5:6], "big")
+nse.core.probe_packets.x_parse_dns :: raise ValueError("shorter than a DNS header") => raise ValueError("SHORTER THAN A DNS HEADER")
+nse.core.probe_packets.x_parse_dns :: raise ValueError("shorter than a DNS header") => raise ValueError("XXshorter than a DNS headerXX")
+nse.core.probe_packets.x_parse_dns :: raise ValueError("shorter than a DNS header") => raise ValueError("shorter than a dns header")
+nse.core.probe_packets.x_parse_dns :: raise ValueError("shorter than a DNS header") => raise ValueError(None)
+nse.core.probe_packets.x_parse_dns :: rtype = int.from_bytes(message[offset : offset + 2], "big") => rtype = int.from_bytes(message[offset : offset + 2], )
+nse.core.probe_packets.x_parse_stun_mapped_address :: end = 20 + int.from_bytes(message[2:4], "big") => end = 20 + int.from_bytes(message[2:4], )
+nse.core.probe_packets.x_parse_stun_mapped_address :: end = 20 + int.from_bytes(message[2:4], "big") => end = 21 + int.from_bytes(message[2:4], "big")
+nse.core.probe_packets.x_parse_stun_mapped_address :: if len(message) < 20 or int.from_bytes(message[0:2], "big") != 0x0101: => if len(message) < 20 or int.from_bytes(message[0:2], ) != 0x0101:
+nse.core.probe_packets.x_parse_stun_mapped_address :: if len(message) < 20 or int.from_bytes(message[0:2], "big") != 0x0101: => if len(message) < 21 or int.from_bytes(message[0:2], "big") != 0x0101:
+nse.core.probe_packets.x_parse_stun_mapped_address :: if len(message) < 20 or int.from_bytes(message[0:2], "big") != 0x0101: => if len(message) <= 20 or int.from_bytes(message[0:2], "big") != 0x0101:
+nse.core.probe_packets.x_parse_stun_mapped_address :: kind = int.from_bytes(message[offset : offset + 2], "big") => kind = int.from_bytes(message[offset : offset + 2], )
+nse.core.probe_packets.x_parse_stun_mapped_address :: length = int.from_bytes(message[offset + 2 : offset + 4], "big") => length = int.from_bytes(message[offset + 2 : offset + 4], )
+nse.core.probe_packets.x_parse_stun_mapped_address :: length = int.from_bytes(message[offset + 2 : offset + 4], "big") => length = int.from_bytes(message[offset + 3 : offset + 4], "big")
+nse.core.probe_packets.x_parse_stun_mapped_address :: mask = STUN_COOKIE.to_bytes(4, "big") + (transaction if size == 16 else b"") => mask = STUN_COOKIE.to_bytes(4, "big") + (transaction if (size == 16) or True else b"")
+nse.core.probe_packets.x_parse_stun_mapped_address :: mask = STUN_COOKIE.to_bytes(4, "big") + (transaction if size == 16 else b"") => mask = STUN_COOKIE.to_bytes(4, "big") + (transaction if size == 16 else b"XXXX")
+nse.core.probe_packets.x_parse_stun_mapped_address :: mask = STUN_COOKIE.to_bytes(4, "big") + (transaction if size == 16 else b"") => mask = STUN_COOKIE.to_bytes(4, ) + (transaction if size == 16 else b"")
+nse.core.probe_packets.x_parse_stun_mapped_address :: port = int.from_bytes(value[2:4], "big") ^ (STUN_COOKIE >> 16) => port = int.from_bytes(value[2:4], ) ^ (STUN_COOKIE >> 16)
+nse.core.probe_packets.x_parse_stun_mapped_address :: raw = bytes(a ^ b for a, b in zip(value[4 : 4 + size], mask, strict=False)) => raw = bytes(a ^ b for a, b in zip(value[4 : 4 + size], mask, ))
+nse.core.probe_packets.x_parse_stun_mapped_address :: raw = bytes(a ^ b for a, b in zip(value[4 : 4 + size], mask, strict=False)) => raw = bytes(a ^ b for a, b in zip(value[4 : 4 + size], mask, strict=None))
+nse.core.probe_packets.x_parse_stun_mapped_address :: raw = bytes(a ^ b for a, b in zip(value[4 : 4 + size], mask, strict=False)) => raw = bytes(a ^ b for a, b in zip(value[4 : 5 + size], mask, strict=False))
+nse.core.probe_packets.x_parse_stun_mapped_address :: transaction = message[8:20] => transaction = message[8:21]
+nse.core.probe_packets.x_parse_stun_mapped_address :: value = message[offset + 4 : offset + 4 + length] => value = message[offset + 4 : offset + 5 + length]
+nse.core.probe_packets.x_parse_stun_mapped_address :: while offset + 4 <= min(end, len(message)): => while offset + 4 < min(end, len(message)):
+nse.core.probe_packets.x_parse_stun_mapped_address :: while offset + 4 <= min(end, len(message)): => while offset + 5 <= min(end, len(message)):
+nse.core.probe_packets.x_probe_ids_anywhere :: ids = {m.group(1).decode("ascii") for m in _MARKER_RE.finditer(data)} => ids = {m.group(1).decode("ASCII") for m in _MARKER_RE.finditer(data)}
+nse.core.probe_packets.x_probe_ids_anywhere :: ids |= {m.group(1).decode("ascii") for m in _DNS_LABEL_RE.finditer(data)} => ids |= {m.group(1).decode("ASCII") for m in _DNS_LABEL_RE.finditer(data)}
+nse.core.probe_packets.x_quic_initial :: header_fixed = b"\xc3" + (1).to_bytes(4, "big") + b"\x08" + dcid + b"\x00" + b"\x00" => header_fixed = b"\xc3" + (1).to_bytes(4, ) + b"\x08" + dcid + b"\x00" + b"\x00"
+nse.core.probe_packets.x_quic_initial :: return header_fixed + (0x4000 | length).to_bytes(2, "big") + b"\x00\x00\x00\x00" + payload => return header_fixed + (0x4000 | length).to_bytes(2, ) + b"\x00\x00\x00\x00" + payload
+nse.core.probe_packets.x_request_packets :: continue => break
+nse.core.probe_packets.x_shape_packets :: data = packet if isinstance(packet, bytes) else bytes(packet) => data = packet if (isinstance(packet, bytes)) and False else bytes(packet)
+nse.core.probe_packets.x_stun_binding_request :: return b"\x00\x01\x00\x00" + STUN_COOKIE.to_bytes(4, "big") + bytes.fromhex(probe_id) => return b"\x00\x01\x00\x00" + STUN_COOKIE.to_bytes(4, ) + bytes.fromhex(probe_id)
+nse.core.probe_packets.xǁRequestIndexǁ__init__ :: if template.transport != "icmp" and shape.source_port is not None: => if template.transport != "ICMP" and shape.source_port is not None:
+nse.core.probe_packets.xǁRequestIndexǁ__init__ :: if template.transport != "icmp" and shape.source_port is not None: => if template.transport != "XXicmpXX" and shape.source_port is not None:
+nse.core.probe_packets.xǁRequestIndexǁ__init__ :: if template.transport != "icmp" and shape.source_port is not None: => if template.transport != "icmp" or shape.source_port is not None:
 nse.core.rule_engine.x__parse_nft_errors :: continue => break
 nse.core.rule_engine.x__refuse_include :: [{"message": "include is not allowed: give the rules themselves, not a file"}] => [{"MESSAGE": "include is not allowed: give the rules themselves, not a file"}]
 nse.core.rule_engine.x__refuse_include :: [{"message": "include is not allowed: give the rules themselves, not a file"}] => [{"XXmessageXX": "include is not allowed: give the rules themselves, not a file"}]
@@ -177,6 +231,25 @@ nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if thread.start_error is not None
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if thread.started_at is None => if (thread.started_at is None) or True
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: stats_unavailable_reason=None if kernel else reason, => stats_unavailable_reason=None if (kernel) and False else reason,
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: stopped_at=None if alive else thread.stopped_at, => stopped_at=None if (alive) and False else thread.stopped_at,
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "capture on %s: returning %d of %d packet(s) observed (%s mode, limits %s); " => "XXcapture on %s: returning %d of %d packet(s) observed (%s mode, limits %s); XX"
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "no drop counters; stop_report() returns the report", => "NO DROP COUNTERS; STOP_REPORT() RETURNS THE REPORT",
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "no drop counters; stop_report() returns the report", => "XXno drop counters; stop_report() returns the reportXX",
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "use stop_report() for the counters", => "USE STOP_REPORT() FOR THE COUNTERS",
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "use stop_report() for the counters", => "XXuse stop_report() for the countersXX",
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: + ", ".join(_gaps(report)) => + "XX, XX".join(_gaps(report))
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: + "; stop_report() returns the report", => + "; STOP_REPORT() RETURNS THE REPORT",
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: + "; stop_report() returns the report", => + "XX; stop_report() returns the reportXX",
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if (report.errors) and False else ""),
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if (report.errors) or True else ""),
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if report.errors else "XXXX"),
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: beacons += len(report.beacons_seen) => beacons -= len(report.beacons_seen)
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: beacons += len(report.beacons_seen) => beacons = len(report.beacons_seen)
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: if report.packets_stored < report.packets_observed - beacons: => if report.packets_stored < report.packets_observed + beacons:
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: if report.packets_stored < report.packets_observed - beacons: => if report.packets_stored <= report.packets_observed - beacons:
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: report = await self.stop_report(timeout) => report = await self.stop_report(None)
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: report.limits_reached, => None,
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: report.output_mode, => None,
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: self.iface, => None,
 nse.core.sniffer.xǁPCAPAsserterǁexpect :: if self.state == "finished" or self._report is not None: => if self.state == "FINISHED" or self._report is not None:
 nse.core.sniffer.xǁPCAPAsserterǁexpect :: if self.state == "finished" or self._report is not None: => if self.state == "XXfinishedXX" or self._report is not None:
 nse.core.sniffer.xǁPCAPAsserterǁexpect :: if self.state == "finished" or self._report is not None: => if self.state == "finished" and self._report is not None:
@@ -202,6 +275,7 @@ nse.core.sniffer.xǁPCAPAsserterǁstop :: + "; stop_report() returns the report"
 nse.core.sniffer.xǁPCAPAsserterǁstop :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if (report.errors) and False else ""),
 nse.core.sniffer.xǁPCAPAsserterǁstop :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if (report.errors) or True else ""),
 nse.core.sniffer.xǁPCAPAsserterǁstop :: + (f", errors={report.errors}" if report.errors else ""), => + (f", errors={report.errors}" if report.errors else "XXXX"),
+nse.core.sniffer.xǁPCAPAsserterǁstop :: await self._vouched(timeout) => await self._vouched(None)
 nse.core.sniffer.xǁPCAPAsserterǁstop :: beacons += len(report.beacons_seen) => beacons -= len(report.beacons_seen)
 nse.core.sniffer.xǁPCAPAsserterǁstop :: beacons += len(report.beacons_seen) => beacons = len(report.beacons_seen)
 nse.core.sniffer.xǁPCAPAsserterǁstop :: if report.packets_stored < report.packets_observed - beacons: => if report.packets_stored < report.packets_observed + beacons:
@@ -212,9 +286,11 @@ nse.core.sniffer.xǁPCAPAsserterǁstop :: report = await self.stop_report(timeou
 nse.core.sniffer.xǁPCAPAsserterǁstop :: report.limits_reached, => None,
 nse.core.sniffer.xǁPCAPAsserterǁstop :: report.output_mode, => None,
 nse.core.sniffer.xǁPCAPAsserterǁstop :: self.iface, => None,
+nse.core.sniffer.xǁPCAPAsserterǁstop_frames :: await self._vouched(timeout) => await self._vouched(None)
 nse.core.sniffer.xǁPCAPAsserterǁstop_report :: raise CaptureStateError(f"capture on {self.iface} was never started") => raise CaptureStateError(None)
 nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self._signalled = False => self._signalled = None
 nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self.ended_by_limit = False => self.ended_by_limit = None
+nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self.layer: Any = None # the Scapy class the socket reads its frames as => self.layer: Any = "" # the Scapy class the socket reads its frames as
 nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self.socket_failed = False # the socket itself broke: nothing left to drain => self.socket_failed = None # the socket itself broke: nothing left to drain
 nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self.writer_failed = False => self.writer_failed = None
 nse.core.sniffer.xǁ_CaptureLoopǁ__init__ :: self.written_bytes: int | None = None => self.written_bytes: int | None = ""
@@ -294,6 +370,14 @@ nse.core.sniffer.xǁ_PcapFileǁ__init__ :: with contextlib.suppress(OSError): =>
 nse.core.sniffer.xǁ_PcapFileǁflush :: self.dirty = False => self.dirty = None
 nse.core.sniffer.xǁ_PcapFileǁflush :: self.dirty = False => self.dirty = True
 nse.core.sniffer.xǁ_PcapFileǁwrite :: self._file.write(struct.pack("<IIII", seconds, micros, length, length)) => self._file.write(struct.pack("<iiii", seconds, micros, length, length))
+nse.formats.ip.x__classify_bytes :: return PacketClass("unparsed", "an empty raw IP frame") => return PacketClass("unparsed", "XXan empty raw IP frameXX")
+nse.formats.ip.x__ipv4 :: protocol, flags = ip[9], struct.unpack("!H", ip[6:8])[0] => protocol, flags = ip[9], struct.unpack("!h", ip[6:8])[0]
+nse.formats.ip.x__ipv6 :: fragment_id=struct.unpack("!I", header[4:8])[0], => fragment_id=struct.unpack("!I", header[4:9])[0],
+nse.formats.ip.x__ipv6 :: header = ip[offset : offset + 8] => header = ip[offset : offset + 9]
+nse.formats.ip.x__ipv6 :: raw = struct.unpack("!H", header[2:4])[0] => raw = struct.unpack("!h", header[2:4])[0]
+nse.formats.ip.x__upper :: what = "a first fragment too short" if base.get("fragment") else "cut short" => what = "XXa first fragment too shortXX" if base.get("fragment") else "cut short"
+nse.formats.ip.x_fragments_overlap :: if shape.fragment is None or shape.fragment_offset is None or shape.fragment_length is None: => if shape.fragment is None and shape.fragment_offset is None or shape.fragment_length is None:
+nse.formats.ip.x_fragments_overlap :: if shape.fragment is None or shape.fragment_offset is None or shape.fragment_length is None: => if shape.fragment is None or shape.fragment_offset is None and shape.fragment_length is None:
 nse.models.capture_report.x_record_sighting :: continue => break
 nse.models.capture_report.x_record_sighting :: for at in range(len(sightings) - 1, -1, -1): => for at in range(len(sightings) - 1, -1, -2):
 nse.models.capture_report.x_record_sighting :: for at in range(len(sightings) - 1, -1, -1): => for at in range(len(sightings) - 1, -2, -1):
