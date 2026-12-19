@@ -40,6 +40,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Fixed
 
+- A receiver on port 0 with two transports (`receivers.dns(host, 0)`) could
+  fail to start with "Address already in use": UDP picked a free port and TCP
+  took the same number, which another socket could hold. It now picks again.
 - `exposure()` reads the DNS question of frames given as bytes: an
   `Allowance(dns_name=...)` used to match only Scapy packets, so a query for
   an allowed name, given as bytes, was reported as escaped.
