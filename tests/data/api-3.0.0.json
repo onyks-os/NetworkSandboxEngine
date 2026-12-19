@@ -4,6 +4,7 @@
    "attributes": [
     "destination",
     "dns_name",
+    "endpoints",
     "port",
     "protocol",
     "reason",
@@ -6199,6 +6200,38 @@
       }
      ],
      "returns": "None"
+    },
+    "run_process": {
+     "async": true,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "argv"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "identity"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "timeout"
+      },
+      {
+       "default": true,
+       "kind": "var_keyword",
+       "name": "_options"
+      }
+     ],
+     "returns": "ProcessResult"
     },
     "send_monitor_command": {
      "async": false,

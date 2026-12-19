@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from scapy.layers.dns import DNS, DNSQR, DNSRROPT
 from scapy.layers.inet import IP, TCP, UDP, fragment
+from scapy.layers.inet6 import IPv6
 from scapy.layers.l2 import ARP, GRE, Ether
 from scapy.packet import Packet, Raw
 
@@ -214,6 +215,49 @@ def test_a_dns_name_matches_only_a_plain_query_for_that_name(
 
 
 # --------------------------------------------------------------------------- unused allowances
+
+
+RELAYS = [(f"10.{i // 250}.{i % 250}.1", 9001) for i in range(9000)] + [("2001:DB8::7", 443)]
+
+
+def test_endpoints_judge_as_one_allowance_per_endpoint(tmp_path: Path) -> None:
+    """Thousands of (address, port) pairs: one allowance, the same verdict as one each."""
+    frames = [
+        (10, Ether() / IP(dst="10.3.7.1") / TCP(dport=9001)),  # a relay
+        (11, Ether() / IP(dst="10.3.7.1") / TCP(dport=9002)),  # a relay's address, another port
+        (12, Ether() / IP(dst="10.200.0.1") / TCP(dport=9001)),  # not a relay
+        (13, Ether() / IPv6(dst="2001:db8::7") / TCP(dport=443)),  # written another way
+    ]
+    report, packets = _capture(tmp_path, frames)
+    tor = Allowance("the relays of the consensus", endpoints=RELAYS, protocol="tcp")
+    one_each = [
+        Allowance(f"relay {a}", destination=a, port=p, protocol="tcp") for a, p in RELAYS[::997]
+    ]
+    one_each += [Allowance("relay", destination="10.3.7.1", port=9001, protocol="tcp")]
+    one_each += [Allowance("relay 6", destination="2001:db8::7", port=443, protocol="tcp")]
+    together = exposure(report, packets, [tor], strict=True)
+    apart = exposure(report, packets, one_each)
+    assert together.status == "fail"
+    assert together.escaped == apart.escaped
+    assert len(together.escaped) == 2
+    assert [frame for frame, _ in together.allowed] == [frame for frame, _ in apart.allowed]
+    assert together.unused == ()  # used: one of its endpoints was
+    assert "unused" not in together.describe()
+
+
+@pytest.mark.parametrize(
+    "endpoints",
+    [[("10.0.0.1", 70000)], [("not-an-address", 1)], [], "10.0.0.1", [("10.0.0.1",)]],
+)
+def test_endpoints_are_checked_when_the_allowance_is_made(endpoints: Any) -> None:
+    with pytest.raises(ValueError):
+        Allowance("bad endpoints", endpoints=endpoints)
+
+
+def test_endpoints_alone_are_a_scope() -> None:
+    allowance = Allowance("one relay", endpoints=[("10.0.0.1", 9001)])
+    assert allowance.endpoints == frozenset({("10.0.0.1", 9001)})
+    assert allowance == Allowance("one relay", endpoints={("10.0.0.1", 9001)})
 
 
 def test_an_unused_allowance_is_a_warning_and_strict_makes_it_a_failure(tmp_path: Path) -> None:

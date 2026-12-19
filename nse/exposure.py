@@ -27,8 +27,8 @@ was sent: pair it with a positive control.
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from nse.formats.ip import PacketClass, PacketKind, classify
@@ -49,6 +49,9 @@ class Allowance:
 
     * *destination*: an address or a network (``"10.0.0.0/8"``);
     * *port*: the destination port (TCP, UDP or SCTP);
+    * *endpoints*: (address, port) pairs, any one of which the frame goes to,
+      looked up in a set: thousands (the relays of a Tor consensus) make one
+      allowance, used when any of them is;
     * *protocol*: a kind from :func:`nse.formats.ip.classify`, such as
       ``"udp"``, ``"tcp"``, ``"icmp"`` or ``"arp"``;
     * *dns_name*: a DNS query asking for this name and nothing else (case and a
@@ -68,19 +71,37 @@ class Allowance:
     protocol: PacketKind | None = None
     dns_name: str | None = None
     window: _Window | None = None
+    endpoints: Collection[tuple[str, int]] | None = None
+    _network: Any = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not self.reason:
             raise ValueError("an allowance needs a reason")
-        if all(
-            value is None
-            for value in (self.destination, self.port, self.protocol, self.dns_name, self.window)
-        ):
+        scope = (self.destination, self.port, self.protocol, self.dns_name, self.window)
+        if all(value is None for value in scope) and self.endpoints is None:
             raise ValueError(f"allowance {self.reason!r} has no scope: it would allow everything")
-        if self.destination is not None:
-            ipaddress.ip_network(self.destination, strict=False)  # ValueError when malformed
+        if (
+            self.destination is not None
+        ):  # parsed once, not for every frame; ValueError if malformed
+            object.__setattr__(
+                self, "_network", ipaddress.ip_network(self.destination, strict=False)
+            )
+        if self.endpoints is not None:
+            object.__setattr__(self, "endpoints", _endpoints(self.reason, self.endpoints))
         if self.window is not None and len(self.window) != 2:
             raise ValueError(f"allowance {self.reason!r}: a window is two bounds")
+
+
+def _endpoints(reason: str, pairs: Collection[tuple[str, int]]) -> frozenset[tuple[str, int]]:
+    """*pairs* with each address in the form a frame's is read in; ``ValueError`` if malformed."""
+    if isinstance(pairs, (str, bytes)) or not pairs:
+        raise ValueError(f"allowance {reason!r}: endpoints are (address, port) pairs, at least one")
+    found = set()
+    for address, port in pairs:
+        if not 0 <= port <= 65535:
+            raise ValueError(f"allowance {reason!r}: port {port} is out of range")
+        found.add((str(ipaddress.ip_address(address)), port))
+    return frozenset(found)
 
 
 @dataclass(frozen=True)
@@ -134,7 +155,8 @@ def exposure(
     captured.
     """
     frames, reasons = _frames(report, packets, None, window)
-    placed = [_place(a, report, frames) for a in allowances]
+    every = {id(f) for f in frames}  # shared by the allowances without a window
+    placed = [_place(a, report, frames, every) for a in allowances]
     reasons += [
         f"the window of allowance {a.reason!r} cannot be placed"
         for a, inside in zip(allowances, placed, strict=True)
@@ -203,11 +225,13 @@ def _datagram(shape: PacketClass) -> tuple[Any, ...]:
     return (shape.family, shape.source, shape.destination, shape.protocol, shape.fragment_id)
 
 
-def _place(allowance: Allowance, report: CaptureReport, frames: list[Any]) -> set[int] | None:
+def _place(
+    allowance: Allowance, report: CaptureReport, frames: list[Any], every: set[int]
+) -> set[int] | None:
     """The ids of *frames* inside the allowance's window; ``None`` when it cannot be placed."""
     window = allowance.window
     if window is None:
-        return {id(f) for f in frames}
+        return every
     start, end = window
     if isinstance(start, (int, float)) and isinstance(end, (int, float)):
         return {id(f) for f in frames if start <= float(f.time) <= end}
@@ -243,8 +267,11 @@ def _meets(frame: Any, shape: PacketClass, allowance: Allowance) -> bool:
         return False
     if allowance.destination is not None and (
         shape.destination is None
-        or ipaddress.ip_address(shape.destination)
-        not in ipaddress.ip_network(allowance.destination, strict=False)
+        or ipaddress.ip_address(shape.destination) not in allowance._network
+    ):
+        return False
+    if allowance.endpoints is not None and (
+        (shape.destination, shape.destination_port) not in allowance.endpoints
     ):
         return False
     if allowance.dns_name is None:
