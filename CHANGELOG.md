@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ## [Unreleased]
 
+### Added
+
+- NSE ships a `py.typed` marker (PEP 561), in the wheel and the sdist, so
+  type checkers in projects that use NSE read its annotations instead of
+  treating every NSE object as `Any` (#132).
+
 ### Fixed
 
 - Stimuli to a scoped IPv6 address, such as mDNS to `ff02::fb%eth0` or a

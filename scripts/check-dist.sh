@@ -51,6 +51,7 @@ venv, version = Path(sys.argv[1]).resolve(), sys.argv[2]
 location = Path(nse.__file__).resolve()
 assert venv in location.parents, f"nse imported from {location}, not the virtualenv"
 assert nse.__version__ == version, (nse.__version__, version)
+assert (location.parent / "py.typed").is_file(), "no py.typed: type checkers ignore NSE"
 try:
     import yaml  # noqa: F401
 except ImportError:
