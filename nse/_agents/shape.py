@@ -288,10 +288,17 @@ def build(
 # ------------------------------------------------------------------ sending
 
 
-def source_address(family: int, host: str, port: int) -> str:
-    """The address the kernel picks toward *host* (nothing is sent)."""
+def sockaddr(family: int, host: str, port: int) -> Any:
+    """*host*, *port* as the kernel needs them: a scope (``fe80::1%eth0``) becomes its index."""
+    return socket.getaddrinfo(host, port, family_constant(family), 0, 0, socket.AI_NUMERICHOST)[0][
+        4
+    ]
+
+
+def source_address(family: int, target: Any) -> str:
+    """The address the kernel picks toward *target*, a :func:`sockaddr` (nothing is sent)."""
     with socket.socket(family_constant(family), socket.SOCK_DGRAM) as probe:
-        probe.connect((host, port or 9))
+        probe.connect(target)
         return str(probe.getsockname()[0])
 
 
@@ -309,7 +316,8 @@ def run(plan: dict[str, Any]) -> dict[str, Any]:
         "packets": 0,
     }
     try:
-        source = source_address(family, host, plan.get("port") or 0)
+        target = sockaddr(family, host, plan.get("port") or 9)
+        source = source_address(family, target)
     except OSError as exc:
         return {
             **report,
@@ -319,7 +327,7 @@ def run(plan: dict[str, Any]) -> dict[str, Any]:
             "error": str(exc),
         }
     report["source"] = [source, plan.get("source_port") or 0]
-    packets = build(plan, source)
+    packets = build({**plan, "host": target[0]}, source)  # the header holds no scope
     try:
         sock = socket.socket(family_constant(family), socket.SOCK_RAW, socket.IPPROTO_RAW)
     except OSError as exc:
@@ -335,7 +343,7 @@ def run(plan: dict[str, Any]) -> dict[str, Any]:
         report["sent_monotonic"] = time.monotonic()
         for packet in packets:
             try:
-                sock.sendto(packet, (host, 0))
+                sock.sendto(packet, (target[0], 0, *target[2:]))
             except OSError as exc:
                 report.update(outcome="refused", stage="send", errno=exc.errno, error=str(exc))
                 break

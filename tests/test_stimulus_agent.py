@@ -90,6 +90,43 @@ class Failing:
         return self.replies.pop(0)
 
 
+class Recording(Failing):
+    """A socket that keeps the addresses it is asked to reach."""
+
+    def __init__(self) -> None:
+        super().__init__({})
+        self.addresses: list[Any] = []
+
+    def connect(self, address: Any) -> None:
+        self.addresses.append(address)
+
+    def sendto(self, data: bytes, address: Any) -> int:
+        self.addresses.append(address)
+        return len(data)
+
+
+@pytest.mark.parametrize(("transport", "port"), [("udp", 5353), ("tcp", 80), ("icmp", 0)])
+def test_a_scoped_destination_reaches_the_kernel_with_its_interface(
+    monkeypatch: pytest.MonkeyPatch, transport: str, port: int
+) -> None:
+    """``ff02::fb%lo`` as a 2-tuple is EINVAL: the scope must become the index (#133)."""
+    fake = Recording()
+    plan = _plan(transport=transport, family=6, host="ff02::fb%lo", port=port, payload="00")
+    report = _run(monkeypatch, plan, fake)
+    assert report["outcome"] in ("sent", "answered"), report
+    assert fake.addresses == [("ff02::fb", port, 0, socket.if_nametoindex("lo"))]
+
+
+def test_an_unknown_scope_is_refused_before_anything_is_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = Recording()
+    plan = _plan(family=6, host="fe80::1%no-such-interface", port=9)
+    report = _run(monkeypatch, plan, fake)
+    assert (report["outcome"], report["stage"]) == ("refused", "connect")
+    assert fake.addresses == []
+
+
 def _run(monkeypatch: pytest.MonkeyPatch, plan: dict[str, Any], fake: Failing) -> dict[str, Any]:
     monkeypatch.setattr(agent.socket, "socket", fake)
     return agent.Probe(plan).run()

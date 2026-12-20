@@ -57,6 +57,11 @@ def _error(exc: OSError) -> tuple[int | None, str]:
     return code, f"{name}: {exc.strerror or exc}"
 
 
+def _sockaddr(family: int, host: str, port: int) -> Any:
+    """*host*, *port* as connect() needs them: a scope (``fe80::1%eth0``) becomes its index."""
+    return socket.getaddrinfo(host, port, family, 0, 0, socket.AI_NUMERICHOST)[0][4]
+
+
 def _endpoint(address: Any) -> list[Any] | None:
     if not address:
         return None
@@ -151,8 +156,8 @@ class Probe:
         with sock:
             if not self._bind(sock):
                 return
-            target = (self.plan["host"], self.plan["port"])
             try:
+                target = _sockaddr(self.family, self.plan["host"], self.plan["port"])
                 # Connecting fixes the source address (recorded below) and lets
                 # an ICMP port unreachable surface as ECONNREFUSED on receive.
                 sock.connect(target)
@@ -177,9 +182,9 @@ class Probe:
                 return
             self._source(sock)
             sock.settimeout(float(self.plan["connect_timeout"]))
-            target = (self.plan["host"], self.plan["port"])
             self._mark_sent()
             try:
+                target = _sockaddr(self.family, self.plan["host"], self.plan["port"])
                 sock.connect(target)
             except TimeoutError:
                 self.report["connected"] = False
@@ -237,9 +242,9 @@ class Probe:
         if sock is None:
             return
         with sock:
-            target = (self.plan["host"], 0)
             self._mark_sent()
             try:
+                target = _sockaddr(self.family, self.plan["host"], 0)
                 sock.sendto(self.payload, target)
             except OSError as exc:
                 self._finish("refused", "send", exc)
@@ -271,7 +276,7 @@ class Probe:
                     len(message) >= 8
                     and message[0] == reply_type
                     and message[8:] == self.payload[8:]
-                    and peer[0] == self.plan["host"]
+                    and peer[0] == target[0]
                 ):
                     self.report["reply"] = message.hex()
                     self.report["reply_source"] = [peer[0], 0]

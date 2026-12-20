@@ -416,3 +416,22 @@ def test_a_frame_is_matched_as_its_packet() -> None:
     assert probe_packets.reply_packets(result, frames) == [frames[1]]
     index = probe_packets.RequestIndex(result, frames)
     assert index.requests(result) == [frames[0]]
+
+
+def test_a_scoped_destination_matches_the_unscoped_header() -> None:
+    """A stimulus to ``ff02::fb%eth0`` is found in a capture of ``ff02::fb`` (#133)."""
+    result = _result(
+        family=6,
+        destination=Endpoint(address="ff02::fb%eth0", port=5353),
+        source=Endpoint(address="fe80::2", port=40000),
+    )
+    out = _frame(
+        IPv6(src="fe80::2", dst="ff02::fb")
+        / UDP(sport=40000, dport=5353)
+        / Raw(probe_packets.marker(PROBE))
+    )
+    back = _frame(IPv6(src="ff02::fb", dst="fe80::2") / UDP(sport=5353, dport=40000))
+    assert probe_packets.request_packets(result, [out, back]) == [out]
+    assert probe_packets.reply_packets(result, [out, back]) == [back]
+    assert probe_packets.unscoped("fe80::1%eth0") == "fe80::1"
+    assert probe_packets.unscoped("10.0.0.1") == "10.0.0.1"
