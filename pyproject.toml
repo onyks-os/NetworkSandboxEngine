@@ -79,6 +79,9 @@ Issues = "https://github.com/onyks-os/NetworkSandboxEngine/issues"
 [tool.setuptools.packages.find]
 include = ["nse", "nse.*"]   # Packages ONLY the engine; tests/ are excluded.
 
+[tool.setuptools.package-data]
+nse = ["py.typed"]   # PEP 561: type checkers read NSE's own annotations.
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "strict"
