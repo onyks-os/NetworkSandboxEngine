@@ -22,6 +22,8 @@ SPDX-License-Identifier: MIT
   <a href="https://onyks-os.github.io/nse/"><img src="https://img.shields.io/badge/docs-mkdocs-526CFE?style=for-the-badge&logo=materialformkdocs&logoColor=white" alt="Documentation"></a>
   <a href="https://pypi.org/project/network-sandbox-engine/"><img src="https://img.shields.io/pypi/v/network-sandbox-engine?style=for-the-badge&logo=pypi" alt="PyPI"></a>
   <img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="License">
+  <a href="https://scorecard.dev/viewer/?uri=github.com/onyks-os/NetworkSandboxEngine"><img src="https://img.shields.io/ossf-scorecard/github.com/onyks-os/NetworkSandboxEngine?style=for-the-badge&label=OpenSSF%20Scorecard" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/18054"><img src="https://img.shields.io/cii/level/18054?style=for-the-badge&label=OpenSSF%20Best%20Practices" alt="OpenSSF Best Practices"></a>
 </p>
 
 <p align="center">
