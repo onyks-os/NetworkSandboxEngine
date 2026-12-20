@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- Stimuli to a scoped IPv6 address, such as mDNS to `ff02::fb%eth0` or a
+  link-local `fe80::1%eth0`, were refused at connect with EINVAL: the agents
+  passed the address as a pair, so the interface never reached the kernel.
+  They now resolve it with its interface index, and `requests_in()`,
+  `replies_in()` and `trace_matches()` match it against the unscoped address
+  a packet carries (#133).
+
 ## [3.2.0] - 2026-12-20
 
 ### Security

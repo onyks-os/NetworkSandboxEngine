@@ -181,11 +181,12 @@ def test_unknown_shapes_are_a_bug() -> None:
 
 class _Raw:
     sent: ClassVar[list[bytes]] = []
+    addresses: ClassVar[list[Any]] = []
     fail_create: ClassVar[int | None] = None
     fail_send_after: ClassVar[int | None] = None
 
     def __init__(self, family: int, kind: int, proto: int = 0) -> None:
-        self.kind = kind
+        self.kind, self.family = kind, family
         if kind == socket.SOCK_RAW and _Raw.fail_create is not None:
             raise OSError(_Raw.fail_create, os.strerror(_Raw.fail_create))
 
@@ -196,22 +197,25 @@ class _Raw:
         return None
 
     def connect(self, address: Any) -> None:
+        _Raw.addresses.append(address)
         if address[0] == "10.9.9.9":
             raise OSError(errno.ENETUNREACH, "Network is unreachable")
 
-    def getsockname(self) -> tuple[str, int]:
-        return ("10.0.1.2", 5555)
+    def getsockname(self) -> tuple[Any, ...]:
+        return ("fe80::2", 5555, 0, 0) if self.family == socket.AF_INET6 else ("10.0.1.2", 5555)
 
     def sendto(self, data: bytes, address: Any) -> int:
         if _Raw.fail_send_after is not None and len(_Raw.sent) >= _Raw.fail_send_after:
             raise OSError(errno.EPERM, "Operation not permitted")
         _Raw.sent.append(data)
+        _Raw.addresses.append(address)
         return len(data)
 
 
 @pytest.fixture
 def raw(monkeypatch: pytest.MonkeyPatch) -> type[_Raw]:
     _Raw.sent, _Raw.fail_create, _Raw.fail_send_after = [], None, None
+    _Raw.addresses = []
     monkeypatch.setattr(agent.socket, "socket", _Raw)
     return _Raw
 
@@ -241,6 +245,17 @@ def test_a_send_refused_midway_counts_what_left(raw: type[_Raw]) -> None:
 def test_no_route_is_refused_at_connect(raw: type[_Raw]) -> None:
     report = agent.run(stimuli.gre("10.9.9.9").plan(PROBE))
     assert (report["outcome"], report["stage"]) == ("refused", "connect")
+
+
+def test_a_scoped_destination_keeps_its_scope_and_leaves_it_out_of_the_header(
+    raw: type[_Raw],
+) -> None:
+    """``ff02::fb%lo``: the kernel needs the interface index, the IPv6 header has no scope."""
+    index = socket.if_nametoindex("lo")
+    report = agent.run(stimuli.fragments("ff02::fb%lo", 5353).plan(PROBE))
+    assert report["outcome"] == "sent", report
+    assert raw.addresses == [("ff02::fb", 5353, 0, index)] + [("ff02::fb", 0, 0, index)] * 2
+    assert all(IPv6(p).dst == "ff02::fb" for p in raw.sent)
 
 
 def test_main_reports_a_bad_plan(capsys: pytest.CaptureFixture[str]) -> None:
@@ -461,6 +476,8 @@ def test_trace_matching_for_shapes() -> None:
     flags = stimuli.trace_matches(stimuli.tcp_flags(HOST[4], 80, "S"))
     assert flags(event("tcp", 80))
     assert not flags(event("tcp", 81))
+    scoped = stimuli.trace_matches(stimuli.fragments("ff02::fb%eth0", 5353))
+    assert scoped(event("udp", 5353, dst="ff02::fb"))  # the trace prints no scope
 
 
 def test_an_odd_length_checksum_is_padded() -> None:

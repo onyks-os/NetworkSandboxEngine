@@ -921,7 +921,7 @@ def trace_matches(stimulus: Stimulus) -> Callable[[TraceEvent], bool]:
     the port, which is what ``nft monitor trace`` prints; a probe ID is not in
     the trace. Give a canary a destination nothing else in the test uses.
     """
-    host = ipaddress.ip_address(stimulus.host)
+    host = ipaddress.ip_address(probe_packets.unscoped(stimulus.host))
     protocol = stimulus.transport
     # A fragment past the first holds no port, and the trace prints none for it.
     ports = stimulus.transport in ("udp", "tcp") and not (

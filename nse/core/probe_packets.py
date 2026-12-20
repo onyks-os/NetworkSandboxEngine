@@ -53,6 +53,11 @@ def marker(probe_id: str) -> bytes:
     return MARKER + probe_id.encode("ascii")
 
 
+def unscoped(address: str) -> str:
+    """*address* without its IPv6 scope (``fe80::1%eth0``): a packet's header holds none."""
+    return address.partition("%")[0]
+
+
 def family_of(address: str) -> int:
     """4 or 6 for an IP literal; ``ValueError`` for anything else (no name lookup)."""
     return ipaddress.ip_address(address).version
@@ -306,7 +311,7 @@ def request_packets(
         shape = _shape(packet)
         if shape is None or not _transport_matches(result, shape):
             continue
-        if not nat and shape.destination != result.destination.address:
+        if not nat and shape.destination != unscoped(result.destination.address):
             continue
         if result.transport == "icmp":
             if shape.icmp_type in (8, 128) and _carried_probe(shape) == result.probe_id:
@@ -379,7 +384,7 @@ class RequestIndex:
             shape = _shape(packet)
             if shape is None:
                 continue
-            if not nat and shape.destination != template.destination.address:
+            if not nat and shape.destination != unscoped(template.destination.address):
                 continue
             if not _transport_matches(template, shape):
                 continue
@@ -421,7 +426,7 @@ def reply_packets(
         shape = _shape(packet)
         if shape is None or not _transport_matches(result, shape):
             continue
-        if not nat and shape.source != result.destination.address:
+        if not nat and shape.source != unscoped(result.destination.address):
             continue
         if result.transport == "icmp":
             if shape.icmp_type in (0, 129) and _carried_probe(shape) == result.probe_id:
