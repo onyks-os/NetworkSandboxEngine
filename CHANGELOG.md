@@ -10,6 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Added
 
+- `nse.vm.Machine.power_off()` powers a guest off under the running capture
+  and judges the window up to its death. The guest sends heartbeats until it
+  dies and QEMU's `SHUTDOWN` event ends the window, in place of a closing
+  beacon nobody is left to send. `CaptureReport.terminal` (`TerminalEvent`)
+  states the blind interval between the last heartbeat and the event;
+  `window_complete` is `None` when a heartbeat is missing, a gap exceeds
+  `max_gap`, or a frame follows the event (#139).
 - NSE ships a `py.typed` marker (PEP 561), in the wheel and the sdist, so
   type checkers in projects that use NSE read its annotations instead of
   treating every NSE object as `Any` (#132).

@@ -193,6 +193,22 @@ It is `False` when one of them fails. Without expected beacons it is `None`:
 nothing shows that the file covers the window. `correlate()` accepts an
 absence on the wire only when `window_complete` is `True`.
 
+**When the machine powers off.** It cannot send a closing beacon. For a guest
+run by `nse.vm`, `power_off()` ends the window at QEMU's `SHUTDOWN` event, and
+the guest sends heartbeats until it dies:
+
+```python
+machine.start_capture()
+report, packets = machine.power_off(heartbeat=0.2, max_gap=1.0)
+assert report.window_complete, report.terminal
+print(f"blind for the last {report.terminal.blind_interval:.3f} s")
+```
+
+`window_complete` is `None`, with the reasons in `report.terminal.problems`,
+when a heartbeat is missing, a gap exceeds `max_gap` (the last gap runs up to
+the event), or a frame follows the event. Even a complete window claims only
+"nothing left, apart from at most `blind_interval` seconds before power-off".
+
 **Which packets lie between two beacons.** Every packet `from_pcap` or a live
 capture returns carries `nse_index`, its frame's place in the capture (from
 0), the same count as a sighting's `index`.

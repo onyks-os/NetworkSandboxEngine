@@ -13,6 +13,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import socket
@@ -27,7 +28,8 @@ from typing import Any
 
 import pytest
 
-from nse import _agents, stimuli, vm
+from nse import TerminalEvent, _agents, stimuli, vm
+from nse._agents.beacon import heartbeat_token
 from nse.core import beacons
 from nse.core.process import ProcessStartError
 from nse.formats.beacon import clocked_frame
@@ -80,8 +82,8 @@ class Server(threading.Thread):
         self.listener.close()
 
 
-def _pcap_record(frame: bytes) -> bytes:
-    now = time.time()
+def _pcap_record(frame: bytes, at: float | None = None) -> bytes:
+    now = (time.time() if at is None else at) - 3558.6  # filter-dump's clock is its own
     return struct.pack("<IIII", int(now), int(now % 1 * 1e6), len(frame), len(frame)) + frame
 
 
@@ -97,6 +99,9 @@ class FakeGuest:
         self.stale = True  # the first agent connection finds an old reply first
         self.beacon_frames = 2
         self.suspend_error = False
+        self.beats: list[tuple[int, float]] = [(0, -0.4), (1, -0.2), (2, -0.1)]
+        self.seed = ""
+        self.last_words: list[tuple[bytes, float]] = []  # frames around the power-off
         self.process = subprocess.Popen(["sleep", "60"])
         self.qmp = Server(control / "qmp", self._qmp, b'{"QMP": {"version": {}}}\n')
         self.qga = Server(control / "qga", self._qga)
@@ -164,7 +169,12 @@ class FakeGuest:
             return {}
         if name == "guest-exec":
             argv = [args["path"], *args.get("arg", [])]
-            if argv[:2] == ["/bin/sh", "-c"] and "python3 -I -S -c" in argv[2]:
+            if argv[:2] == ["/bin/sh", "-c"] and "systemd-run" in argv[2]:
+                plan = argv[2][argv[2].rindex('{"iface"') : argv[2].rindex("}") + 1]
+                self.seed = json.loads(plan)["seed"]
+                self._beat(0, time.time())
+                argv = ["/bin/true"]
+            elif argv[:2] == ["/bin/sh", "-c"] and "python3 -I -S -c" in argv[2]:
                 argv = ["/bin/sh", "-c", f"echo '{json.dumps(self._beacon(argv[2]))}'"]
             elif argv[:2] == ["/bin/sh", "-c"] and "/sys/class/net/" in argv[2]:
                 argv = ["/bin/sh", "-c", "echo eth0"]
@@ -209,9 +219,28 @@ class FakeGuest:
             if args["mode"] == "reboot":
                 self.qmp.emit({"event": "RESET"})
             else:
+                self._die()
                 self.process.terminate()
             return _NO_REPLY
         raise OSError(f"unknown command {name}")
+
+    def _write(self, frame: bytes, at: float) -> None:
+        if self.pcap is not None:
+            with self.pcap.open("ab") as pcap:
+                pcap.write(_pcap_record(frame, at))
+
+    def _beat(self, n: int, at: float) -> None:
+        self._write(clocked_frame("heartbeat", heartbeat_token(self.seed, n), BOOT, 1, 1), at)
+
+    def _die(self) -> None:
+        """Beat until the power-off, which comes 0.4 s after the first heartbeat."""
+        at = time.time() + 0.4
+        for n, offset in self.beats[1:] if self.seed else ():
+            self._beat(n, at + offset)
+        for frame, offset in self.last_words:
+            self._write(frame, at + offset)
+        stamp = {"seconds": int(at), "microseconds": int(at % 1 * 1e6)}
+        self.qmp.emit({"event": "SHUTDOWN", "timestamp": stamp})
 
     def _beacon(self, command: str) -> dict[str, Any]:
         plan = json.loads(shlex.split(command)[-1])
@@ -634,6 +663,75 @@ def test_a_missing_closing_beacon_makes_the_window_incomplete(
     report, _packets = m.stop_capture()
     assert report.beacons_missing == ["stop"]
     assert report.window_complete is False
+
+
+def test_a_power_off_closes_the_window(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, guest = machine
+    m.start_capture()
+    guest.last_words = [(b"\xff" * 12 + b"\x08\x00" + bytes(46), -0.05)]
+    report, packets = m.power_off()
+    terminal = report.terminal
+    assert isinstance(terminal, TerminalEvent)
+    assert terminal.problems == []
+    assert terminal.event == "SHUTDOWN"
+    assert terminal.heartbeats_seen == 3
+    assert terminal.blind_interval == pytest.approx(0.1, abs=0.09)
+    assert report.window_complete is True
+    assert len(packets) == 1
+    with pytest.raises(vm.MachineError, match="no capture is running"):
+        m.power_off()
+
+
+@pytest.mark.parametrize(
+    ("beats", "last_words", "problem"),
+    [
+        ([(0, -0.4), (2, -0.1)], [], "1 heartbeat\\(s\\) missing"),
+        ([(0, -0.4)], [], "without a heartbeat"),
+        ([(0, -0.4), (1, -0.2), (2, -0.1)], [(b"\xff" * 60, 0.2)], "1 frame\\(s\\) read after"),
+    ],
+)
+def test_a_power_off_that_cannot_vouch_is_inconclusive(
+    machine: tuple[vm.Machine, FakeGuest],
+    beats: list[tuple[int, float]],
+    last_words: list[tuple[bytes, float]],
+    problem: str,
+) -> None:
+    m, guest = machine
+    guest.beats, guest.last_words = beats, last_words
+    m.start_capture()
+    report, _packets = m.power_off(heartbeat=0.1, max_gap=0.35)
+    assert report.window_complete is None
+    assert report.terminal is not None
+    assert re.search(problem, " ".join(report.terminal.problems)), report.terminal
+
+
+def test_a_capture_without_heartbeats_says_so(tmp_path: Path) -> None:
+    path = tmp_path / "x.pcap"
+    path.write_bytes(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    terminal = vm._terminal_event(
+        path, ["0" * 32], elapsed=1.0, clock_error=0.1, interval=0.1, max_gap=1.0
+    )
+    assert terminal.problems == ["no heartbeat was read"]
+    assert terminal.blind_interval is None
+    assert terminal.largest_gap is None
+
+
+def test_power_off_needs_a_capture_a_sane_interval_and_heartbeats(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, guest = machine
+    with pytest.raises(vm.MachineError, match="no capture is running"):
+        m.power_off()
+    m.start_capture()
+    with pytest.raises(ValueError, match="max_gap"):
+        m.power_off(heartbeat=1.0, max_gap=1.0)
+    monkeypatch.setattr(m, "_exec", lambda *args: (-1, "", ""))
+    clock = iter(range(0, 10_000, 5))
+    with monkeypatch.context() as patch:
+        patch.setattr(vm.time, "monotonic", lambda: float(next(clock)))
+        with pytest.raises(vm.MachineError, match="no heartbeat reached the capture"):
+            m._start_heartbeats("eth0", "0" * 32, 0.1, m._capture[1])  # type: ignore[index]
+    assert guest.process.poll() is None  # not powered off: nothing would have watched it
 
 
 def test_a_beacon_that_cannot_be_sent_stops_the_capture(

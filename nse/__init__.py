@@ -33,6 +33,7 @@ from .models.capture_report import (
     CaptureLimits,
     CaptureReport,
     SenderClock,
+    TerminalEvent,
 )
 from .models.clock import BootClock, ClockMap, EventMark, MappedTime
 from .models.experiment_report import ExperimentReport, PositiveControl
@@ -112,6 +113,7 @@ __all__ = [
     "StreamAttempt",
     "StreamLog",
     "StreamStartError",
+    "TerminalEvent",
     "TestRequest",
     "TopologyType",
     "TraceEvent",

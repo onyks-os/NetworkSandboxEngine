@@ -7,6 +7,7 @@ to a real capture is shown by the integration tests.
 from __future__ import annotations
 
 import errno
+import json
 import threading
 from typing import Any
 
@@ -153,3 +154,32 @@ async def test_send_runs_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(beacons, "_send_here", lambda iface, data: bytes(6))
     beacon = await beacons.send("veth0", None, "async")
     assert beacon.label == "async"
+
+
+def test_heartbeats_go_on_past_a_failed_send(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nse._agents import beacon as agent
+
+    class Killed(Exception):
+        pass
+
+    tokens: list[str] = []
+
+    def send(plan: dict[str, str]) -> dict[str, object]:
+        tokens.append(plan["token"])
+        if len(tokens) == 1:
+            raise OSError("Network is down")
+        return {}
+
+    def sleep(_seconds: float) -> None:
+        if len(tokens) == 3:
+            raise Killed
+
+    monkeypatch.setattr(agent, "send", send)
+    monkeypatch.setattr(agent.time, "sleep", sleep)
+    monkeypatch.setattr(agent, "_undumpable", lambda: None)
+    plan = {"iface": "eth0", "label": "heartbeat", "seed": "ab" * 16, "interval": 0.2}
+    with pytest.raises(Killed):
+        agent.main(["beacon", json.dumps(plan)])
+    assert tokens == [agent.heartbeat_token("ab" * 16, n) for n in range(3)]
+    assert len(set(tokens)) == 3
+    assert agent.main(["beacon", json.dumps({**plan, "interval": 0})]) == 1

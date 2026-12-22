@@ -14,6 +14,12 @@ token, carries the clocks read just after. It prints one JSON line with
 everything it sent (``"event": "beacon"``), or ``"event": "error"`` and exits
 non-zero if it could not send.
 
+The plan ``{"iface": ..., "label": ..., "seed": ..., "interval": ...}`` sends
+heartbeats until the process is killed: beacon *n* (from 0) carries the token
+:func:`heartbeat_token` derives from ``seed`` (32 hex digits) and *n*, one every
+``interval`` seconds. A send that fails is skipped, never retried late. It
+prints nothing.
+
 The plan ``{"mark": LABEL}`` sends nothing: it prints an event mark, one JSON
 line ``{"event": "mark", "label": ..., "boot_id": ..., "boottime": ...,
 "monotonic": ...}`` (seconds), the clocks the beacons carry, read now. A
@@ -28,6 +34,8 @@ Standard library only: this runs where NSE may not be installed.
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import secrets
 import socket
@@ -117,6 +125,27 @@ def send(plan: dict[str, str]) -> dict[str, object]:
     }
 
 
+HEARTBEAT_KEYS = {"iface", "label", "seed", "interval"}
+
+
+def heartbeat_token(seed: str, n: int) -> str:
+    """The token of heartbeat *n*: whoever knows *seed* can tell every heartbeat apart."""
+    return hashlib.sha256(bytes.fromhex(seed) + n.to_bytes(8, "big")).hexdigest()[:32]
+
+
+def heartbeat(plan: dict[str, object]) -> None:
+    interval = float(plan["interval"])  # type: ignore[arg-type]
+    if not 0 < interval <= 60:
+        raise ValueError("a heartbeat interval is in (0, 60] seconds")
+    beat = {"iface": str(plan["iface"]), "label": str(plan["label"])}
+    n = 0
+    while True:
+        with contextlib.suppress(OSError):  # a link going down: the gap shows in the capture
+            send({**beat, "token": heartbeat_token(str(plan["seed"]), n)})
+        n += 1
+        time.sleep(interval)
+
+
 def _undumpable() -> None:
     """Keep code with this process's UID out of it (/proc/<pid>/fd, ptrace): it reports verdicts."""
     import ctypes
@@ -131,6 +160,9 @@ def main(argv: list[str]) -> int:
         plan = json.loads(argv[1])
         if isinstance(plan, dict) and set(plan) == {"mark"}:
             report = mark(str(plan["mark"]))
+        elif isinstance(plan, dict) and set(plan) == HEARTBEAT_KEYS:
+            heartbeat(plan)
+            return 0
         else:
             report = send(plan)
     except (OSError, ValueError, KeyError, IndexError) as exc:
