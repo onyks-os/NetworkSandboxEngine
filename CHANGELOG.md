@@ -14,6 +14,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   type checkers in projects that use NSE read its annotations instead of
   treating every NSE object as `Any` (#132).
 
+### Changed
+
+- A live capture whose kernel gives no drop counters is judged by its beacons,
+  as a pcap file already was: `window_complete` is `True` only if at least one
+  beacon was expected and every one was seen, and stays `None` otherwise. The
+  new `CaptureReport.completeness_basis` says what a complete window rests on:
+  `"counters"`, or `"beacons"`, which shows the capture was open across the
+  window but not that nothing in it was dropped (#138).
+
 ### Fixed
 
 - Stimuli to a scoped IPv6 address, such as mDNS to `ff02::fb%eth0` or a

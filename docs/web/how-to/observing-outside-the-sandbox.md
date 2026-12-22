@@ -183,7 +183,7 @@ counters are unknown.
 
 **When the window is complete.** For a live capture, `window_complete` rests
 on the kernel's drop counters. A pcap file has none, so its beacons stand in
-for them. `window_complete` is `True` only when all of these hold:
+for them, and `completeness_basis` is `"beacons"`. `window_complete` is `True` only when all of these hold:
 
 - the file is intact;
 - the snap length covers `required_bytes`, when it is given;
