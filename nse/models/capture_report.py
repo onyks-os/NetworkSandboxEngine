@@ -179,6 +179,47 @@ class BeaconSighting(BaseModel):
     )
 
 
+class TerminalEvent(BaseModel):
+    """The end of a window that no closing beacon can mark: the machine powered off.
+
+    The guest sent heartbeats, beacons every ``heartbeat_interval`` seconds,
+    until it died, and the window ends at an event seen from outside it, on
+    the capture's clock. It vouches for the window only when :attr:`problems`
+    is empty; even then the last :attr:`blind_interval` seconds before the
+    event were not covered by a heartbeat.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    event: str = Field(description="What ended the window, e.g. QEMU's SHUTDOWN QMP event.")
+    at: float = Field(description="When it happened on the capture's clock, at the latest.")
+    clock_error: float = Field(ge=0, description="Seconds by which *at* may be too late.")
+    heartbeat_interval: float = Field(description="Seconds the guest waited between heartbeats.")
+    max_gap: float = Field(
+        description="Longest gap allowed between heartbeats, and before the event."
+    )
+    heartbeats_seen: int = Field(ge=0, description="Heartbeats the capture read.")
+    last_heartbeat_at: float | None = Field(
+        default=None,
+        description="When the capture read the last heartbeat, on its clock; None if none.",
+    )
+    largest_gap: float | None = Field(
+        default=None,
+        description="Longest time between two heartbeats read, or the last one and the event.",
+    )
+    frames_after: int = Field(ge=0, description="Frames the capture read after the event.")
+    problems: list[str] = Field(
+        default_factory=list, description="Why the event cannot close the window; empty if it can."
+    )
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def blind_interval(self) -> float | None:
+        """Seconds between the last heartbeat read and the event, at most: the claim is
+        "nothing left, apart from at most this long before power-off"."""
+        return None if self.last_heartbeat_at is None else self.at - self.last_heartbeat_at
+
+
 class CaptureReport(BaseModel):
     """Result of one capture session, produced once and shared by stop()/stop_report()."""
 
@@ -296,6 +337,12 @@ class CaptureReport(BaseModel):
         description="Beacon frames the capture read, in order: only the expected ones when "
         "any is expected. They count in packets_observed but are never in the list "
         "stop() returns.",
+    )
+    terminal: TerminalEvent | None = Field(
+        default=None,
+        description="For a window closed by the machine powering off instead of a "
+        "closing beacon (nse.vm.Machine.power_off): how it ended, and whether that "
+        "can vouch for it.",
     )
     beacons_unexpected: int = Field(
         default=0,
@@ -448,7 +495,8 @@ class CaptureReport(BaseModel):
         and at least one beacon was expected and every expected beacon was
         seen. Without expected beacons it is ``None``: nothing shows the record
         covers the window. :attr:`completeness_basis` says which evidence a
-        ``True`` rests on.
+        ``True`` rests on. A window closed by a power-off (:attr:`terminal`)
+        is ``None`` whenever that event cannot vouch for it.
         """
         if not self.instrument_healthy:
             return False
@@ -461,6 +509,8 @@ class CaptureReport(BaseModel):
             for name in self.limits_reached
         ):
             return False
+        if self.terminal is not None and self.terminal.problems:
+            return None
         if self.kernel_packets is None or self.kernel_drops is None or self.source != "live":
             return True if self.beacons_expected else None  # completeness_basis "beacons"
         if self.kernel_drops:

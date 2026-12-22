@@ -29,7 +29,8 @@ and :meth:`Machine.stop_capture` bracket it with beacons sent from inside the
 guest, so an empty capture of a working NIC can be told apart from a capture
 that saw nothing; :meth:`Machine.mark` adds more, and their clocks give a
 :class:`~nse.models.clock.ClockMap` that stays valid across
-:meth:`Machine.suspend`.
+:meth:`Machine.suspend`. A guest that powers off cannot send the closing one:
+:meth:`Machine.power_off` ends the window at QEMU's ``SHUTDOWN`` event instead.
 
 Needs QEMU with KVM, ``qemu-img``, ``genisoimage`` or ``xorriso`` for a seed,
 and in the guest ``qemu-guest-agent`` with ``guest-exec`` allowed, plus
@@ -52,13 +53,18 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Sequence
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+from nse import _agents
+from nse._agents.beacon import heartbeat_token
 from nse.core import beacons
 from nse.core.async_work import run_blocking
 from nse.core.process import ProcessStartError, _setpriv_args
-from nse.models.capture_report import Beacon, CaptureReport
+from nse.formats import beacon as beacon_format
+from nse.formats import pcap
+from nse.models.capture_report import Beacon, CaptureReport, TerminalEvent
 from nse.models.process import EffectiveIdentity, ProcessIdentity, ProcessResult
 
 __all__ = ["Machine", "MachineError", "verify_image"]
@@ -804,17 +810,21 @@ class Machine:
             self._capture = None
             raise
 
-    def mark(self, label: str) -> Beacon:
-        """Send a beacon from the guest on the captured NIC; the capture must see it."""
-        if self._capture is None:
-            raise MachineError(f"{self.name}: no capture is running")
-        nic, _path, expected = self._capture
+    def _guest_iface(self, nic: int) -> str:
         mac = self.macs[nic]
         iface = self.succeed(
             f'for d in /sys/class/net/*; do [ "$(cat $d/address)" = {mac} ] && basename $d; done; true'
         ).strip()
         if not iface:
             raise MachineError(f"{self.name}: no interface with MAC {mac} in the guest")
+        return iface
+
+    def mark(self, label: str) -> Beacon:
+        """Send a beacon from the guest on the captured NIC; the capture must see it."""
+        if self._capture is None:
+            raise MachineError(f"{self.name}: no capture is running")
+        nic, _path, expected = self._capture
+        iface = self._guest_iface(nic)
         argv, token = beacons.agent_command(iface, label)
         status, out, err = self._exec(shlex.join(argv), timeout=60)
         try:
@@ -857,6 +867,69 @@ class Machine:
             path, required_bytes=required_bytes, expected_beacons=expected, keep=keep
         )
 
+    def power_off(
+        self,
+        *,
+        heartbeat: float = 0.2,
+        max_gap: float = 1.0,
+        timeout: float = 900,
+        required_bytes: int | None = None,
+        keep: Callable[[Any], bool] | None = None,
+    ) -> tuple[CaptureReport, list[Any]]:
+        """Power the guest off under the running capture, and read the capture up to its death.
+
+        A guest that powers off cannot send a closing beacon. It sends a
+        heartbeat every *heartbeat* seconds instead, until it dies, and QEMU's
+        ``SHUTDOWN`` event ends the window. The report's ``terminal`` holds
+        that event and the blind interval left before it; ``window_complete``
+        is ``None`` when a heartbeat is missing, a gap (the last one runs to
+        the event) exceeds *max_gap*, or a frame follows the event.
+
+        The guest needs systemd for the heartbeats to outlive its services;
+        elsewhere they may stop early, and the gap then says so.
+        """
+        if self._capture is None:
+            raise MachineError(f"{self.name}: no capture is running")
+        if not 0 < heartbeat < max_gap:
+            raise ValueError("a heartbeat is shorter than max_gap, and longer than 0")
+        nic, path, expected = self._capture
+        seed, iface = secrets.token_hex(16), self._guest_iface(nic)
+        began, launched = time.monotonic(), time.time()
+        self._start_heartbeats(iface, seed, heartbeat, path)
+        clock_error = time.time() - launched
+        self._agent("guest-shutdown", {"mode": "powerdown"}, reply=False)
+        event = self.wait_for_qmp_event("SHUTDOWN", timeout)
+        self.wait_for_shutdown(timeout)  # QEMU closes the capture file as it exits
+        self._capture = None
+        count = int((time.monotonic() - began) / heartbeat) + 2
+        report, packets = CaptureReport.from_pcap(
+            path, required_bytes=required_bytes, expected_beacons=expected, keep=keep
+        )
+        stamp = event["timestamp"]
+        terminal = _terminal_event(
+            path,
+            [heartbeat_token(seed, n) for n in range(count)],
+            elapsed=stamp["seconds"] + stamp["microseconds"] / 1e6 - launched,
+            clock_error=clock_error,
+            interval=heartbeat,
+            max_gap=max_gap,
+        )
+        return report.model_copy(update={"terminal": terminal}), packets
+
+    def _start_heartbeats(self, iface: str, seed: str, interval: float, path: Path) -> None:
+        plan = {"iface": iface, "label": "heartbeat", "seed": seed, "interval": interval}
+        beat = shlex.join(["python3", "-I", "-S", "-c", _agents.source("beacon"), json.dumps(plan)])
+        # Without default dependencies systemd does not stop the unit at shutdown: it
+        # lives until the final kill, after every service and its rules are gone.
+        unit = f"systemd-run --quiet --collect -p DefaultDependencies=no {beat}"
+        self._exec(f"if [ -d /run/systemd/system ]; then {unit}; else {beat}; fi", False, False)
+        first = bytes.fromhex(heartbeat_token(seed, 0))
+        deadline = time.monotonic() + 10
+        while first not in path.read_bytes():
+            if time.monotonic() > deadline:
+                raise MachineError(f"{self.name}: no heartbeat reached the capture")
+            time.sleep(0.05)
+
     # ------------------------------------------------------------------ internals
 
     def _agent(
@@ -870,6 +943,59 @@ class Machine:
         with contextlib.suppress(OSError):
             return (self.work / "qemu.log").read_text(errors="replace")[-2000:]
         return ""
+
+
+def _terminal_event(
+    path: Path,
+    tokens: list[str],
+    *,
+    elapsed: float,
+    clock_error: float,
+    interval: float,
+    max_gap: float,
+) -> TerminalEvent:
+    """Judge the window *path* holds, which QEMU's SHUTDOWN ended.
+
+    filter-dump stamps frames with its own clock, not the host's: the event is
+    placed on it from the first heartbeat, sent at most *clock_error* seconds
+    after the host launched them, *elapsed* seconds before the event. Counting
+    from the heartbeat itself puts the event as late as it can be, so the
+    blind interval is never understated.
+    """
+    order = {token: n for n, token in enumerate(tokens)}
+    beats: dict[int, float] = {}
+    stamps = []
+    with pcap.PcapScan(path) as scan:
+        for record in scan:
+            stamps.append(record.timestamp)
+            frame = beacon_format.decode(record.data)
+            if frame is not None and frame.token in order:
+                beats.setdefault(order[frame.token], record.timestamp)
+    times = [beats[n] for n in sorted(beats)]
+    at = (times[0] if times else max(stamps, default=0.0)) + elapsed
+    after = sum(stamp > at for stamp in stamps)
+    gaps = [later - sooner for sooner, later in pairwise([*times, at])]
+    problems = []
+    if not beats:
+        problems.append("no heartbeat was read")
+    elif len(beats) != max(beats) + 1:
+        problems.append(f"{max(beats) + 1 - len(beats)} heartbeat(s) missing among those read")
+    if gaps and max(gaps) > max_gap:
+        problems.append(f"{max(gaps):.3f}s without a heartbeat; at most {max_gap}s allowed")
+    if after:
+        problems.append(f"{after} frame(s) read after the event")
+    return TerminalEvent(
+        event="SHUTDOWN",
+        at=at,
+        clock_error=clock_error,
+        heartbeat_interval=interval,
+        max_gap=max_gap,
+        heartbeats_seen=len(beats),
+        last_heartbeat_at=times[-1] if times else None,
+        largest_gap=max(gaps, default=None),
+        frames_after=after,
+        problems=problems,
+    )
 
 
 def _err(status: dict[str, Any]) -> bytes:

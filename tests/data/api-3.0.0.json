@@ -174,6 +174,7 @@
     "stats_unavailable_reason",
     "stop_requested_at",
     "stopped_at",
+    "terminal",
     "termination",
     "window_complete"
    ],
@@ -2936,6 +2937,27 @@
      "returns": "None"
     }
    }
+  },
+  "TerminalEvent": {
+   "attributes": [
+    "at",
+    "blind_interval",
+    "clock_error",
+    "event",
+    "frames_after",
+    "heartbeat_interval",
+    "heartbeats_seen",
+    "largest_gap",
+    "last_heartbeat_at",
+    "max_gap",
+    "model_config",
+    "problems"
+   ],
+   "bases": [
+    "BaseModel"
+   ],
+   "kind": "class",
+   "methods": {}
   },
   "TestRequest": {
    "attributes": [
@@ -6162,6 +6184,43 @@
       }
      ],
      "returns": "Beacon"
+    },
+    "power_off": {
+     "async": false,
+     "kind": "function",
+     "params": [
+      {
+       "default": false,
+       "kind": "positional",
+       "name": "self"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "heartbeat"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "max_gap"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "timeout"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "required_bytes"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "keep"
+      }
+     ],
+     "returns": "tuple[CaptureReport, list[Any]]"
     },
     "qmp": {
      "async": false,

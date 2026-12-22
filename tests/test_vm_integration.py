@@ -157,7 +157,13 @@ def test_a_guest_end_to_end(tmp_path: Path) -> None:
         m.wait_for_agent(300)
         assert m.succeed("cat /proc/sys/kernel/random/boot_id") != boot
 
-        m.shutdown(120)
+        # Power off under capture: heartbeats until the guest dies, then SHUTDOWN.
+        m.start_capture()
+        report, _packets = m.power_off(timeout=120)
+        print(report.terminal)
+        assert report.terminal is not None
+        assert report.terminal.problems == [], report.terminal
+        assert report.window_complete is True, report.errors
         assert m.process is not None
         assert m.process.returncode == 0
     assert not (tmp_path / "guest" / "disk.qcow2").exists()
