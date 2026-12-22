@@ -393,7 +393,7 @@ interface was deleted; the loop did not stop in time; start had failed) and
 when its own report calls the window incomplete (`window_complete` is `False`:
 kernel drops, a limit reached, an expected beacon missing, a short snaplen),
 or cannot show it complete (`window_complete` is `None`: the kernel gave no
-drop counters). The error's `report` says which. An empty list only ever means
+drop counters and no beacon was expected). The error's `report` says which. An empty list only ever means
 *a working capture saw the whole window and nothing in it*. Calling `stop()` before
 `start()`, or `start()` twice, raises `CaptureStateError`. A capture is single
 use; `stop()` and `stop_report()` may be called repeatedly and in any order.
@@ -406,7 +406,8 @@ of raising:
 ```python
 report = await asserter.stop_report()
 report.instrument_healthy   # armed, ran until asked to stop, no backend error
-report.window_complete      # True / False / None (unknown: counters unavailable)
+report.window_complete      # True / False / None (unknown: no counters, no beacons)
+report.completeness_basis   # "counters", or "beacons" when the kernel gave none
 report.termination          # "stopped", "limit_reached", "start_failed", ...
 report.kernel_drops         # PACKET_STATISTICS drops, or None - never a guessed 0
 report.effective_filter     # the BPF expression actually attached
@@ -416,8 +417,11 @@ report.model_dump_json()    # for CI artefacts
 The report separates three questions. **Instrument health** says whether the
 capture worked. **Window completeness** says whether every matching packet
 between readiness and stop was read: the kernel's drop counter is zero and
-nothing remained unread. When the counters are unavailable this is `None`, not
-`True`. **Evidence sufficiency** is not in the report at all. A healthy, complete
+nothing remained unread. When the counters are unavailable, the expected
+[beacons](beacons.md) stand in for them, as for a pcap file: `True` only if
+every one was seen, `None` without any, and `completeness_basis` is
+`"beacons"`. That is a weaker guarantee: beacons show the capture was open
+across the window, not that nothing between them was dropped. **Evidence sufficiency** is not in the report at all. A healthy, complete
 capture of an empty interface still does not prove that your stimulus took that
 path, which is why the positive control below is still required.
 

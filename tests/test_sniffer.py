@@ -38,6 +38,7 @@ from nse import (
 )
 from nse.core import sniffer
 from nse.core.sniffer import DEFAULT_FILTER
+from nse.models.capture_report import Beacon, BeaconSighting
 
 pytestmark = pytest.mark.asyncio
 
@@ -196,6 +197,25 @@ async def test_unavailable_counters_are_unknown_never_zero(backend: Backend) -> 
     assert report.kernel_drops is None
     assert report.window_complete is None
     assert "PACKET_STATISTICS unavailable" in (report.stats_unavailable_reason or "")
+
+
+async def test_without_counters_the_beacons_vouch_for_a_live_window(backend: Backend) -> None:
+    # #138: the pcap-file rule, named as the weaker guarantee it is.
+    backend.stats = None
+    expected = Beacon(
+        label="end", token="0" * 32, iface="veth0", netns=None, sent_at=0.0, sent_monotonic=0.0
+    )
+    seen = BeaconSighting(label="end", token=expected.token, seen_at=0.0, index=0)
+    asserter = PCAPAsserter("veth0")
+    await asserter.start()
+    report = await asserter.stop_report()
+    assert report.completeness_basis == "beacons"
+    complete = report.model_copy(update={"beacons_expected": [expected], "beacons_seen": [seen]})
+    assert complete.window_complete is True
+    missing = report.model_copy(update={"beacons_expected": [expected]})
+    assert missing.window_complete is False
+    counted = report.model_copy(update={"kernel_packets": 0, "kernel_drops": 0})
+    assert counted.completeness_basis == "counters"
 
 
 async def test_unknown_completeness_makes_stop_refuse_the_window(backend: Backend) -> None:

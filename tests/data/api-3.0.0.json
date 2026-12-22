@@ -144,6 +144,7 @@
     "bytes_observed",
     "bytes_stored",
     "bytes_written",
+    "completeness_basis",
     "default_filter_replaced",
     "effective_filter",
     "errors",

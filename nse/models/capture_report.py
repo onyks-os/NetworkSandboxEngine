@@ -410,6 +410,25 @@ class CaptureReport(BaseModel):
 
     @computed_field  # type: ignore[prop-decorator]
     @property
+    def completeness_basis(self) -> Literal["counters", "beacons"]:
+        """The evidence :attr:`window_complete` rests on.
+
+        ``"counters"``: the kernel's drop counters, which show that no packet
+        was lost. ``"beacons"``: without counters (a pcap file, or a kernel
+        that gave none), the expected beacons only show that the capture was
+        open across the window they bracket, not that nothing between them
+        was dropped - a weaker guarantee.
+        """
+        if (
+            self.source == "live"
+            and self.kernel_packets is not None
+            and self.kernel_drops is not None
+        ):
+            return "counters"
+        return "beacons"
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
     def window_complete(self) -> bool | None:
         """Whether every packet matching the filter between start and stop was read
         and kept in the record: the PCAP file in file mode, the list otherwise.
@@ -417,17 +436,19 @@ class CaptureReport(BaseModel):
         ``False`` if the instrument was unhealthy, a limit truncated the window or
         the record, the file is incomplete, the kernel dropped packets, packets
         remained unread, an expected beacon was not seen, or the snaplen is below
-        the bytes the caller required; ``None`` when the drop counters are
-        unavailable, because completeness then cannot be shown either way. In
+        the bytes the caller required; ``None`` when neither drop counters nor
+        beacons are there to show completeness either way. In
         file mode the in-memory sample is not the record, so its limits do not
         count here.
 
         A report read from a pcap file NSE did not capture (``source`` is
-        ``"pcap_file"``) has no drop counters. Its beacons stand in for them:
-        it is ``True`` only when the file is intact, the snap length covers
-        ``required_bytes``, and at least one beacon was expected and every
-        expected beacon is in the file. Without expected beacons it is
-        ``None``: nothing shows the file covers the window.
+        ``"pcap_file"``) has no drop counters, nor has a live capture whose
+        kernel gave none. Their beacons stand in for them: it is ``True`` only
+        when the record is intact, the snap length covers ``required_bytes``,
+        and at least one beacon was expected and every expected beacon was
+        seen. Without expected beacons it is ``None``: nothing shows the record
+        covers the window. :attr:`completeness_basis` says which evidence a
+        ``True`` rests on.
         """
         if not self.instrument_healthy:
             return False
@@ -440,10 +461,8 @@ class CaptureReport(BaseModel):
             for name in self.limits_reached
         ):
             return False
-        if self.source == "pcap_file":
-            return True if self.beacons_expected else None
-        if self.kernel_packets is None or self.kernel_drops is None:
-            return None
+        if self.kernel_packets is None or self.kernel_drops is None or self.source != "live":
+            return True if self.beacons_expected else None  # completeness_basis "beacons"
         if self.kernel_drops:
             return False
         return self.packets_observed >= self.kernel_packets
