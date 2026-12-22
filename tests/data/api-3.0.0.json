@@ -5930,6 +5930,7 @@
   "Machine": {
    "attributes": [
     "booted",
+    "disk_size",
     "image",
     "macs",
     "name",
@@ -5998,6 +5999,11 @@
        "default": true,
        "kind": "keyword",
        "name": "checksums"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "disk_size"
       },
       {
        "default": true,
@@ -6352,6 +6358,11 @@
        "default": true,
        "kind": "positional",
        "name": "nic"
+      },
+      {
+       "default": true,
+       "kind": "keyword",
+       "name": "maxlen"
       }
      ],
      "returns": "Beacon"

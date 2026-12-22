@@ -99,6 +99,9 @@ class FakeGuest:
         self.stale = True  # the first agent connection finds an old reply first
         self.beacon_frames = 2
         self.suspend_error = False
+        self.dumps: list[dict[str, Any]] = []
+        self.refuse_dump = False
+        self.boot = BOOT
         self.beats: list[tuple[int, float]] = [(0, -0.4), (1, -0.2), (2, -0.1)]
         self.seed = ""
         self.last_words: list[tuple[bytes, float]] = []  # frames around the power-off
@@ -116,6 +119,11 @@ class FakeGuest:
         reply: dict[str, Any] = {"return": {}, "id": request["id"]}
         self.qmp.emit({"event": "NOISE"})  # events arrive between replies
         if name == "object-add":
+            if self.refuse_dump:
+                refusal = {"class": "GenericError", "desc": "no filter"}
+                conn.sendall(json.dumps({"error": refusal, "id": request["id"]}).encode() + b"\n")
+                return
+            self.dumps.append(args)
             self.pcap = Path(args["file"])
             self.pcap.write_bytes(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
         elif name == "query-status":
@@ -227,7 +235,8 @@ class FakeGuest:
     def _write(self, frame: bytes, at: float) -> None:
         if self.pcap is not None:
             with self.pcap.open("ab") as pcap:
-                pcap.write(_pcap_record(frame, at))
+                # Each filter-dump counts from the second it was created in.
+                pcap.write(_pcap_record(frame, at + 7 * len(self.dumps)))
 
     def _beat(self, n: int, at: float) -> None:
         self._write(clocked_frame("heartbeat", heartbeat_token(self.seed, n), BOOT, 1, 1), at)
@@ -248,25 +257,28 @@ class FakeGuest:
         mac = bytes.fromhex("525400000000")
         frames = [
             clocked_frame(
-                plan["label"], plan["token"], BOOT, int(now * 1e9), int(now * 1e9), source_mac=mac
+                plan["label"],
+                plan["token"],
+                self.boot,
+                int(now * 1e9),
+                int(now * 1e9),
+                source_mac=mac,
             ),
             clocked_frame(
                 plan["label"],
                 plan["token"],
-                BOOT,
+                self.boot,
                 int(now * 1e9),
                 int(now * 1e9),
                 follow_up=True,
                 source_mac=mac,
             ),
         ]
-        if self.pcap is not None:
-            with self.pcap.open("ab") as pcap:
-                for frame in frames[: self.beacon_frames]:
-                    pcap.write(_pcap_record(frame))
+        for frame in frames[: self.beacon_frames]:
+            self._write(frame, time.time())
         return {
             "event": "beacon", "label": plan["label"], "token": plan["token"], "iface": plan["iface"],
-            "sent_at": time.time(), "mac": "52:54:00:00:00:00", "boot_id": BOOT,
+            "sent_at": time.time(), "mac": "52:54:00:00:00:00", "boot_id": self.boot,
             "monotonic_before": now, "boottime_before": now, "monotonic_after": now, "boottime_after": now,
         }  # fmt: skip
 
@@ -401,7 +413,7 @@ def test_start_reports_what_qemu_said(tmp_path: Path, monkeypatch: pytest.Monkey
     image = tmp_path / "base.qcow2"
     image.write_bytes(b"not an image at all")
     m = vm.Machine("box", image, tmp_path, qemu="false")
-    info = json.dumps({"format": "raw"})
+    info = json.dumps({"format": "raw", "virtual-size": 1 << 20})
     monkeypatch.setattr(vm, "_run", lambda argv: info if argv[1] == "info" else "")
     with pytest.raises(vm.MachineError, match="QEMU did not start"):
         m.start()
@@ -616,9 +628,6 @@ def test_swap_network(machine: tuple[vm.Machine, FakeGuest]) -> None:
         f"netdev_add user,net=10.0.9.0/24,id={m._netdevs[1]}",
         f"device_add virtio-net-pci,netdev={m._netdevs[1]},id=nic1,mac={m.macs[1]}",
     ]
-    m.start_capture(1)
-    with pytest.raises(vm.MachineError, match="stop the capture"):
-        m.swap_network(1, "user")
 
 
 # --------------------------------------------------------------------------- capture
@@ -663,6 +672,123 @@ def test_a_missing_closing_beacon_makes_the_window_incomplete(
     report, _packets = m.stop_capture()
     assert report.beacons_missing == ["stop"]
     assert report.window_complete is False
+
+
+def test_a_capture_goes_on_across_a_swap(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, guest = machine
+    m.start_capture(1, maxlen=128)
+    guest._write(b"\xff" * 12 + b"\x08\x00" + b"old" + bytes(43), time.time())
+    m.swap_network(1, "user,net=10.0.9.0/24")
+    guest._write(b"\xff" * 12 + b"\x08\x00" + b"new" + bytes(43), time.time())
+    report, packets = m.stop_capture()
+    assert [d["maxlen"] for d in guest.dumps] == [128, 128]
+    assert guest.dumps[1]["netdev"] == m._netdevs[1] != guest.dumps[0]["netdev"]
+    assert [b.label for b in report.beacons_seen] == ["start", "unplug", "swap", "stop"]
+    assert report.window_complete is True, report.errors
+    assert [bytes(p)[14:17] for p in packets] == [b"old", b"new"]
+    seen = [b.seen_at for b in report.beacons_seen]
+    assert seen == sorted(seen)
+    assert seen[-1] - seen[0] < 5  # one clock, though the second file is 7 s ahead
+
+
+def test_a_swap_that_fails_leaves_the_window_incomplete(
+    machine: tuple[vm.Machine, FakeGuest],
+) -> None:
+    m, guest = machine
+    m.start_capture()
+    guest.refuse_dump = True
+    with pytest.raises(vm.MachineError, match="no filter"):
+        m.swap_network(0, "user")
+    report, _packets = m.stop_capture()
+    assert report.window_complete is False
+    assert any("swapped under the capture" in error for error in report.errors)
+
+
+def test_a_new_link_that_never_comes_up_fails_the_swap(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, _guest = machine
+    calls: list[str] = []
+
+    def mark(label: str) -> None:
+        calls.append(label)
+        raise vm.MachineError("Network is down")
+
+    monkeypatch.setattr(m, "mark", mark)
+    with pytest.raises(vm.MachineError, match="Network is down"):
+        m._mark_when_up("swap", 0.3)
+    assert len(calls) > 1
+
+
+@pytest.mark.parametrize(
+    ("beacon_frames", "boot", "ahead", "problem"),
+    [
+        (0, BOOT, 0.0, "was not captured"),
+        (2, BOOT.replace("0f", "ff"), 0.0, "rebooted"),
+        (2, BOOT, 0.5, "not whole seconds"),
+    ],
+)
+def test_links_whose_clocks_cannot_be_joined_are_an_error(
+    machine: tuple[vm.Machine, FakeGuest],
+    monkeypatch: pytest.MonkeyPatch,
+    beacon_frames: int,
+    boot: str,
+    ahead: float,
+    problem: str,
+) -> None:
+    m, guest = machine
+    m.start_capture()
+    mark_when_up = m._mark_when_up
+
+    def change(label: str, timeout: float) -> Any:
+        guest.beacon_frames, guest.boot = beacon_frames, boot
+        write = guest._write
+        monkeypatch.setattr(guest, "_write", lambda frame, at: write(frame, at + ahead))
+        beacon = mark_when_up(label, timeout)
+        guest.beacon_frames = 2
+        return beacon
+
+    monkeypatch.setattr(m, "_mark_when_up", change)
+    m.swap_network(0, "user")
+    report, _packets = m.stop_capture()
+    assert report.window_complete is False
+    assert any(problem in error for error in report.errors), report.errors
+
+
+def test_a_snap_length_that_would_cut_a_beacon_is_refused(
+    machine: tuple[vm.Machine, FakeGuest],
+) -> None:
+    m, _guest = machine
+    with pytest.raises(ValueError, match="at least 84"):
+        m.start_capture(maxlen=vm.MIN_MAXLEN - 1)
+    m.start_capture(maxlen=vm.MIN_MAXLEN)
+    m.mark("nine char")
+    with pytest.raises(ValueError, match="does not fit"):
+        m.mark("ten chars!")
+    frame = clocked_frame("nine char", "0" * 32, BOOT, 1, 1)
+    assert len(frame) == vm.MIN_MAXLEN
+
+
+def test_the_disk_is_never_smaller_than_the_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs: list[list[str]] = []
+
+    def run(argv: list[str]) -> str:
+        runs.append(argv)
+        if argv[1] == "create":
+            raise vm.MachineError("stop here")
+        return json.dumps({"format": "qcow2", "virtual-size": 3 << 30})
+
+    monkeypatch.setattr(vm, "_run", run)
+    small = vm.Machine("small", "base.qcow2", tmp_path, disk_size=(3 << 30) - 1)
+    with pytest.raises(ValueError, match="below the image"):
+        small.start()
+    for size, expected in ((8 << 30, 8 << 30), (None, 3 << 30)):
+        with vm.Machine("ok", "base.qcow2", tmp_path, disk_size=size) as m:
+            with pytest.raises(vm.MachineError, match="stop here"):
+                m.start()
+            assert runs[-1][-1] == str(expected)
 
 
 def test_a_power_off_closes_the_window(machine: tuple[vm.Machine, FakeGuest]) -> None:
@@ -730,7 +856,7 @@ def test_power_off_needs_a_capture_a_sane_interval_and_heartbeats(
     with monkeypatch.context() as patch:
         patch.setattr(vm.time, "monotonic", lambda: float(next(clock)))
         with pytest.raises(vm.MachineError, match="no heartbeat reached the capture"):
-            m._start_heartbeats("eth0", "0" * 32, 0.1, m._capture[1])  # type: ignore[index]
+            m._start_heartbeats("eth0", "0" * 32, 0.1, m._capture.path)  # type: ignore[union-attr]
     assert guest.process.poll() is None  # not powered off: nothing would have watched it
 
 
