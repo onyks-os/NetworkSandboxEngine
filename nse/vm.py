@@ -49,10 +49,12 @@ import secrets
 import shlex
 import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -76,6 +78,9 @@ printf 'nse-identity-end\\n'
 exec "$@" </dev/null
 """
 _IDENTITY_END = b"nse-identity-end\n"
+_BEACON_BYTES = 75  # of a clocked beacon frame, before its label
+#: Fewest bytes of a frame a capture may keep: a beacon with NSE's own longest label.
+MIN_MAXLEN = _BEACON_BYTES + len("heartbeat")
 _CHUNK = 1 << 20  # bytes per guest-file read or write
 _MAX_REPLY = 64 << 20
 
@@ -267,6 +272,23 @@ def _agent(path: Path, command: str, arguments: dict[str, Any] | None, *, reply:
         lines.close()
 
 
+@dataclass
+class _Capture:
+    """A running capture: one pcap file per backend its NIC was plugged into."""
+
+    nic: int
+    maxlen: int | None
+    paths: list[Path]
+    expected: list[Beacon] = field(default_factory=list)
+    seams: list[tuple[Beacon, Beacon]] = field(default_factory=list)  # around each swap
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def path(self) -> Path:
+        """The file being written."""
+        return self.paths[-1]
+
+
 class Machine:
     """One disposable QEMU guest, controlled over the guest agent.
 
@@ -277,7 +299,9 @@ class Machine:
     without its id (``"user"``, ``"socket,mcast=230.0.0.1:1234"``, ...); NIC
     *i* is ``nic<i>`` with MAC :attr:`macs` ``[i]``. *user_data* becomes a
     cloud-init seed. *firmware* is ``(code, vars_template)`` for UEFI; the
-    template is copied. *qemu_args* are appended to the command line.
+    template is copied. *disk_size* is the guest disk's size in bytes, at least
+    the image's own (the default); cloud-init grows the root filesystem into it.
+    *qemu_args* are appended to the command line.
 
     :meth:`close` (or leaving the ``with`` block) kills QEMU and deletes the
     overlay, seed and sockets; logs and captures stay.
@@ -296,6 +320,7 @@ class Machine:
         firmware: tuple[str | os.PathLike[str], str | os.PathLike[str]] | None = None,
         digest: str | None = None,
         checksums: str | os.PathLike[str] | None = None,
+        disk_size: int | None = None,
         qemu: str = "qemu-system-x86_64",
         qemu_args: Sequence[str] = (),
     ) -> None:
@@ -308,12 +333,13 @@ class Machine:
         self.memory, self.cpus = memory, cpus
         self.user_data, self.firmware = user_data, firmware
         self.digest, self.checksums = digest, checksums
+        self.disk_size = disk_size
         self.qemu, self.qemu_args = qemu, list(qemu_args)
         self.process: subprocess.Popen[bytes] | None = None
         self._control: Path | None = None
         self._qmp: _QMP | None = None
         self._netdevs = [f"net{i}" for i in range(len(nics))]
-        self._capture: tuple[int, Path, list[Beacon]] | None = None
+        self._capture: _Capture | None = None
         self._captures = 0
 
     # ------------------------------------------------------------------ lifecycle
@@ -331,9 +357,12 @@ class Machine:
             return
         if self.digest is not None or self.checksums is not None:
             verify_image(self.image, digest=self.digest, checksums=self.checksums)
+        info = json.loads(_run(["qemu-img", "info", "--output=json", str(self.image)]))
+        size = info["virtual-size"] if self.disk_size is None else self.disk_size
+        if size < info["virtual-size"]:  # the guest would lose the end of its disk
+            raise ValueError(f"disk_size {size} is below the image's {info['virtual-size']} bytes")
         self.work.mkdir(parents=True, exist_ok=True)
         self._control = Path(tempfile.mkdtemp(prefix="nse-vm-"))  # short: AF_UNIX paths
-        info = json.loads(_run(["qemu-img", "info", "--output=json", str(self.image)]))
         disk = self.work / "disk.qcow2"
         disk.unlink(missing_ok=True)
         _run(
@@ -348,6 +377,7 @@ class Machine:
                 "-b",
                 str(self.image),
                 str(disk),
+                str(size),
             ]
         )
         with (self.work / "qemu.log").open("ab") as log:
@@ -747,11 +777,36 @@ class Machine:
         """Unplug NIC *nic* and plug a new one, same MAC, into *backend*.
 
         The guest sees the link go and a new one come, as a laptop moving
-        between networks. A capture on that NIC must be stopped first.
+        between networks. A capture on that NIC goes on: it records the new
+        link from before the new NIC is plugged, and beacons (``unplug``,
+        ``swap``) close the old link and open the new one, each within
+        *timeout*. If any step fails, that capture's window is not complete.
         """
         self._nic_indexes(nic)
-        if self._capture is not None and self._capture[0] == nic:
-            raise MachineError(f"{self.name}: stop the capture on nic{nic} before swapping it")
+        capture = self._capture if self._capture and self._capture.nic == nic else None
+        if capture is None:
+            self._swap(nic, backend, timeout, None)
+            return
+        capture.problems.append(
+            f"nic{nic} was swapped under the capture, and not all of it was seen"
+        )
+        unplugged = self.mark("unplug")
+        self._swap(nic, backend, timeout, capture)
+        capture.seams.append((unplugged, self._mark_when_up("swap", timeout)))
+        capture.problems.pop()
+
+    def _mark_when_up(self, label: str, timeout: float) -> Beacon:
+        """:meth:`mark`, retried until the guest has brought the new link up."""
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                return self.mark(label)
+            except MachineError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.2)
+
+    def _swap(self, nic: int, backend: str, timeout: float, capture: _Capture | None) -> None:
         self.qmp("device_del", {"id": f"nic{nic}"})
         self.wait_for_qmp_event(
             lambda e: (
@@ -760,10 +815,17 @@ class Machine:
             ),
             timeout,
         )
+        if capture is not None:
+            self.qmp("object-del", {"id": "nse-capture"})
         self.qmp("netdev_del", {"id": self._netdevs[nic]})
         self._netdevs[nic] = f"net{nic}x{secrets.token_hex(2)}"
         self.nics[nic] = backend
         self._hmp(f"netdev_add {backend},id={self._netdevs[nic]}")
+        if capture is not None:
+            first = capture.paths[0]
+            path = first.with_name(f"{first.stem}.{len(capture.paths)}.pcap")
+            self._dump(nic, path, capture.maxlen)
+            capture.paths.append(path)
         self._hmp(
             f"device_add virtio-net-pci,netdev={self._netdevs[nic]},id=nic{nic},mac={self.macs[nic]}"
         )
@@ -782,26 +844,23 @@ class Machine:
 
     # ------------------------------------------------------------------ capture
 
-    def start_capture(self, nic: int = 0) -> Beacon:
+    def start_capture(self, nic: int = 0, *, maxlen: int | None = None) -> Beacon:
         """Start QEMU's ``filter-dump`` on NIC *nic*, then send a beacon from the guest.
 
-        Returns that beacon. Only one capture runs at a time.
+        Returns that beacon. Only one capture runs at a time. *maxlen* keeps
+        that many bytes of each frame (whole frames by default); the report
+        has it as ``snaplen``. It is at least ``MIN_MAXLEN``, or the beacons
+        would be cut too; a :meth:`mark` label must fit in what is left.
         """
         self._nic_indexes(nic)
+        if maxlen is not None and maxlen < MIN_MAXLEN:
+            raise ValueError(f"maxlen {maxlen} would cut the beacons: at least {MIN_MAXLEN}")
         if self._capture is not None:
             raise MachineError(f"{self.name}: a capture is already running")
         self._captures += 1
         path = self.work / f"capture-{self._captures}.pcap"
-        self.qmp(
-            "object-add",
-            {
-                "qom-type": "filter-dump",
-                "id": "nse-capture",
-                "netdev": self._netdevs[nic],
-                "file": str(path),
-            },
-        )
-        self._capture = (nic, path, [])
+        self._dump(nic, path, maxlen)
+        self._capture = _Capture(nic, maxlen, [path])
         try:
             return self.mark("start")
         except BaseException:
@@ -809,6 +868,17 @@ class Machine:
                 self.qmp("object-del", {"id": "nse-capture"})
             self._capture = None
             raise
+
+    def _dump(self, nic: int, path: Path, maxlen: int | None) -> None:
+        options: dict[str, Any] = {
+            "qom-type": "filter-dump",
+            "id": "nse-capture",
+            "netdev": self._netdevs[nic],
+            "file": str(path),
+        }
+        if maxlen is not None:
+            options["maxlen"] = maxlen
+        self.qmp("object-add", options)
 
     def _guest_iface(self, nic: int) -> str:
         mac = self.macs[nic]
@@ -823,8 +893,10 @@ class Machine:
         """Send a beacon from the guest on the captured NIC; the capture must see it."""
         if self._capture is None:
             raise MachineError(f"{self.name}: no capture is running")
-        nic, _path, expected = self._capture
-        iface = self._guest_iface(nic)
+        capture = self._capture
+        if capture.maxlen is not None and _BEACON_BYTES + len(label.encode()) > capture.maxlen:
+            raise ValueError(f"beacon {label!r} does not fit in maxlen {capture.maxlen}")
+        iface = self._guest_iface(capture.nic)
         argv, token = beacons.agent_command(iface, label)
         status, out, err = self._exec(shlex.join(argv), timeout=60)
         try:
@@ -836,7 +908,7 @@ class Machine:
         if (beacon.token, beacon.label, beacon.iface) != (token, label, iface):
             # The guest chose the beacon: it would place the window where it likes.
             raise MachineError(f"{self.name}: the guest reported another beacon than {label!r}")
-        expected.append(beacon)
+        capture.expected.append(beacon)
         return beacon
 
     def stop_capture(
@@ -851,21 +923,21 @@ class Machine:
         """
         if self._capture is None:
             raise MachineError(f"{self.name}: no capture is running")
-        _nic, path, expected = self._capture
+        capture = self._capture
         try:
             end = self.mark("stop")
             token = bytes.fromhex(end.token)
             deadline = time.monotonic() + 10
             while (
-                path.read_bytes().count(token) < 2 and time.monotonic() < deadline
+                capture.path.read_bytes().count(token) < 2 and time.monotonic() < deadline
             ):  # frame + follow-up
                 time.sleep(0.05)
         finally:
             self._capture = None
-            self.qmp("object-del", {"id": "nse-capture"})
-        return CaptureReport.from_pcap(
-            path, required_bytes=required_bytes, expected_beacons=expected, keep=keep
-        )
+            # A swap that failed half-way may have left no filter to remove.
+            with contextlib.suppress(*([MachineError] if capture.problems else [])):
+                self.qmp("object-del", {"id": "nse-capture"})
+        return _read_capture(capture, required_bytes=required_bytes, keep=keep)
 
     def power_off(
         self,
@@ -892,22 +964,20 @@ class Machine:
             raise MachineError(f"{self.name}: no capture is running")
         if not 0 < heartbeat < max_gap:
             raise ValueError("a heartbeat is shorter than max_gap, and longer than 0")
-        nic, path, expected = self._capture
-        seed, iface = secrets.token_hex(16), self._guest_iface(nic)
+        capture = self._capture
+        seed, iface = secrets.token_hex(16), self._guest_iface(capture.nic)
         began, launched = time.monotonic(), time.time()
-        self._start_heartbeats(iface, seed, heartbeat, path)
+        self._start_heartbeats(iface, seed, heartbeat, capture.path)
         clock_error = time.time() - launched
         self._agent("guest-shutdown", {"mode": "powerdown"}, reply=False)
         event = self.wait_for_qmp_event("SHUTDOWN", timeout)
         self.wait_for_shutdown(timeout)  # QEMU closes the capture file as it exits
         self._capture = None
         count = int((time.monotonic() - began) / heartbeat) + 2
-        report, packets = CaptureReport.from_pcap(
-            path, required_bytes=required_bytes, expected_beacons=expected, keep=keep
-        )
+        report, packets = _read_capture(capture, required_bytes=required_bytes, keep=keep)
         stamp = event["timestamp"]
         terminal = _terminal_event(
-            path,
+            Path(report.iface),
             [heartbeat_token(seed, n) for n in range(count)],
             elapsed=stamp["seconds"] + stamp["microseconds"] / 1e6 - launched,
             clock_error=clock_error,
@@ -943,6 +1013,83 @@ class Machine:
         with contextlib.suppress(OSError):
             return (self.work / "qemu.log").read_text(errors="replace")[-2000:]
         return ""
+
+
+def _read_capture(
+    capture: _Capture, *, required_bytes: int | None, keep: Callable[[Any], bool] | None
+) -> tuple[CaptureReport, list[Any]]:
+    """The report on *capture*, over every link its NIC was plugged into."""
+    path, errors = capture.path, list(capture.problems)
+    if len(capture.paths) > 1:
+        path = capture.paths[0].with_name(f"{capture.paths[0].stem}-joined.pcap")
+        errors += _join(capture, path)
+    report, packets = CaptureReport.from_pcap(
+        path, required_bytes=required_bytes, expected_beacons=capture.expected, keep=keep
+    )
+    if errors:
+        report = report.model_copy(
+            update={"errors": [*report.errors, *errors], "artifact_complete": False}
+        )
+    return report, packets
+
+
+def _sighting(path: Path, token: str) -> tuple[float, beacon_format.BeaconFrame] | None:
+    with pcap.PcapScan(path) as scan:
+        for record in scan:
+            frame = beacon_format.decode(record.data)
+            if frame is not None and frame.token == token:
+                return record.timestamp, frame
+    return None
+
+
+def _shift(before: Path, after: Path, seam: tuple[Beacon, Beacon]) -> int:
+    """Seconds to take from *after*'s stamps to put them on *before*'s clock.
+
+    Each filter-dump stamps frames with the guest's run time plus the whole
+    second it was created in, so two files differ by whole seconds; the
+    guest's own clock, in the beacons around the swap, says how many.
+    """
+    old, new = _sighting(before, seam[0].token), _sighting(after, seam[1].token)
+    if old is None or new is None:
+        raise ValueError("a beacon around the swap was not captured")
+    if old[1].boot_id != new[1].boot_id or old[1].boottime is None or new[1].boottime is None:
+        raise ValueError("the guest rebooted during the swap")
+    apart = (new[0] - new[1].boottime) - (old[0] - old[1].boottime)
+    if abs(apart - round(apart)) > 0.25:
+        raise ValueError(f"the clocks of two links are {apart:.3f}s apart, not whole seconds")
+    return round(apart)
+
+
+def _join(capture: _Capture, target: Path) -> list[str]:
+    """Write the links' files into *target*, in order and on the first one's clock; what failed."""
+    errors, shift = [], 0
+    with target.open("wb") as out:
+        for n, path in enumerate(capture.paths):
+            if 0 < n <= len(capture.seams):
+                try:
+                    shift += _shift(capture.paths[n - 1], path, capture.seams[n - 1])
+                except ValueError as exc:
+                    errors.append(f"{path}: {exc}")
+            with pcap.PcapScan(path) as scan:
+                contents = scan.contents
+                if n == 0:
+                    header = (
+                        0xA1B2C3D4,
+                        2,
+                        4,
+                        0,
+                        0,
+                        contents.snaplen or 0,
+                        contents.link_type or 0,
+                    )
+                    out.write(struct.pack("<IHHiIII", *header))
+                for record in scan:
+                    second, micro = divmod(round((record.timestamp - shift) * 1e6), 1_000_000)
+                    sizes = (len(record.data), record.original_length)
+                    out.write(struct.pack("<IIII", second, micro, *sizes) + record.data)
+            if contents.error:
+                errors.append(contents.error)
+    return errors
 
 
 def _terminal_event(

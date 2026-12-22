@@ -10,6 +10,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Added
 
+- `nse.vm`: a capture goes on across `swap_network()`. The new link is recorded
+  from before the new NIC is plugged, beacons (`unplug`, `swap`) bracket the
+  swap, and `stop_capture()` returns one report over every link, on one clock.
+  A swap that fails half-way makes the window incomplete (#140).
+- `nse.vm`: `start_capture(maxlen=)` keeps that many bytes of each frame. A
+  length that would cut the beacons (below `MIN_MAXLEN`, 84) is refused (#140).
+- `nse.vm`: `Machine(disk_size=)` sizes the guest's disk; below the image's own
+  size is refused (#140).
 - `nse.vm.Machine.power_off()` powers a guest off under the running capture
   and judges the window up to its death. The guest sends heartbeats until it
   dies and QEMU's `SHUTDOWN` event ends the window, in place of a closing

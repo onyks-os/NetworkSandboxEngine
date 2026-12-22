@@ -65,7 +65,9 @@ def test_a_guest_end_to_end(tmp_path: Path) -> None:
     assert IMAGE
     assert CHECKSUMS
     assert vm.verify_image(IMAGE, checksums=CHECKSUMS).startswith("sha512:")
-    with vm.Machine("guest", IMAGE, tmp_path, user_data=CLOUD_CONFIG, checksums=CHECKSUMS) as m:
+    with vm.Machine(
+        "guest", IMAGE, tmp_path, user_data=CLOUD_CONFIG, checksums=CHECKSUMS, disk_size=8 << 30
+    ) as m:
         m.start()
         m.wait_for_agent(900)
         m.wait_for_unit("qemu-guest-agent")
@@ -78,6 +80,7 @@ def test_a_guest_end_to_end(tmp_path: Path) -> None:
         with pytest.raises(TimeoutError):
             m.execute("sleep 30", timeout=2)
         m.wait_for_file("/etc/os-release")
+        assert int(m.succeed("df -B1 --output=size / | tail -1")) > 7 << 30  # disk_size
         m.wait_for_open_port(22)
 
         blob = os.urandom(3 * 1024 * 1024 + 7)  # crosses the 1 MiB chunks
@@ -149,8 +152,17 @@ def test_a_guest_end_to_end(tmp_path: Path) -> None:
         assert last.time - first.time > 3
 
         # Move the guest to another network, as a laptop between two places.
+        # The capture goes on, from the new link's first frame, on one clock (#140).
+        m.start_capture(maxlen=128)
         m.swap_network(0, "user,net=10.0.9.0/24")
         m.wait_until_succeeds("ip -4 addr | grep -q 'inet 10.0.9.'", 120)
+        report, packets = m.stop_capture()
+        assert report.window_complete is True, report.errors
+        assert report.snaplen == 128
+        labels = [b.label for b in report.beacons_seen]
+        assert labels == ["start", "unplug", "swap", "stop"]
+        assert ClockMap.from_beacons(report.beacons_seen).boots[0].uncertainty < 0.1
+        assert any(bytes(p)[34:38] == b"\x00\x44\x00\x43" for p in packets)  # DHCP request
 
         boot = m.succeed("cat /proc/sys/kernel/random/boot_id")
         m.reboot()

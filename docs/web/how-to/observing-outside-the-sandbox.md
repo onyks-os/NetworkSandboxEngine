@@ -193,6 +193,11 @@ It is `False` when one of them fails. Without expected beacons it is `None`:
 nothing shows that the file covers the window. `correlate()` accepts an
 absence on the wire only when `window_complete` is `True`.
 
+**When the machine changes network.** A capture run by `nse.vm` follows its NIC
+across `swap_network()`: it records the new link from the guest's first frame,
+and `stop_capture()` returns one report over both links. For a long run,
+`start_capture(maxlen=128)` keeps only the first 128 bytes of each frame.
+
 **When the machine powers off.** It cannot send a closing beacon. For a guest
 run by `nse.vm`, `power_off()` ends the window at QEMU's `SHUTDOWN` event, and
 the guest sends heartbeats until it dies:
