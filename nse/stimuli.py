@@ -330,7 +330,7 @@ class Stimulus:
             )
         try:
             return self._from_report(probe_id, json.loads(lines[-1]), process.identity)
-        except (IndexError, KeyError, TypeError, ValueError) as exc:
+        except (LookupError, TypeError, ValueError, OverflowError, RecursionError) as exc:
             return self._failed(
                 probe_id,
                 "output",

@@ -1,0 +1,51 @@
+name: ClusterFuzzLite
+
+# Coverage-guided fuzzing (Atheris) of the parsers of untrusted bytes, the
+# targets in fuzzing/targets.py. fuzz.yml covers the same parsers with
+# Hypothesis, which builds structured inputs; Atheris keeps the inputs that
+# reach new code. Not a required check. The input of a crash is uploaded as an
+# artifact of the run.
+
+on:
+  schedule:
+    - cron: "17 4 * * 0"
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - .clusterfuzzlite/**
+      - .github/workflows/clusterfuzzlite.yml
+      - fuzzing/**
+      - nse/**
+      - requirements-docker.txt
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clusterfuzzlite-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: Coverage-guided parser fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read  # run_fuzzers looks for the artifacts of earlier runs
+    steps:
+    - name: Build the fuzzer
+      uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+      with:
+        language: python
+        github-token: ${{ github.token }}
+        sanitizer: address
+
+    - name: Run the fuzzer
+      uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+      with:
+        github-token: ${{ github.token }}
+        fuzz-seconds: ${{ github.event_name == 'pull_request' && 120 || 900 }}
+        mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}
+        sanitizer: address

@@ -262,7 +262,7 @@ def _parse(output: bytes, problems: list[str], *, final: bool) -> ReceiptLog:
                 response=event["response"],
                 probe_id=probe_packets.extract_probe_id(bytes.fromhex(event["data"])),
             )
-        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+        except (ValueError, LookupError, TypeError, AttributeError, RecursionError) as exc:
             problems.append(f"unreadable log line {line[:80]!r}: {exc}")
             continue
         if receipt.seq != expected:

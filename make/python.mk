@@ -41,7 +41,7 @@ lang-test-integration:
 
 lang-fuzz:
 	@echo "==> [$(PROJECT_SHORT)] Hypothesis fuzz tests..."
-	@$(PYTHON) -m pytest fuzzing/ -v
+	@$(PYTHON) -m pytest tests/test_fuzz_parsers.py tests/test_fuzz_targets.py -v
 
 lang-audit:
 	@echo "==> [$(PROJECT_SHORT)] pip-audit..."
