@@ -28,6 +28,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 - NSE ships a `py.typed` marker (PEP 561), in the wheel and the sdist, so
   type checkers in projects that use NSE read its annotations instead of
   treating every NSE object as `Any` (#132).
+- ClusterFuzzLite fuzzes the parsers of untrusted bytes with Atheris, guided by
+  coverage: 2 minutes on a pull request that touches the package, 15 minutes
+  weekly. The Hypothesis fuzzing stays.
 
 ### Changed
 
@@ -37,6 +40,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   new `CaptureReport.completeness_basis` says what a complete window rests on:
   `"counters"`, or `"beacons"`, which shows the capture was open across the
   window but not that nothing in it was dropped (#138).
+
+### Security
+
+- zizmor audits the workflows on every push and pull request. What it found is
+  fixed: checkouts no longer leave the token in the runner's git configuration,
+  the release workflow passes the documentation job the one secret it needs
+  instead of all of them, and the SBOM generator and markdownlint are installed
+  pinned by hash.
+- Dependabot proposes a new version only a week after its release. Security
+  updates do not wait.
 
 ### Fixed
 

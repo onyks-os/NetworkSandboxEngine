@@ -258,3 +258,6 @@ gui/
 # tracked leftovers of the pre-2.1.0 GPG release flow; the service unit had
 # already been deleted from scripts/ and only survived here.
 release/
+
+# npm tools installed from tools/*/package-lock.json
+node_modules/

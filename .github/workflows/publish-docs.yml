@@ -21,6 +21,10 @@ on:
         description: Released tag to build the documentation from.
         required: true
         type: string
+    secrets:
+      DOCS_SITE_TOKEN:
+        description: Token that can push to onyks-os/onyks-os.github.io.
+        required: true
   release:
     types: [published]
   # For republishing after a site-side change; builds from the default branch,
@@ -85,8 +89,10 @@ jobs:
           name: site
           path: ${{ runner.temp }}/site
 
+      # The credentials stay: the last step pushes with them. This job uploads no
+      # artifact, so they cannot leak through one.
       - name: Check out the documentation site
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked]
         with:
           repository: onyks-os/onyks-os.github.io
           path: site-repo

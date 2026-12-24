@@ -221,7 +221,7 @@ Thank you for your help!
 ## Security Best Practices for GitHub Actions
 
 When contributing workflows or modifying CI pipelines, follow these guidelines to prevent injection
-attacks.
+attacks. zizmor checks them in CI; to run it locally: `uvx zizmor .github/`.
 
 ### 1. Never interpolate untrusted data directly into shell commands
 
