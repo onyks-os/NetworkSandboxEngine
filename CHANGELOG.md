@@ -53,6 +53,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Fixed
 
+- A stream's log, a receiver's log or a probe's report with an infinite or huge
+  number, a source without a port, or JSON nested too deep raised an exception
+  out of its parser. The log is now incomplete, and the probe `could_not_run`,
+  as for any other unreadable output. Found by ClusterFuzzLite.
 - Stimuli to a scoped IPv6 address, such as mDNS to `ff02::fb%eth0` or a
   link-local `fe80::1%eth0`, were refused at connect with EINVAL: the agents
   passed the address as a pair, so the interface never reached the kernel.

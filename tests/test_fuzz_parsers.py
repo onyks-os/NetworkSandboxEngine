@@ -321,3 +321,75 @@ def test_a_stream_line_with_a_bad_field_makes_the_log_incomplete(line: dict[str,
     log = StreamLog.parse(STREAM_LOGS[0] + _lines(line), STREAM_ID, final=True, stream=STREAM)
     assert not log.complete
     assert any("unreadable line" in p for p in log.problems)
+
+
+# Found by ClusterFuzzLite, with its siblings: an infinite number raised
+# OverflowError out of the parsers, a source without a port IndexError, and JSON
+# nested too deep RecursionError.
+DEEP = b"[" * 100_000 + b"\n"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        _lines({"event": "attempt"}).replace(b"}", b', "seq": 1e999}'),
+        _lines({"event": "started"}).replace(b"}", b', "monotonic": 1' + b"0" * 400 + b"}"),
+        _lines({"event": "end", "reason": "stopped"}).replace(b"}", b', "attempts": 1e999}'),
+        _lines(
+            {
+                "event": "attempt",
+                "seq": 3,
+                "probe_id": f"{STREAM_ID}{3:08x}",
+                "started_monotonic": 103.0,
+                "outcome": "sent",
+                "stage": None,
+                "source": ["10.0.0.2"],
+            }
+        ),
+        DEEP,
+    ],
+    ids=["infinite-seq", "huge-clock", "infinite-attempts", "source-without-port", "deep"],
+)
+def test_a_stream_line_out_of_range_makes_the_log_incomplete(line: bytes) -> None:
+    log = StreamLog.parse(STREAM_LOGS[0] + line, STREAM_ID, final=True, stream=STREAM)
+    assert not log.complete
+    assert any(p.startswith(("unreadable line", "the end:")) for p in log.problems)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        _lines({"event": "drops"}).replace(b"}", b', "dropped": 1e999}'),
+        _lines(RECEIPT).replace(b"40000", b"1e999"),
+        DEEP,
+    ],
+    ids=["infinite-drops", "infinite-port", "deep"],
+)
+def test_a_receiver_line_out_of_range_makes_the_log_incomplete(line: bytes) -> None:
+    log = parse_receipts(line, [], final=True)
+    assert not log.complete
+    assert log.problems
+
+
+@pytest.mark.parametrize(
+    "report",
+    [PROBE_REPORTS[0].replace(b"40000", b"1e999"), DEEP],
+    ids=["infinite-port", "deep"],
+)
+def test_a_probe_report_out_of_range_could_not_run(report: bytes) -> None:
+    process = ProcessResult(
+        argv=["python"],
+        command=["python"],
+        pid=1000,
+        identity=EffectiveIdentity.from_status(STATUS),
+        termination="exited",
+        returncode=0,
+        stdout=report,
+        stderr=b"",
+        started_at=0,
+        ended_at=1,
+        output_complete=True,
+    )
+    result = PROBE._result("p" * 24, process)
+    assert result.outcome == "could_not_run"
+    assert "unreadable" in (result.reason or "")
