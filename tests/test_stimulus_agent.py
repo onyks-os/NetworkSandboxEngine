@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import errno
 import json
+import signal
 import socket
+import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -488,3 +491,37 @@ def test_a_stream_with_a_duration_stops_scheduling_at_its_end(
     plan = _stream_plan(stimuli.udp("127.0.0.1", 9), period=0.01, duration=0.03)
     assert agent.Stream(plan).run() == 0
     assert _events(capsys)[-1] == {"event": "end", "attempts": 3, "reason": "duration"}
+
+
+def test_a_stop_that_arrives_inside_a_wait_does_not_hang_the_stream() -> None:
+    """The handler runs in the waiting thread, whatever lock that thread holds."""
+    template = "0123456789abcdef00000000"
+    plan = _plan(payload=template.encode().hex())
+    plan["stream"] = {"prefix": template[:16], "template_id": template, "period": 0.05}
+    child = """
+import json, signal, sys, threading
+from nse._agents import stimulus
+
+real = threading.Event.wait
+
+def wait(self, timeout=None):
+    if timeout is not None:  # a wait of the stream's own, not Thread.start()'s
+        with self._cond:
+            signal.raise_signal(signal.SIGTERM)
+    return real(self, timeout)
+
+threading.Event.wait = wait
+stimulus.Stream(json.loads(sys.argv[1])).run()
+"""
+    process = subprocess.Popen(
+        [sys.executable, "-c", child, json.dumps(plan)], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert process.stdout is not None
+        assert json.loads(process.stdout.readline())["event"] == "started"
+        process.send_signal(signal.SIGTERM)
+        output, _ = process.communicate(timeout=10)
+    finally:
+        process.kill()
+    end = json.loads(output.splitlines()[-1])
+    assert (end["event"], end["reason"]) == ("end", "stopped")

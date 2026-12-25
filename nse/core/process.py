@@ -709,13 +709,13 @@ async def _stop_created(
     The child exists as soon as it is forked, before creation returns. A cancel
     let through to asyncio would kill only that child, the group leader, and
     leave behind whatever it had already started. So creation is allowed to
-    finish, and then the whole group is killed.
+    finish, and then the whole group is killed, and has exited on return.
     """
     try:
         proc = await creating
     except Exception:
         return
-    await run_blocking(signal_namespace, netns, signal.SIGKILL, pgid=proc.pid)
+    await run_blocking(_kill_group, netns, proc.pid)
     with contextlib.suppress(ProcessLookupError):
         proc.kill()
     await proc.wait()
