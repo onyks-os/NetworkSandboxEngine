@@ -46,7 +46,7 @@ from nse.core.process import ManagedProcess
 from nse.core.rule_engine import RuleEngine, RuleValidationError
 from nse.core.scapy_injector import ScapyInjector
 from nse.core.trace_attribution import TraceAttribution, packet_matches
-from nse.core.trace_harvester import TraceHarvester
+from nse.core.trace_harvester import TraceHarvester, put_event
 from nse.core.verdicts import reduce_verdicts, trace_verdicts
 from nse.models.experiment_report import (
     CanaryObservation,
@@ -63,6 +63,7 @@ from nse.models.experiment_report import (
     StimulusObservation,
     StimulusResult,
 )
+from nse.models.network_config import GatewayNetwork, SimpleNetwork
 from nse.models.process import ProcessResult
 from nse.models.test_request import PacketSpec, TestRequest, TopologyType
 from nse.models.trace_event import TraceEvent
@@ -286,6 +287,16 @@ class _Experiment:
         return _without_canaries(self.events, self.canary_trace_ids)
 
 
+def _inside(request: TestRequest) -> list[str]:
+    """The addresses of the run's sandbox or server: packets from them are outgoing."""
+    network = request.network or (
+        GatewayNetwork() if request.topology == TopologyType.GATEWAY else SimpleNetwork()
+    )
+    if isinstance(network, GatewayNetwork):
+        return [network.server_v4, network.server_v6]
+    return [network.peer_v4, network.peer_v6]
+
+
 async def _execute(  # noqa: C901 - #68: may not grow; refactor only where mutants survive
     request: TestRequest,
     controller: NetnsController,
@@ -301,7 +312,7 @@ async def _execute(  # noqa: C901 - #68: may not grow; refactor only where mutan
     async def emit_event(evt: TraceEvent | None) -> None:
         if evt is not None:
             collected_events.append(evt)
-        await event_queue.put(evt)
+        await put_event(event_queue, evt)
 
     async def emit_error(message: str) -> None:
         run.status = "error"
@@ -329,7 +340,7 @@ async def _execute(  # noqa: C901 - #68: may not grow; refactor only where mutan
     listeners: list[ManagedProcess] = []
     harvester = TraceHarvester()
     engine = RuleEngine(use_nsenter=controller.use_nsenter)
-    injector = ScapyInjector(use_nsenter=controller.use_nsenter)
+    injector = ScapyInjector(use_nsenter=controller.use_nsenter, inside=_inside(req))
     attribution = experiment.attribution
 
     async def probe(label: str, **probe_kwargs: Any) -> bool:

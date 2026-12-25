@@ -202,7 +202,6 @@ def test_a_ruleset_that_includes_a_file_is_refused_before_nft_runs(load: bool, i
     [
         'add table inet t { comment "#"; }; include "/etc/shadow"\n',
         'include \\\n"/etc/shadow"\n',
-        'add table inet t { comment "a\n#"; }; include "/etc/shadow"\n',
         "table inet t {}; include '/etc/shadow'\n",
     ],
 )
@@ -1128,3 +1127,38 @@ def test_public_api_is_importable() -> None:
 
     for name in nse.__all__:
         assert hasattr(nse, name), name
+
+
+def test_the_configured_addresses_decide_the_injection_side() -> None:
+    from nse.core.pipeline import _inside
+    from nse.core.scapy_injector import ScapyInjector
+    from nse.models.network_config import SimpleNetwork
+    from nse.models.test_request import TestRequest
+
+    request = TestRequest(
+        rules="x",
+        packets=[PacketSpec(protocol="tcp")],
+        network=SimpleNetwork(host_v4="10.77.0.1/24", peer_v4="10.77.0.2/24"),
+    )
+    spec = PacketSpec(protocol="tcp", src_ip="10.77.0.2", dst_ip="10.77.0.1", dst_port=80)
+    with (
+        patch("nse.core.scapy_injector.mac_address", return_value="aa:bb:cc:dd:ee:ff"),
+        patch("subprocess.run", return_value=MagicMock(returncode=0, stdout="", stderr="")) as run,
+    ):
+        ScapyInjector(inside=_inside(request)).inject(spec, "nse_x", "vhr-x", "veth-nse")
+    assert run.call_args[0][0][:4] == [resolve("ip"), "netns", "exec", "nse_x"]
+
+
+def test_quoted_text_over_two_lines_is_refused() -> None:
+    with (
+        patch("subprocess.run") as run,
+        pytest.raises(RuleValidationError, match="line break"),
+    ):
+        RuleEngine().validate('add rule t c drop comment "a\nb"\n')
+    run.assert_not_called()
+
+
+def test_a_check_runs_in_a_namespace_of_its_own() -> None:
+    with patch("subprocess.run", return_value=MagicMock(returncode=0)) as run:
+        RuleEngine().validate("reset counters\n")
+    assert run.call_args[0][0][:4] == [resolve("unshare"), "--net", "--", resolve("nft")]

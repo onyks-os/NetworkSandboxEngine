@@ -55,7 +55,7 @@ def write_text_atomic(
         # another user than the root that ran NSE (a CI upload step), and hold
         # nothing but NSE's own records.
         os.fchmod(fd, mode)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
@@ -70,4 +70,8 @@ def write_text_atomic(
             os.fsync(directory)
         finally:
             os.close(directory)
-    return artifact_entry(target)
+    # Of what was written, not of what the path holds by now.
+    data = text.encode()
+    return ArtifactEntry(
+        path=os.path.abspath(target), sha256=hashlib.sha256(data).hexdigest(), size=len(data)
+    )

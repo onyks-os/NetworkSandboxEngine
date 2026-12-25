@@ -251,6 +251,8 @@ def _drops(event: Any, dropped: int, problems: list[str]) -> int:
     count = event.get("dropped", 0) if isinstance(event, dict) else 0
     if not isinstance(count, int) or count > dropped:
         problems.append(f"the receiver's socket had dropped {count!r} datagram(s)")
+    if isinstance(event, dict) and event.get("event") == "problem":
+        problems.append(f"the receiver says: {str(event.get('problem'))[:200]}")
     return count if isinstance(count, int) and count > dropped else dropped
 
 

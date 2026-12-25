@@ -9,6 +9,14 @@ from typing_extensions import Self
 
 
 class SimpleNetwork(BaseModel):
+    """The addresses of the host's end of the link and of the sandbox's.
+
+    The host's end is in the host's own network namespace: while the run lasts,
+    the host's traffic for these subnets goes into the sandbox. A subnet that a
+    host route already covers is refused, but not one only the default route
+    covers: choose one that nothing you reach through your gateway uses.
+    """
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     host_v4: str = "10.0.0.1/24"
@@ -24,6 +32,9 @@ class SimpleNetwork(BaseModel):
 
 
 class GatewayNetwork(BaseModel):
+    """The addresses of the host, router and server; see :class:`SimpleNetwork`
+    about the host's subnet."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     host_v4: str = "10.0.1.1/24"

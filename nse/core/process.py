@@ -297,22 +297,28 @@ def _kill_group(netns: NetnsIdentity, pgid: int, timeout: float = 3.0) -> None:
     A killed process closes its files, and leaves the namespace, before it
     has exited: neither says it is gone. Each member's pidfd turns readable
     only when it has. Without pidfds (kernels before 5.3) the wait is skipped.
+    A member may fork while the others are killed: the group is listed again
+    until it is empty.
     """
-    pidfds = []
-    for pid in namespace_processes(netns, pgid=pgid):
-        with contextlib.suppress(OSError):
-            pidfds.append(pidfd_open(pid))
-    try:
-        signal_namespace(netns, signal.SIGKILL, pgid=pgid)
-        deadline = time.monotonic() + timeout
-        while pidfds and (remaining := deadline - time.monotonic()) > 0:
-            exited, _, _ = select.select(pidfds, [], [], remaining)
-            pidfds = [fd for fd in pidfds if fd not in exited]
-            for fd in exited:
+    deadline = time.monotonic() + timeout
+    while pids := namespace_processes(netns, pgid=pgid):
+        pidfds = []
+        for pid in pids:
+            with contextlib.suppress(OSError):
+                pidfds.append(pidfd_open(pid))
+        try:
+            signal_namespace(netns, signal.SIGKILL, pgid=pgid)
+            while pidfds and (remaining := deadline - time.monotonic()) > 0:
+                exited, _, _ = select.select(pidfds, [], [], remaining)
+                pidfds = [fd for fd in pidfds if fd not in exited]
+                for fd in exited:
+                    os.close(fd)
+        finally:
+            for fd in pidfds:
                 os.close(fd)
-    finally:
-        for fd in pidfds:
-            os.close(fd)
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(0.01)
 
 
 def _wait_until_empty(netns: NetnsIdentity, timeout: float, pgid: int | None = None) -> bool:
@@ -337,8 +343,10 @@ def terminate_namespace(
     signal_namespace(netns, signal.SIGTERM)
     if _wait_until_empty(netns, grace):
         return []
-    signal_namespace(netns, signal.SIGKILL)
-    _wait_until_empty(netns, timeout)
+    deadline = time.monotonic() + timeout
+    while signal_namespace(netns, signal.SIGKILL) and time.monotonic() < deadline:
+        time.sleep(0.02)  # then again: one may have forked while the others were killed
+    _wait_until_empty(netns, max(deadline - time.monotonic(), 0.0))
     return namespace_processes(netns)
 
 

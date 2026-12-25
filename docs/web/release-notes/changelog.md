@@ -46,6 +46,53 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   third-party tools could otherwise have replaced the wheel before signing.
 - The documentation of `nse.vm.Machine` says that the default NIC reaches this
   machine's loopback, and how to isolate a guest (`user,restrict=on`).
+- An `Allowance` takes no frame that is source routed or has a routing header:
+  it names further destinations. `dns_name` also refuses IP options, unusual
+  TCP options, EDNS options that can carry data, and bytes after the datagram;
+  an ARP frame must be well formed. A query cut by the snap length, and a frame
+  within the uncertainty of a `MappedTime` window's bounds, are uncertain.
+- `window_complete` is `None` when frames were cut and `required_bytes` was not
+  given. Pass it to say how many bytes of each frame your check needs.
+- A beacon frame that is repeated or has another label than the one sent counts
+  as unexpected, and `stop()` raises when the capture holds beacon frames that
+  neither it nor this process sent: it leaves beacon frames out of its list.
+- `measurement_valid` needs every attached capture to be complete; one whose
+  window was unknown passed.
+- `nse-runner` judges each packet by its own traces. An extra verdict of one
+  packet could stand in for a missing one of another. A suite with YAML aliases,
+  or with a list or a mapping where text is expected, is refused.
+- A packet an nftables `queue` hands to a program gets no verdict: the program
+  decides, not the ruleset.
+- Trace lines that cannot be read after the first trace, and a stimulus given
+  the trace ID of a background packet, are reported in the trace's problems.
+- `RuleEngine.validate()` runs nft in an empty network namespace, so a ruleset
+  with `reset` cannot change the caller's. A line break in quoted text, which
+  hid what follows from the `include` check, is refused.
+- Packets are sent from the side the configured addresses say, not only from
+  `10.0.0.2` or `fd00::2`.
+- Teardown kills processes forked while it was killing, until none is left, and
+  removes a namespace whose ownership marker a process inside it changed. An
+  IPv4 link-local subnet is refused: it would take the host's traffic to a
+  cloud's metadata service.
+- System tools reached through a symlink need a safe directory at its target
+  too, and libpcap is looked up in the trusted directories, not in `PATH`.
+- PCAP files are readable by their owner only.
+- Streams: attempts that could not run at the start or end are a gap; a cut log
+  answers for SYNs in the capture that no logged attempt explains; TCP attempts
+  without a source port, or sharing one, and connections that match no attempt
+  make the affected facts unknown. A stream stopped by another process is
+  incomplete.
+- `observe()` leaves `received` unknown when a connection from an address the
+  probe did not report arrived in its window. `requests_in()` raises
+  `ValueError` for a `tcp_connect` without a source.
+- Receivers log a DNS query over TCP that never got complete, keep at most 256
+  connections open, and say in the log when they closed or lost one.
+- `nse.vm`: `verify_image()` checks every folder above the image; tools come
+  from the trusted directories; the seed and its secrets are in a private
+  folder; a guest that keeps talking no longer holds a call past its timeout; a
+  repeated beacon at a network swap makes the window incomplete.
+- The canary workflow runs the other repository's code without a token that can
+  write.
 - zizmor audits the workflows on every push and pull request. What it found is
   fixed: checkouts no longer leave the token in the runner's git configuration,
   the release workflow passes the documentation job the one secret it needs
@@ -71,6 +118,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   states the blind interval between the last heartbeat and the event;
   `window_complete` is `None` when a heartbeat is missing, a gap exceeds
   `max_gap`, or a frame follows the event (#139).
+- `nse.vm`: `Machine(max_file_bytes=)` bounds each file QEMU writes, so a guest
+  cannot fill the host's disk, and `copy_from_machine(timeout=)`.
+- `ReceiptLog.unclaimed()`: the TCP connections no given result explains.
+- With `nat=True`, a reply sent to a source NAT's address is recognised.
 - NSE ships a `py.typed` marker (PEP 561), in the wheel and the sdist, so
   type checkers in projects that use NSE read its annotations instead of
   treating every NSE object as `Any` (#132).
@@ -104,6 +155,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   They now resolve it with its interface index, and `requests_in()`,
   `replies_in()` and `trace_matches()` match it against the unscoped address
   a packet carries (#133).
+- The label of a DNS stimulus is recognised in any case, as resolvers that
+  randomise it send it.
+- `Endpoint` keeps an address in its canonical spelling, and an IPv6 datagram's
+  fragments are joined whatever protocol the later ones name.
+- `boot_id_after` may be the content of the file, with its newline.
+- Diagrams of the documentation site are drawn once, with its own settings.
 
 ## [3.2.0] - 2026-12-20
 

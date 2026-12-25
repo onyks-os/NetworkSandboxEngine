@@ -10,6 +10,8 @@ from __future__ import annotations
 import logging
 import subprocess
 import sys
+from collections.abc import Iterable
+from ipaddress import ip_address
 from typing import TYPE_CHECKING
 
 from nse.core.paths import resolve
@@ -20,11 +22,20 @@ if TYPE_CHECKING:
 logger = logging.getLogger("nse.core.scapy_injector")
 
 
+#: The sandbox and the server of the default networks.
+_DEFAULT_INSIDE = ("10.0.0.2", "fd00::2", "10.0.2.2", "fd00:2::2")
+
+
 class ScapyInjector:
     """Build and inject a packet described by a PacketSpec into a netns."""
 
-    def __init__(self, use_nsenter: bool = False) -> None:
+    def __init__(
+        self, use_nsenter: bool = False, *, inside: Iterable[str] = _DEFAULT_INSIDE
+    ) -> None:
+        """*inside*: the addresses (a prefix length is ignored) behind the injection
+        link. A packet from one of them is sent from that end, not from the host's."""
         self.use_nsenter = use_nsenter
+        self.inside = frozenset(ip_address(address.split("/")[0]) for address in inside)
 
     def inject(
         self,
@@ -64,12 +75,9 @@ class ScapyInjector:
             logger.error("Failed to retrieve MAC addresses: %s", exc)
             raise RuntimeError(f"Failed to retrieve MAC addresses: {exc}") from exc
 
-        # Determine injection direction:
-        # If the source IP matches the sandbox IP (default 10.0.0.2), it is outgoing (Netns -> Host).
-        # Otherwise, it is incoming (Host -> Netns).
-        is_incoming = True
-        if spec.src_ip in ("10.0.0.2", "fd00::2", "10.0.2.2", "fd00:2::2"):
-            is_incoming = False
+        # A source inside the sandbox is outgoing (Netns -> Host); any other is
+        # incoming (Host -> Netns).
+        is_incoming = ip_address(spec.src_ip) not in self.inside
 
         if is_incoming and host_netns is not None:
             # Incoming from an isolated host endpoint: the host interface lives

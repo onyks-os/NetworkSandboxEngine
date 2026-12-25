@@ -193,6 +193,8 @@ class EventMark(BaseModel):
     def parse(cls, output: bytes | str, label: str | None = None) -> EventMark:
         """The last mark in *output* (with *label*, if given).
 
+        Give it the output of the program that marks the moment and of nothing
+        else: whoever can write a later line there can move the event.
         A line may carry text before the JSON object, such as a log prefix.
         ``ValueError`` when there is none: a missing mark is never a default.
         """

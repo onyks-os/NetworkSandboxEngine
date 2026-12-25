@@ -393,7 +393,9 @@ interface was deleted; the loop did not stop in time; start had failed) and
 when its own report calls the window incomplete (`window_complete` is `False`:
 kernel drops, a limit reached, an expected beacon missing, a short snaplen),
 or cannot show it complete (`window_complete` is `None`: the kernel gave no
-drop counters and no beacon was expected). The error's `report` says which. An empty list only ever means
+drop counters and no beacon was expected, or frames were cut and no
+`required_bytes` was given), or when the capture holds a beacon frame that
+neither it nor this process sent. The error's `report` says which. An empty list only ever means
 *a working capture saw the whole window and nothing in it*. Calling `stop()` before
 `start()`, or `start()` twice, raises `CaptureStateError`. A capture is single
 use; `stop()` and `stop_report()` may be called repeatedly and in any order.

@@ -52,7 +52,12 @@ def _wire(stimulus: stimuli.Stimulus, **plan: Any) -> list[bytes]:
 
 
 CAPTURE_OK = SimpleNamespace(
-    instrument_healthy=True, window_complete=True, errors=[], output_mode="memory"
+    instrument_healthy=True,
+    window_complete=True,
+    errors=[],
+    output_mode="memory",
+    packets_truncated=0,
+    snaplen_sufficient=True,
 )
 
 SHAPES: list[tuple[str, stimuli.Stimulus]] = [
@@ -411,22 +416,16 @@ def test_absence_needs_a_complete_healthy_capture() -> None:
     stimulus = stimuli.fragments(HOST[4], 9999)
     control, result = _control(stimulus), _sent(stimulus, outcome="refused", stage="send")
     blind = SimpleNamespace(
-        instrument_healthy=False,
-        window_complete=None,
-        errors=["sniffer died"],
-        output_mode="memory",
+        **vars(CAPTURE_OK)
+        | {"instrument_healthy": False, "window_complete": None, "errors": ["sniffer died"]}
     )
     verdict = shape_absent(result, [], control=control, capture=blind)  # type: ignore[arg-type]
     assert verdict.absent is None
     assert "the capture is not healthy: sniffer died" in verdict.problems
     assert "the capture's window is not known to be complete (None)" in verdict.problems
-    dropped = SimpleNamespace(
-        instrument_healthy=True, window_complete=False, errors=[], output_mode="memory"
-    )
+    dropped = SimpleNamespace(**vars(CAPTURE_OK) | {"window_complete": False})
     assert shape_absent(result, [], control=control, capture=dropped).absent is None  # type: ignore[arg-type]
-    unhealthy = SimpleNamespace(
-        instrument_healthy=False, window_complete=True, errors=[], output_mode="memory"
-    )
+    unhealthy = SimpleNamespace(**vars(CAPTURE_OK) | {"instrument_healthy": False})
     assert (
         "see its report" in shape_absent(result, [], control=control, capture=unhealthy).problems[0]
     )  # type: ignore[arg-type]
@@ -474,7 +473,7 @@ def test_an_echo_of_the_probe_is_a_reply_not_a_request() -> None:
     assert stimuli.requests_in(result, [request, echo]) == [request]
     assert stimuli.replies_in(result, [request, echo]) == [echo]
     unknown_source = result.model_copy(update={"source": None})
-    assert stimuli.requests_in(unknown_source, [request, echo]) == [request, echo]
+    assert stimuli.requests_in(unknown_source, [request, echo]) == [request]
 
 
 def test_trace_matching_for_shapes() -> None:
@@ -543,3 +542,15 @@ def test_a_sampled_capture_shows_no_absence() -> None:
     verdict = shape_absent(result, [], control=check, capture=sample)  # type: ignore[arg-type]
     assert verdict.absent is None
     assert "are a sample (0 of 1 frames" in " ".join(verdict.problems)
+
+
+def test_frames_cut_before_the_marker_show_no_absence() -> None:
+    stimulus = stimuli.gre(HOST[4])
+    result, wire = _sent(stimulus), _wire(stimulus)
+    check = check_shape(result, wire)
+    ok = shape_absent(result, [], control=check, capture=CAPTURE_OK)  # type: ignore[arg-type]
+    assert ok.absent is True
+    cut = SimpleNamespace(**vars(CAPTURE_OK) | {"packets_truncated": 2, "snaplen_sufficient": None})
+    verdict = shape_absent(result, [], control=check, capture=cut)  # type: ignore[arg-type]
+    assert verdict.absent is None
+    assert "2 frame(s) were cut" in " ".join(verdict.problems)

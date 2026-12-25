@@ -14,7 +14,7 @@
 /*
  * Mermaid diagram sizing — legible, clear, and responsive.
  */
-.mermaid {
+.nse-mermaid {
     max-width: 100%;
     overflow-x: auto;
     display: flex;
@@ -22,7 +22,7 @@
     margin: 1.5em 0;
 }
 
-.mermaid svg {
+.nse-mermaid svg {
     max-width: 100% !important;
     height: auto !important;
     min-height: 280px;

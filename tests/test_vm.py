@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -24,7 +25,9 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -378,7 +381,7 @@ def test_the_command_line_keeps_control_off_the_network(tmp_path: Path) -> None:
     template.write_bytes(b"v")
     m = vm.Machine(
         "box", tmp_path / "base.qcow2", tmp_path, nics=["user", "socket,mcast=230.0.0.1:1234"],
-        firmware=(code, template), qemu_args=["-device", "virtio-rng-pci"],
+        firmware=(code, template), qemu_args=["-device", "virtio-rng-pci"], qemu="/opt/qemu",
     )  # fmt: skip
     m.work.mkdir()
     m._control = tmp_path / "c"
@@ -404,9 +407,10 @@ def test_user_data_becomes_a_cidata_seed(tmp_path: Path) -> None:
     m = vm.Machine("box", tmp_path / "base.qcow2", tmp_path, user_data="#cloud-config\n")
     m.work.mkdir()
     m._control = tmp_path / "c"
-    assert f"file={m.work / 'seed.iso'},if=virtio,format=raw,readonly=on" in m.command()
-    assert b"CIDATA" in (m.work / "seed.iso").read_bytes().upper()
-    assert "local-hostname: box" in (m.work / "meta-data").read_text()
+    m._control.mkdir()
+    assert f"file={m._control / 'seed.iso'},if=virtio,format=raw,readonly=on" in m.command()
+    assert b"CIDATA" in (m._control / "seed.iso").read_bytes().upper()
+    assert "local-hostname: box" in (m._control / "meta-data").read_text()
 
 
 def test_start_reports_what_qemu_said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -415,6 +419,7 @@ def test_start_reports_what_qemu_said(tmp_path: Path, monkeypatch: pytest.Monkey
     m = vm.Machine("box", image, tmp_path, qemu="false")
     info = json.dumps({"format": "raw", "virtual-size": 1 << 20})
     monkeypatch.setattr(vm, "_run", lambda argv: info if argv[1] == "info" else "")
+    monkeypatch.setattr(vm, "_tool", lambda name: name)
     with pytest.raises(vm.MachineError, match="QEMU did not start"):
         m.start()
     assert m._control is None
@@ -488,12 +493,12 @@ def test_wait_for_unit(
 ) -> None:
     m, _guest = machine
     states = iter(["activating\n", "active\n"])
-    monkeypatch.setattr(m, "succeed", lambda command: next(states))
+    monkeypatch.setattr(m, "succeed", lambda command, timeout: next(states))
     m.wait_for_unit("x.service", timeout=5)
-    monkeypatch.setattr(m, "succeed", lambda command: "failed\n")
+    monkeypatch.setattr(m, "succeed", lambda command, timeout: "failed\n")
     with pytest.raises(vm.MachineError, match="failed"):
         m.wait_for_unit("x.service", timeout=5)
-    monkeypatch.setattr(m, "succeed", lambda command: "inactive\n")
+    monkeypatch.setattr(m, "succeed", lambda command, timeout: "inactive\n")
     with pytest.raises(TimeoutError, match="inactive"):
         m.wait_for_unit("x.service", timeout=0)
 
@@ -781,6 +786,7 @@ def test_the_disk_is_never_smaller_than_the_image(
         return json.dumps({"format": "qcow2", "virtual-size": 3 << 30})
 
     monkeypatch.setattr(vm, "_run", run)
+    monkeypatch.setattr(vm, "_tool", lambda name: name)
     small = vm.Machine("small", "base.qcow2", tmp_path, disk_size=(3 << 30) - 1)
     with pytest.raises(ValueError, match="below the image"):
         small.start()
@@ -961,3 +967,154 @@ def test_the_agents_fit_in_one_argument() -> None:
     """Linux limits one argv element to 128 KiB (MAX_ARG_STRLEN); the agents travel in one."""
     for name in ("stimulus", "shape", "beacon"):
         assert len(_agents.source(name).encode()) < 128 * 1024 // 2
+
+
+# --------------------------------------------------------------------------- the host's side
+
+
+def test_a_folder_far_above_the_image_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    top = tmp_path / "top"
+    image = top / "a" / "b" / "base.qcow2"
+    image.parent.mkdir(parents=True)
+    for folder in (top, top / "a", top / "a" / "b"):
+        folder.chmod(0o755)
+    image.write_bytes(b"image")
+    good = f"sha256:{hashlib.sha256(b'image').hexdigest()}"
+    assert vm.verify_image(image, digest=good) == good
+    top.chmod(0o777)
+    with pytest.raises(vm.MachineError, match="another user"):
+        vm.verify_image(image, digest=good)
+    top.chmod(0o1777)  # as /tmp
+    assert vm.verify_image(image, digest=good) == good
+    top.chmod(0o775)
+    for private in (True, False):  # the owner's own group, as umask 002 gives
+        monkeypatch.setattr(vm, "_private_group", lambda status, private=private: private)
+        if private:
+            assert vm.verify_image(image, digest=good) == good
+        else:
+            with pytest.raises(vm.MachineError, match="another user"):
+                vm.verify_image(image, digest=good)
+
+
+def test_a_private_group_is_the_owners_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    status = os.stat_result((0o775, 0, 0, 0, 1000, 1000, 0, 0, 0, 0))
+    owner = SimpleNamespace(pw_name="ann")
+    monkeypatch.setattr(vm.pwd, "getpwuid", lambda uid: owner)
+    for name, members, private in (
+        ("ann", [], True),
+        ("ann", ["bob"], False),
+        ("staff", [], False),
+    ):
+        group = SimpleNamespace(gr_name=name, gr_mem=members)
+        monkeypatch.setattr(vm.grp, "getgrgid", lambda gid, group=group: group)
+        assert vm._private_group(status) is private
+    monkeypatch.setattr(vm.grp, "getgrgid", MagicMock(side_effect=KeyError))
+    assert not vm._private_group(status)
+
+
+def test_tools_are_not_looked_up_in_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "qemu-img").write_text("#!/bin/sh\n")
+    (tmp_path / "qemu-img").chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with contextlib.suppress(FileNotFoundError):  # not installed here
+        assert not vm._tool("qemu-img").startswith(str(tmp_path))
+    assert vm._tool(str(tmp_path / "qemu-img")) == str(tmp_path / "qemu-img")
+
+
+def test_a_guest_that_keeps_talking_does_not_hold_a_call_without_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Chatty:
+        def __init__(self, path: Path, timeout: float) -> None:
+            self.token = 0
+
+        def send(self, data: bytes) -> None:
+            self.token = json.loads(data.lstrip(b"\xff"))["arguments" if b"sync" in data else "id"]
+            self.token = self.token["id"] if isinstance(self.token, dict) else self.token
+            self.synced = b"sync" not in data
+
+        def read(self, timeout: float) -> bytes:
+            if timeout <= 0:
+                raise TimeoutError
+            if not self.synced:
+                return b"\xff" + json.dumps({"return": self.token}).encode()
+            time.sleep(0.005)
+            return b'{"id": "other"}'
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(vm, "_Lines", Chatty)
+    began = time.monotonic()
+    assert vm._agent(Path("x"), "guest-shutdown", None, reply=False) is None
+    assert time.monotonic() - began < 5
+
+
+def test_a_copy_has_a_deadline(
+    machine: tuple[vm.Machine, FakeGuest], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, _guest = machine
+    answers = {"guest-file-open": 1, "guest-file-read": {"buf-b64": "eA==", "eof": False}}
+    monkeypatch.setattr(m, "wait_for_agent", lambda timeout=0: None)
+    monkeypatch.setattr(
+        m, "_agent", lambda command, arguments=None, reply=True: answers.get(command)
+    )
+    with pytest.raises(TimeoutError, match="not copied in"):
+        m.copy_from_machine("/dev/zero", tmp_path / "out", timeout=0.05)
+
+
+def test_a_repeated_beacon_at_a_swap_joins_nothing(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, guest = machine
+    m.start_capture()
+    write = guest._write
+
+    def twice(frame: bytes, at: float) -> None:
+        write(frame, at)
+        write(frame, at + 7)
+
+    mark_when_up = m._mark_when_up
+
+    def change(label: str, timeout: float) -> Any:
+        monkeypatch.setattr(guest, "_write", twice)
+        beacon = mark_when_up(label, timeout)
+        monkeypatch.setattr(guest, "_write", write)
+        return beacon
+
+    monkeypatch.setattr(m, "_mark_when_up", change)
+    m.swap_network(0, "user")
+    report, _packets = m.stop_capture()
+    assert report.window_complete is False
+    assert any("repeated or forged" in error for error in report.errors), report.errors
+
+
+def test_a_token_is_found_across_two_reads(tmp_path: Path) -> None:
+    path = tmp_path / "f"
+    path.write_bytes(b"..tok")
+    search = vm._Search(path, b"token")
+    assert search.count() == 0
+    with path.open("ab") as file:
+        file.write(b"en..token")
+    assert search.count() == 2
+    assert search.count() == 2
+
+
+def test_the_size_of_what_the_guest_writes_can_be_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    qemu = tmp_path / "qemu"
+    qemu.write_text(
+        '#!/bin/sh\nsleep 0.2\nhead -c 100000 /dev/zero > "$OUT"\necho "went on: $?" >&2\n'
+    )
+    qemu.chmod(0o755)
+    monkeypatch.setenv("OUT", str(tmp_path / "grown"))
+    info = json.dumps({"format": "raw", "virtual-size": 1 << 20})
+    monkeypatch.setattr(vm, "_run", lambda argv: info if argv[1] == "info" else "")
+    monkeypatch.setattr(vm, "_tool", lambda name: name)
+    m = vm.Machine("box", "base", tmp_path, qemu=str(qemu), max_file_bytes=4096)
+    with pytest.raises(vm.MachineError, match="did not start"):
+        m.start()
+    assert (tmp_path / "grown").stat().st_size == 4096

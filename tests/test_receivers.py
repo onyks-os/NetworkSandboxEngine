@@ -234,7 +234,11 @@ def test_receipt_log_lookups() -> None:
 
     assert [r.seq for r in log.matching(result())] == [2]
     wildcard = result(source=Endpoint(address="0.0.0.0", port=40001))
-    assert [r.seq for r in log.matching(wildcard)] == [2]
+    assert log.matching(wildcard) == []  # its address is not known: the port may be another's
+    assert [r.seq for r in log.unclaimed([wildcard])] == [2]
+    assert log.unclaimed([result()]) == []
+    assert log.unclaimed([wildcard], since=2.0 + max(r.monotonic for r in log.receipts)) == []
+    assert log.unclaimed([wildcard], until=-1.0) == []
     assert log.matching(result(source=None)) == []
     assert [r.seq for r in log.matching(result(probe_id=probe, transport="udp"))] == [1, 3]
     assert ReceiptLog(complete=True).receipts == ()
@@ -674,3 +678,62 @@ def test_answers_a_peer_does_not_read_are_bounded_and_sent_when_it_does(
         assert state["unsent"] == b""
     records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert records[-1]["kind"] == "data"  # but its arrival is logged
+
+
+def test_a_dns_frame_that_never_got_complete_is_logged(capsys: pytest.CaptureFixture[str]) -> None:
+    server, port = _serving("dns", transports=["tcp"], dns={"mode": "answer"})
+    with socket.create_connection(("127.0.0.1", port), timeout=2) as client:
+        server.serve(rounds=1)
+        client.sendall(b"\x00\xffpartial")
+        server.serve(rounds=1)
+        server.drain("sync")  # more may come: the log cannot say it is all
+    server.serve(rounds=1)
+    server.drain("end")
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    receipts = [r for r in records if r["event"] == "receipt"]
+    assert [r["response"] for r in receipts] == ["accepted", "malformed"]
+    assert bytes.fromhex(receipts[1]["data"]) == b"\x00\xffpartial"
+    assert [r["unread"] for r in records if r["event"] in ("sync", "end")] == [True, False]
+
+
+def test_too_many_connections_close_the_idlest_and_say_so(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent, "_MAX_CONNECTIONS", 2)
+    server, port = _serving("tcp_echo", transports=["tcp"])
+    clients = []
+    for _ in range(4):
+        clients.append(socket.create_connection(("127.0.0.1", port), timeout=2))
+        server.serve(rounds=1)
+    assert len(server.connections) == 2
+    assert clients[0].recv(1) == b""  # closed
+    for client in clients:
+        client.close()
+    out = capsys.readouterr().out
+    assert out.count('"problem"') == 2  # one event, with its two keys' worth of the word
+    log = _parse(out.encode(), [], final=False)
+    assert len(log.receipts) == 4
+    assert any("connections were open" in p for p in log.problems)
+
+
+def test_an_accept_that_fails_marks_the_log(capsys: pytest.CaptureFixture[str]) -> None:
+    class Exhausted:
+        def accept(self) -> None:
+            raise OSError(24, "Too many open files")
+
+    server, _port = _serving("tcp_echo", transports=["tcp"])
+    server._accept(Exhausted())  # type: ignore[arg-type]
+    log = _parse(capsys.readouterr().out.encode(), [], final=False)
+    assert any("Too many open files" in p for p in log.problems)
+
+
+def test_agents_are_not_written_through_a_link(tmp_path: Path) -> None:
+    from nse.agents import write_agents
+
+    victim = tmp_path / "victim"
+    victim.write_text("mine")
+    (tmp_path / "shape-agent.py").symlink_to(victim)
+    written = write_agents(tmp_path)
+    assert victim.read_text() == "mine"
+    assert not written["shape"].is_symlink()
+    assert "HelperError" in written["shape"].read_text()

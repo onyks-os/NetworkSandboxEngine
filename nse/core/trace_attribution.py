@@ -57,6 +57,9 @@ class TraceAttribution:
         #: trace id from the skb's address, which is soon reused: a packet
         #: enters each base chain once, so a second entry is another packet.
         self.reused: set[str] = set()
+        #: Trace ids of another packet that a stimulus was then given: its verdict
+        #: is lost under them.
+        self.lost: set[str] = set()
         self._entered: dict[str, set[tuple[str | None, str | None, str | None]]] = {}
 
     def observe(self, event: TraceEvent) -> None:
@@ -67,6 +70,10 @@ class TraceAttribution:
             entered = self._entered.setdefault(event.trace_id, set())
             if chain in entered:
                 self.reused.add(event.trace_id)
+                if self.roles.get(event.trace_id) != "stimulus" and any(
+                    packet_matches(event, packet) for packet in self.packets
+                ):
+                    self.lost.add(event.trace_id)
             entered.add(chain)
         if event.trace_id not in self.roles and event.packet_src_ip and event.packet_dst_ip:
             # The first hook precedes user NAT chains. Later hooks may expose
@@ -87,10 +94,16 @@ class TraceAttribution:
         """Why a stimulus's verdict cannot be trusted: another packet shared its trace id.
 
         Its events would be counted as the stimulus's, and a DROP of the other
-        packet would read as the stimulus's. Trace ids in *ignore* (the
-        canaries') are left out.
+        packet would read as the stimulus's. Or they would be left out with the
+        other packet's: under the trace id of a canary (those in *ignore*), or
+        of a packet that is not a stimulus.
         """
+        lost = self.lost | {trace_id for trace_id in self.stimuli if trace_id in ignore}
         return [
+            f"trace id {trace_id} of a stimulus also belongs to another packet: "
+            "the stimulus's verdict was left out with that packet's"
+            for trace_id in sorted(lost)
+        ] + [
             f"trace id {trace_id} of a stimulus entered a chain twice: the kernel "
             "reused it for another packet, so the stimulus's verdict cannot be told "
             "apart from that packet's"

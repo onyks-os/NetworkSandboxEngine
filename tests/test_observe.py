@@ -485,3 +485,82 @@ async def test_a_frame_that_cannot_be_read_leaves_an_absence_unknown(
     capture.packets = [bytes(REQUEST)[:20], REQUEST]
     seen = await stimuli.observe(SANDBOX, FakeStimulus(result), settle=0)  # type: ignore[arg-type]
     assert seen.on_wire is True  # what was found still counts
+
+
+@pytest.mark.asyncio
+async def test_an_unseen_canary_vouches_for_no_missing_receipt(capture: SimpleNamespace) -> None:
+    receiver = FakeReceiver(ReceiptLog(complete=True))
+    stimulus = FakeStimulus(_result(outcome="sent", reply=None))
+    for packets, received in (([CANARY_PACKET], False), ([], UNKNOWN)):
+        capture.packets = packets
+        seen = await stimuli.observe(
+            SANDBOX,
+            stimulus,  # type: ignore[arg-type]
+            canary=FakeStimulus(_canary_result()),  # type: ignore[arg-type]
+            receiver=receiver,  # type: ignore[arg-type]
+            settle=0,
+        )
+        assert seen.received is received
+
+
+@pytest.mark.asyncio
+async def test_a_connection_from_an_unknown_address_may_be_the_probes(
+    capture: SimpleNamespace,
+) -> None:
+    capture.packets = []
+    probe = _result(kind="tcp_connect", transport="tcp", payload=b"", sent_monotonic=5.0)
+    translated = Receipt(
+        seq=1, transport="tcp", kind="connection", family=4,
+        source=Endpoint(address="203.0.113.5", port=61000),
+        destination=Endpoint(address="10.0.1.1", port=9999),
+        monotonic=6.0, wall=1.0, size=0, data=b"", response="accepted",
+    )  # fmt: skip
+    earlier = translated.model_copy(update={"monotonic": 4.0})
+    for receipt, received in ((translated, UNKNOWN), (earlier, False)):
+        receiver = FakeReceiver(ReceiptLog(receipts=(receipt,), complete=True))
+        seen = await stimuli.observe(
+            SANDBOX,
+            FakeStimulus(probe),
+            receiver=receiver,
+            settle=0,  # type: ignore[arg-type]
+        )
+        assert seen.received is received
+
+
+def test_a_syn_without_a_source_port_cannot_be_looked_for() -> None:
+    probe = _result(kind="tcp_connect", transport="tcp", payload=b"", source=None)
+    with pytest.raises(ValueError, match="no source port"):
+        stimuli.requests_in(probe, [REQUEST])
+
+
+@pytest.mark.parametrize(
+    ("planned", "attempts", "reported", "refused"),
+    [
+        (30000, 64, 30063, False),
+        (30000, 64, 30064, True),
+        (30000, 64, 29999, True),
+        (65535, 2, 1024, False),
+        (30000, 1, 80, True),
+        (None, 1, 5, False),
+        (30000, 1, None, False),
+    ],
+)
+def test_a_source_port_nobody_planned_is_no_report(
+    planned: int | None, attempts: int, reported: int | None, refused: bool
+) -> None:
+    report = {"source": None if reported is None else ["10.0.0.1", reported]}
+    plan = {"source_port": planned, "port_attempts": attempts}
+    if refused:
+        with pytest.raises(ValueError, match="was not planned"):
+            stimuli._check_source_port(report, plan)
+    else:
+        stimuli._check_source_port(report, plan)
+
+
+def test_an_endpoint_has_one_spelling() -> None:
+    spelled = Endpoint(address="FD00:0::0:1", port=1)
+    assert spelled == Endpoint(address="fd00::1", port=1)
+    assert Endpoint(address="fe80:0::1%eth0", port=1).address == "fe80::1%eth0"
+    assert Endpoint(address="", port=1).address == ""
+    with pytest.raises(ValueError):
+        Endpoint(address="localhost", port=1)

@@ -67,6 +67,26 @@ _MAX_UNPARSED_SAMPLES = 5
 _DEADLINE_POLL_INTERVAL = 0.2
 
 
+_QUEUE_PATIENCE = 5.0  # seconds a full queue may hold a run
+
+
+async def put_event(queue: asyncio.Queue[TraceEvent | None], event: TraceEvent | None) -> None:
+    """Queue *event*. A bounded queue nobody reads must not hold a run and its teardown.
+
+    After a few seconds the event is left out of the queue (never of the
+    report). The end marker takes the place of the oldest event instead, so
+    that whoever reads later does not wait for it.
+    """
+    try:
+        await asyncio.wait_for(queue.put(event), _QUEUE_PATIENCE)
+    except asyncio.TimeoutError:
+        logger.warning("the event queue is full and nobody reads it: an event is left out")
+        if event is None:
+            with contextlib.suppress(asyncio.QueueEmpty, asyncio.QueueFull):
+                queue.get_nowait()
+                queue.put_nowait(None)
+
+
 class HarvestState(str, enum.Enum):
     """Terminal state of the trace read loop."""
 
@@ -120,6 +140,8 @@ _RULE_RE = re.compile(
     r"(?P<rule_text>.+?)(?: \(verdict (?P<verdict>\w+)\))?$"
 )
 _VERDICT_RE = re.compile(_PREFIX + r"(?:verdict|policy) (?P<verdict>\w+)")
+#: A rule's verdict of more than one word, which _RULE_RE leaves in its text.
+_LONG_VERDICT_RE = re.compile(r" \(verdict (?P<verdict>\w+) [^()]*\)$")
 
 #: A line that starts like trace output. Anything matching this that none of the
 #: three patterns above understands is an oracle failure, not noise.
@@ -217,6 +239,7 @@ class TraceHarvester:
         self.unparsed_trace_lines: int = 0
         #: Lines that do not look like trace output at all (banners, warnings).
         self.unparsed_other_lines: int = 0
+        self.stray_lines: int = 0  # after the first trace, in no form nft prints
         #: Notices from nft that it lost trace events ("# ERROR: We lost some netlink events!").
         self.lost_event_notices: list[str] = []
         #: A few unparsed lines kept verbatim, for the failure message.
@@ -437,9 +460,7 @@ class TraceHarvester:
                 remaining = self._deadline - asyncio.get_event_loop().time()
                 if remaining <= 0:
                     logger.warning("Trace monitor deadline reached with the monitor still open.")
-                    end_state = (
-                        HarvestState.STOPPED if self._stop_requested else HarvestState.TIMEOUT
-                    )
+                    end_state = HarvestState.TIMEOUT
                     break
 
                 try:
@@ -474,7 +495,7 @@ class TraceHarvester:
                     self.seen_trace_ids.append(event.trace_id)
                 if on_event is not None:
                     on_event(event)
-                await queue.put(event)
+                await put_event(queue, event)
                 if self._event_predicate is None or self._event_predicate(event):
                     if event.trace_id:
                         self.matched_trace_ids.add(event.trace_id)
@@ -491,7 +512,7 @@ class TraceHarvester:
             if self.state is HarvestState.RUNNING:
                 self.state = end_state
             with contextlib.suppress(asyncio.CancelledError):
-                await queue.put(None)
+                await put_event(queue, None)
             self._terminate_process()
 
     def _record_unparsed(self, line: str) -> None:
@@ -499,6 +520,9 @@ class TraceHarvester:
         if _TRACE_LINE_RE.match(line):
             self.unparsed_trace_lines += 1
             logger.warning("Unparsed TRACE line (oracle blind spot): %r", line)
+        elif self.seen_trace_ids and not line.startswith("#"):
+            self.stray_lines += 1
+            logger.warning("Line of a trace that is not one (oracle blind spot): %r", line)
         elif line.startswith("# ERROR") or "lost some netlink events" in line:
             self.lost_event_notices.append(line)
             logger.warning("nft reports lost trace events: %r", line)
@@ -529,6 +553,7 @@ class TraceHarvester:
         under a partially-parsed line, so the state it returns is trustworthy.
         """
         self.stop()
+        self.extend_deadline(timeout)
         if self._task is not None and not self._task.done():
             try:
                 await asyncio.wait_for(asyncio.shield(self._task), timeout=timeout)
@@ -536,6 +561,7 @@ class TraceHarvester:
                 self._task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await self._task
+                self.state = HarvestState.TIMEOUT  # lines may be left unread
             except asyncio.CancelledError:
                 self.state = HarvestState.STOPPED
         if self.state is HarvestState.RUNNING:
@@ -556,7 +582,8 @@ class TraceHarvester:
         problems: list[str] = []
         if self.state is HarvestState.TIMEOUT:
             problems.append(
-                "trace monitor timed out while still running: the verdict stream is truncated"
+                "trace monitor timed out while still running, or its output was not read "
+                "to the end: the verdict stream is truncated"
             )
         elif self.state is HarvestState.CLEAN_EOF:
             problems.append(
@@ -571,6 +598,11 @@ class TraceHarvester:
         if self.lost_event_notices:
             problems.append(
                 f"nft lost trace events, so verdicts may be missing: {self.lost_event_notices[0]!r}"
+            )
+        if self.stray_lines:
+            problems.append(
+                f"{self.stray_lines} line(s) among the traces are not trace lines: a rule's text "
+                "may have been cut before its verdict"
             )
         if self.unparsed_trace_lines:
             sample = "; ".join(repr(s) for s in self.unparsed_samples[:3])
@@ -620,6 +652,10 @@ def _parse_line(line: str) -> TraceEvent | None:
     m = _RULE_RE.match(line)
     if m:
         verdict = m.group("verdict")
+        if verdict is None and (long := _LONG_VERDICT_RE.search(line)):
+            if long["verdict"] not in ("jump", "goto", "queue"):
+                return None
+            verdict = "queue" if long["verdict"] == "queue" else None
         return TraceEvent(
             type="match",
             trace_id=m.group("trace_id"),

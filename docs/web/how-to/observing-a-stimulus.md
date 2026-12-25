@@ -157,6 +157,7 @@ report = await asserter.stop_report()
 packets = await asserter.stop()
 
 assert report.window_complete is True, report
+assert probe.left_socket, probe.describe()   # a probe that never ran shows nothing
 assert stimuli.requests_in(control, packets), "the window was not open after the probe"
 assert not stimuli.requests_in(probe, packets), "the probe left"
 ```
@@ -176,7 +177,8 @@ request counts wherever it goes. One that carries the probe ID counts whatever
 its source, so a source NAT does not hide it, unless it is an echo on its way
 back; a bare SYN, which carries none, must leave from the probe's own address
 and port. A reply counts from whatever source answered, as long as it is addressed
-to the probe. Read where the probe really went from the packets:
+to the probe, or carries its ID against a packet of the probe (the reply to a
+source NAT's address). Read where the probe really went from the packets:
 
 ```python
 seen = await stimuli.observe(ns, stimuli.udp_round_trip("10.0.1.1", 5353), identity=nobody,

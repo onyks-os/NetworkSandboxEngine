@@ -238,7 +238,7 @@ _HOP = b"\x3c\x00\x01\x04" + bytes(4)
 @pytest.mark.parametrize(
     ("ethertype", "payload", "kind", "family", "reason"),
     [
-        (0x0806, bytes(28), "arp", None, None),
+        (0x0806, b"\0\1\x08\0\6\4" + bytes(22), "arp", None, None),
         (beacon.ETHERTYPE, beacon.frame("start", "ab" * 16)[14:], "beacon", None, None),
         (0x88CC, bytes(30), "unparsed", None, "EtherType 0x88cc is not decoded"),
         (0x0800, bytes(12), "unparsed", 4, "an IPv4 header cut short (12 of 20 bytes)"),

@@ -30,7 +30,8 @@ def trace_verdicts(events: Iterable[TraceEvent]) -> list[tuple[str, str]]:
     Events from the ``nse_trace`` scaffolding table are excluded, as are
     responses and background traffic. A trace that reached the user ruleset
     without any verdict is left out on purpose: it becomes a count mismatch,
-    which is an oracle error, rather than being quietly rounded to a pass.
+    which is an oracle error, rather than being quietly rounded to a pass. So is
+    one handed to a queue and not dropped: a program decided, not the rules.
     """
     order: list[str] = []
     verdicts: dict[str, list[str]] = {}
@@ -54,7 +55,7 @@ def trace_verdicts(events: Iterable[TraceEvent]) -> list[tuple[str, str]]:
         seen = verdicts[trace_id]
         if any(v in ("DROP", "REJECT") for v in seen):
             reduced.append((trace_id, "DROP"))
-        elif any(v == "ACCEPT" for v in seen):
+        elif "QUEUE" not in seen and "ACCEPT" in seen:
             reduced.append((trace_id, "ACCEPT"))
     return reduced
 

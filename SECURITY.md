@@ -84,7 +84,10 @@ Known, and kept as they are on purpose:
   namespaces are allowed (the default on most distributions), a process can
   move to a network namespace of its own (`unshare -Urn`) and leave its
   session, and so the teardown misses it. It keeps only the UID it already had
-  and an empty network: it gains no privilege, and no verdict depends on it.
+  and an empty network: it gains no privilege. It can still signal processes
+  of a later run that uses the same UID, such as a stream: a stream that ended
+  before NSE stopped it makes its log incomplete. Use a UID of its own for each
+  untrusted program.
   Containing it would take a cgroup per sandbox, in root code, on hosts where
   cgroups are not always writable.
 - **`verify_image()` checks a path, which QEMU opens again.** The bytes QEMU

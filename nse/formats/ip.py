@@ -86,6 +86,14 @@ class PacketClass:
     #: The protocol a GRE header says it carries.
     gre_protocol: int | None = None
     vlan_ids: tuple[int, ...] = ()
+    #: IPv4 option numbers in the header (3 for loose source routing), without padding.
+    ip_options: tuple[int, ...] = ()
+    #: TCP option numbers in the header, without padding.
+    tcp_options: tuple[int, ...] = ()
+    #: The capture holds fewer bytes than the datagram's own lengths say it has.
+    cut: bool = False
+    #: Bytes after the datagram in its frame, when any is not zero (zeros are padding).
+    trailing: int = 0
     #: What the transport carries: a TCP or UDP payload, or a whole ICMP message.
     #: ``None`` when there is none to read: a non-first fragment, a header length
     #: below the minimum, or another protocol.
@@ -256,7 +264,7 @@ def _ethertype(ethertype: int, payload: bytes, vlans: tuple[int, ...]) -> Packet
     if ethertype == _ETHERTYPE_IPV6:
         return _ipv6(payload, vlans)
     if ethertype == _ETHERTYPE_ARP:
-        return PacketClass("arp", vlan_ids=vlans)
+        return _arp(payload, vlans)
     if ethertype == _beacon.ETHERTYPE and payload.startswith(_beacon.MAGIC):
         return PacketClass("beacon", vlan_ids=vlans)
     return PacketClass(
@@ -264,6 +272,43 @@ def _ethertype(ethertype: int, payload: bytes, vlans: tuple[int, ...]) -> Packet
         f"EtherType {ethertype:#06x} is not decoded, and could carry IP",
         vlan_ids=vlans,
     )
+
+
+def _arp(arp: bytes, vlans: tuple[int, ...]) -> PacketClass:
+    """ARP for IPv4 over Ethernet, and nothing after it but padding."""
+    reason = None
+    if len(arp) < 28:
+        reason = f"an ARP packet cut short ({len(arp)} of 28 bytes)"
+    elif arp[:6] != b"\x00\x01\x08\x00\x06\x04":
+        reason = "an ARP packet not for IPv4 over Ethernet"
+    elif arp[28:].strip(b"\x00"):
+        reason = f"an ARP packet with {len(arp) - 28} bytes after it that are not padding"
+    if reason is not None:
+        return PacketClass("unparsed", reason, vlan_ids=vlans)
+    return PacketClass("arp", vlan_ids=vlans)
+
+
+def _options(raw: bytes) -> tuple[int, ...]:
+    """The option numbers in an IPv4 or TCP header's option bytes, padding left out."""
+    found, at = [], 0
+    while at < len(raw) and raw[at] != 0:  # 0 ends the list
+        if raw[at] == 1:  # no-operation, one byte
+            at += 1
+            continue
+        found.append(raw[at])
+        length = raw[at + 1] if at + 1 < len(raw) else 0
+        if length < 2:  # malformed: what follows cannot be told apart
+            break
+        at += length
+    if raw[at + 1 :].strip(b"\x00") and at < len(raw) and raw[at] == 0:
+        found.append(0)  # bytes after the end of the list are data
+    return tuple(found)
+
+
+def _bounds(datagram: bytes, total: int) -> dict[str, Any]:
+    """How the bytes captured compare with the length the datagram gives."""
+    rest = datagram[total:]
+    return {"cut": len(datagram) < total, "trailing": len(rest) if rest.strip(b"\x00") else 0}
 
 
 def _ipv4(ip: bytes, vlans: tuple[int, ...]) -> PacketClass:
@@ -291,6 +336,7 @@ def _ipv4(ip: bytes, vlans: tuple[int, ...]) -> PacketClass:
         )
     if len(ip) < ihl:
         return PacketClass("unparsed", f"IPv4 options cut short ({len(ip)} of {ihl} bytes)", **base)
+    base.update(_bounds(ip, total), ip_options=_options(ip[20:ihl]))
     protocol, flags = ip[9], struct.unpack("!H", ip[6:8])[0]
     offset, more = (flags & 0x1FFF) * 8, bool(flags & 0x2000)
     if offset or more:
@@ -321,6 +367,7 @@ def _ipv6(ip: bytes, vlans: tuple[int, ...]) -> PacketClass:
     if ip[0] >> 4 != 6:
         return PacketClass("unparsed", f"a malformed IPv6 header (version {ip[0] >> 4})", **base)
     end = 40 + struct.unpack("!H", ip[4:6])[0]
+    base.update(_bounds(ip, end))
     protocol, offset = ip[6], 40
     chain: list[str] = []
     while protocol in _EXTENSIONS:
@@ -374,6 +421,7 @@ def _upper(protocol: int, payload: bytes, base: dict[str, Any]) -> PacketClass:
     if protocol == 6:
         bits = payload[13]
         base["tcp_flags"] = "".join(c for i, c in enumerate(FLAG_LETTERS) if bits & (1 << i))
+        base["tcp_options"] = _options(payload[20 : (payload[12] >> 4) * 4])
     elif protocol in (1, 58):
         base["icmp_type"] = payload[0]
     elif protocol == 47:
@@ -404,7 +452,10 @@ def fragments_overlap(classes: Iterable[PacketClass]) -> bool:
     for shape in classes:
         if shape.fragment is None or shape.fragment_offset is None or shape.fragment_length is None:
             continue
-        key = (shape.family, shape.source, shape.destination, shape.protocol, shape.fragment_id)
+        # IPv6 has no protocol in a datagram's identity (RFC 8200, 4.5): fragments
+        # may give different ones, and still be reassembled together.
+        protocol = shape.protocol if shape.family == 4 else None
+        key = (shape.family, shape.source, shape.destination, protocol, shape.fragment_id)
         groups.setdefault(key, []).append(
             (shape.fragment_offset, shape.fragment_offset + shape.fragment_length)
         )

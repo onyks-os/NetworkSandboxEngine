@@ -38,7 +38,7 @@ from pydantic import ValidationError
 
 from nse.core.netns_controller import NetnsController
 from nse.core.pipeline import run_test_pipeline_report
-from nse.core.verdicts import collect_oracle_errors, reduce_verdicts
+from nse.core.verdicts import collect_oracle_errors, reduce_verdicts, trace_verdicts
 from nse.models.artifacts import ArtifactEntry, artifact_entry, write_text_atomic
 from nse.models.experiment_report import ExperimentReport
 from nse.models.network_config import GatewayNetwork, SimpleNetwork
@@ -130,6 +130,15 @@ class SuiteOutcome:
 # ---------------------------------------------------------------------------
 
 
+def _text(raw: dict[str, Any], key: str, default: str, where: str) -> str:
+    """The text under *key*: another value is refused before it is turned into text,
+    which for nested YAML can take more memory than the host has."""
+    value = raw.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise SuiteConfigError(f"{where}: {key} must be text")
+    return str(value)
+
+
 def build_case(raw: dict[str, Any], index: int) -> tuple[str, TestRequest, list[str]]:
     """
     Turn one raw suite entry into (name, request, expected verdicts).
@@ -142,7 +151,7 @@ def build_case(raw: dict[str, Any], index: int) -> tuple[str, TestRequest, list[
     if not isinstance(raw, dict):
         raise SuiteConfigError(f"test case {index + 1} is not a mapping")
 
-    name = str(raw.get("name", f"Test case {index + 1}"))
+    name = _text(raw, "name", f"Test case {index + 1}", f"test case {index + 1}")
 
     unknown = set(raw) - _CASE_KEYS
     if unknown:
@@ -150,7 +159,7 @@ def build_case(raw: dict[str, Any], index: int) -> tuple[str, TestRequest, list[
             f"{name}: unknown key(s) {sorted(unknown)}; expected {sorted(_CASE_KEYS)}"
         )
 
-    topology_str = str(raw.get("topology", "simple")).lower()
+    topology_str = _text(raw, "topology", "simple", name).lower()
     if topology_str not in ("simple", "gateway"):
         raise SuiteConfigError(f"{name}: unknown topology {topology_str!r} (simple|gateway)")
     topology = TopologyType.GATEWAY if topology_str == "gateway" else TopologyType.SIMPLE
@@ -178,7 +187,7 @@ def build_case(raw: dict[str, Any], index: int) -> tuple[str, TestRequest, list[
                 f"expected {sorted(_PACKET_KEYS)}"
             )
 
-        verdict = str(entry.get("expected_verdict", "ACCEPT")).upper()
+        verdict = _text(entry, "expected_verdict", "ACCEPT", f"{name}: packet {pkt_index}").upper()
         if verdict not in _VALID_VERDICTS:
             raise SuiteConfigError(
                 f"{name}: packet {pkt_index} expects unknown verdict {verdict!r}; "
@@ -255,6 +264,10 @@ def evaluate_case(name: str, expected: Sequence[str], events: Iterable[TraceEven
             ],
         )
 
+    return _compare(name, expected, observed)
+
+
+def _compare(name: str, expected: Sequence[str], observed: Sequence[str]) -> CaseOutcome:
     lines: list[str] = []
     passed = True
     for idx, (exp, act) in enumerate(zip(expected, observed, strict=True), start=1):
@@ -265,6 +278,32 @@ def evaluate_case(name: str, expected: Sequence[str], events: Iterable[TraceEven
             passed = False
 
     return CaseOutcome(name=name, passed=passed, lines=lines)
+
+
+def _per_packet(report: ExperimentReport) -> tuple[list[str], list[str]]:
+    """The verdict of each packet by the traces that are its own, and why one is missing.
+
+    Pooled, an extra trace of one packet would stand in for a packet that was
+    never judged. Packets that share traces (identical on the wire) are matched
+    as a group, in order.
+    """
+    verdict_of = dict(trace_verdicts(report.observations.events))
+    groups: list[tuple[list[int], list[str]]] = []  # (packets, their traces)
+    for stimulus in report.observations.stimuli:
+        packets, traces = [stimulus.index], list(stimulus.trace_ids)
+        for group in [g for g in groups if set(g[1]) & set(traces)]:
+            groups.remove(group)
+            packets, traces = group[0] + packets, list(dict.fromkeys(group[1] + traces))
+        groups.append((packets, traces))
+    observed: dict[int, str] = {}
+    problems = []
+    for packets, traces in groups:
+        verdicts = [verdict_of[t] for t in traces if t in verdict_of]
+        if len(verdicts) != len(packets):
+            numbers = ", ".join(str(p + 1) for p in sorted(packets))
+            problems.append(f"packet {numbers}: {len(verdicts)} verdict(s), not {len(packets)}")
+        observed.update(zip(sorted(packets), verdicts, strict=False))
+    return [observed[index] for index in sorted(observed)], problems
 
 
 # ---------------------------------------------------------------------------
@@ -281,10 +320,22 @@ def check_cli_dependencies() -> None:
         sys.exit(1)
 
 
+def _suite_loader() -> Any:
+    """yaml.SafeLoader without aliases: a few lines of nested ones hold billions of items."""
+
+    class SuiteLoader(yaml.SafeLoader):  # type: ignore[misc]
+        def compose_node(self, parent: Any, index: Any) -> Any:
+            if self.check_event(yaml.events.AliasEvent):
+                raise SuiteConfigError("suite file uses a YAML alias (*name): write it out")
+            return super().compose_node(parent, index)
+
+    return SuiteLoader
+
+
 def load_suite(path: str) -> list[dict[str, Any]]:
     """Read a suite file and return its test-case list."""
     with open(path) as handle:
-        data = json.load(handle) if path.endswith(".json") else yaml.safe_load(handle)
+        data = json.load(handle) if path.endswith(".json") else yaml.load(handle, _suite_loader())
 
     if not isinstance(data, dict):
         raise SuiteConfigError("suite file must contain a mapping with a 'tests' key")
@@ -316,6 +367,13 @@ def case_status(outcome: CaseOutcome, report: ExperimentReport) -> CaseStatus:
 
 def _judge(name: str, expected: list[str], report: ExperimentReport) -> CaseOutcome:
     result = evaluate_case(name, expected, report.observations.events)
+    if not result.oracle_error:
+        observed, problems = _per_packet(report)
+        if problems:
+            lines = [f"  [ORACLE ERROR] {problem}" for problem in problems]
+            result = CaseOutcome(name=name, passed=False, oracle_error=True, lines=lines)
+        else:
+            result = _compare(name, expected, observed)
     status = case_status(result, report)  # before teardown can turn a pass into a failure
     if not report.result.teardown_complete:
         # The verdicts may be right, but resources of the run are still on the

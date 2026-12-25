@@ -35,7 +35,7 @@ assert report.window_complete is True, report
   their time and position among the frames (every beacon frame when none is
   expected);
 - `beacons_unexpected`: how many beacon frames carried a token no expected
-  beacon has. Anything on the link can send one, and its bytes are not
+  beacon has, another label than it, or a frame it already sent. Anything on the link can send one, and its bytes are not
   judged, so `exposure()` and `ordering()` are inconclusive while it is
   above zero. Call `expect()` for a beacon another capture sent;
 - `beacons_missing`: the labels of expected beacons that were not seen.
@@ -46,6 +46,8 @@ then refuses to turn an absence into `False`.
 
 Beacon frames count in `packets_observed` and are written to the PCAP file, but
 they are never in the list `stop()` returns, so they never match a stimulus.
+Because it leaves them out, `stop()` raises `CaptureError` when the capture holds
+a beacon frame that neither it nor this process sent.
 
 ---
 
@@ -118,4 +120,5 @@ The report also says what the capture could physically see:
 
 If you declare `required_bytes` and the snaplen is smaller,
 `window_complete` is `False`: an assertion about bytes the capture cannot hold
-must not pass on what it truncated.
+must not pass on what it truncated. If frames were cut and you declared nothing,
+it is `None`: only you know whether what is missing matters.

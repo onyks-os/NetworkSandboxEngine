@@ -332,3 +332,14 @@ def test_a_blind_instrument_is_never_a_pass(tmp_path: Path, run: Run, blind: str
         log = log.model_copy(update={"complete": False})
     verdict = ordering(report, packets, run.mark, [log], clock=clock)
     assert verdict.status == "inconclusive", verdict.describe()
+
+
+def test_a_keep_that_refuses_frames_it_cannot_read_proves_nothing(tmp_path: Path, run: Run) -> None:
+    late = [_frame(run, s) for s in _seqs(run, after=True)]
+    cut = bytes(Ether() / IP(dst="127.0.0.1"))[:20]
+    report, packets, clock = _capture(tmp_path, run, [(late[0][0] + 0.00001, cut), *late])
+    judged = ordering(
+        report, packets, run.mark, [run.log], clock=clock, keep=lambda p: len(bytes(p)) > 20
+    )
+    assert judged.status == "inconclusive"
+    assert "keep refused 1 frame(s) that could not be read" in judged.describe()

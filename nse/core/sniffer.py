@@ -45,6 +45,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import functools
 import logging
 import os
 import select
@@ -57,6 +58,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from nse.core import beacons as _beacons
 from nse.core.async_work import finish_work
+from nse.core.paths import TRUSTED_DIRS
 from nse.core.utils import enter_netns
 from nse.formats.ip import Frame
 from nse.models.capture_report import (
@@ -205,6 +207,26 @@ def _classify(exc: BaseException) -> StartFailure:
     return "backend_error"
 
 
+@functools.cache
+def _load_libpcap() -> None:
+    """Load Scapy's libpcap binding, searching the trusted directories only.
+
+    It asks ctypes where the library is, which may run ldconfig, gcc or ld
+    from $PATH: as root, whatever the caller's $PATH holds.
+    """
+    before = os.environ.get("PATH")
+    os.environ["PATH"] = os.pathsep.join(TRUSTED_DIRS)
+    try:
+        import scapy.libs.winpcapy  # noqa: F401
+    except OSError as exc:
+        raise ImportError(f"libpcap is not available: {exc}") from exc
+    finally:
+        if before is None:
+            del os.environ["PATH"]
+        else:
+            os.environ["PATH"] = before
+
+
 def _open_socket(iface: str, bpf: str) -> Any:
     """Open, filter and bind Scapy's Linux listen socket on *iface*."""
     # scapy.all, not scapy.config: Scapy < 2.6 registers the platform sockets
@@ -219,6 +241,7 @@ def _open_socket(iface: str, bpf: str) -> Any:
     # Compile explicitly first. Scapy < 2.6 logs a filter that fails to compile
     # (invalid expression, libpcap missing) and then opens the socket UNFILTERED;
     # a capture must never silently observe something other than what was asked.
+    _load_libpcap()
     program = common.compile_filter(bpf, iface)
     free = getattr(common, "free_filter", None)
     if free is not None:
@@ -272,7 +295,10 @@ class _PcapFile:
     def __init__(self, path: str, linktype: int) -> None:
         self.path = path
         try:
-            self._file = open(path, "xb", buffering=_WRITE_BUFFER)  # noqa: SIM115 - closed in close()
+            # Captured traffic is for whoever captures it, whatever the umask.
+            self._file = open(  # noqa: SIM115 - closed in close()
+                path, "xb", buffering=_WRITE_BUFFER, opener=lambda p, f: os.open(p, f, 0o600)
+            )
         except OSError as exc:
             raise _OutputError(exc.errno, f"cannot create PCAP file {path!r}: {exc}") from exc
         header = struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 4, 0, 0, _PCAP_SNAPLEN, linktype)
@@ -355,6 +381,7 @@ class _CaptureLoop(threading.Thread):
         self.stats_reason: str | None = None
         self.beacons: list[BeaconSighting] = []
         self.beacons_over = 0  # beacon frames past MAX_SIGHTINGS
+        self.beacons_stray = 0  # follow-ups that belong to no beacon seen
         self.truncated = 0
         self.hardware_type: int | None = None
         self.snaplen: int | None = None
@@ -504,7 +531,9 @@ class _CaptureLoop(threading.Thread):
             self.truncated += 1
         beacon = _beacons.decode(raw)
         if beacon is not None:  # recorded, written, never in the packet list
-            if not record_sighting(self.beacons, beacon, when, index):
+            outcome = record_sighting(self.beacons, beacon, when, index)
+            self.beacons_stray += outcome == "stray"
+            if outcome == "over":
                 self.beacons_over += 1
         else:
             self.layer = cls
@@ -772,7 +801,8 @@ class PCAPAsserter:
         ``False``: kernel drops, a limit reached, an expected beacon missing, a
         snaplen too short, an incomplete file). The error carries the report.
         It also raises when completeness cannot be shown (``window_complete``
-        is ``None``: no drop counters), because an empty list would then read
+        is ``None``: no drop counters), or when beacon frames were captured
+        that nobody expected (the list would not show them), because an empty list would then read
         as "nothing there" without anyone vouching for it. A list is returned
         only for a capture that saw the whole window. In file mode the list is
         only the declared sample: assert on the report and its counters, not
@@ -792,6 +822,14 @@ class PCAPAsserter:
         thread = self._loop_thread
         assert thread is not None
         return list(thread.packets)
+
+    def _foreign_beacons(self, report: CaptureReport) -> int:
+        """Unexpected beacon frames, but for those this process sent for another capture."""
+        thread = self._loop_thread
+        assert thread is not None
+        expected = {beacon.token for beacon in report.beacons_expected}
+        ours = {s.token for s in thread.beacons} & set(_beacons.sent_here)
+        return report.beacons_unexpected - len(ours - expected)
 
     async def _vouched(self, timeout: float) -> CaptureReport:
         """The report, once it shows the capture saw the whole window; else CaptureError."""
@@ -813,6 +851,14 @@ class PCAPAsserter:
             raise CaptureError(
                 f"capture on {self.iface} cannot show it saw the whole window: "
                 "no drop counters; stop_report() returns the report",
+                report,
+            )
+        foreign = self._foreign_beacons(report)
+        if foreign:
+            raise CaptureError(
+                f"capture on {self.iface} holds {foreign} beacon frame(s) that neither it nor "
+                "this process sent, which stop() would leave out of the packets: expect() every "
+                "beacon you send by other means; stop_report() returns the report",
                 report,
             )
         beacons = report.beacons_unexpected  # with nothing expected, every beacon frame
@@ -953,7 +999,7 @@ class PCAPAsserter:
             packets_truncated=thread.truncated,
             beacons_expected=list(self._expected),
             beacons_seen=seen,
-            beacons_unexpected=unexpected + thread.beacons_over,
+            beacons_unexpected=unexpected + thread.beacons_over + thread.beacons_stray,
         )
 
     def _artifact_state(

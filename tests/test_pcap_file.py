@@ -513,3 +513,72 @@ def test_a_record_claiming_gigabytes_is_an_error_not_an_allocation(tmp_path: Pat
     scan = pcap.PcapScan(path)
     assert list(scan) == []
     assert "claims 4294967295 bytes" in str(scan.contents.error)
+
+
+def _expect(*tokens: str) -> list[Beacon]:
+    return [
+        Beacon(label="w", token=t, iface="e", netns=None, sent_at=0, sent_monotonic=0)
+        for t in tokens
+    ]
+
+
+def test_cut_frames_need_the_bytes_the_caller_requires(tmp_path: Path) -> None:
+    path = tmp_path / "cut.pcap"
+    marks = [(1.0, beacon_format.frame("w", "a" * 32)), (3.0, beacon_format.frame("w", "b" * 32))]
+    pcap.write(path, [marks[0], (2.0, bytes(300)), marks[1]])
+    data = bytearray(path.read_bytes())
+    data[16:20] = (128).to_bytes(4, "little")  # the snap length
+    start = 24 + 16 + len(marks[0][1])
+    data[start + 8 : start + 12] = (128).to_bytes(4, "little")
+    del data[start + 16 + 128 : start + 16 + 300]
+    path.write_bytes(data)
+    beacons = _expect("a" * 32, "b" * 32)
+    unsaid, _ = CaptureReport.from_pcap(path, expected_beacons=beacons)
+    assert unsaid.packets_truncated == 1
+    assert unsaid.window_complete is None
+    said, _ = CaptureReport.from_pcap(path, expected_beacons=beacons, required_bytes=64)
+    assert said.window_complete is True
+
+
+def test_repeated_mislabelled_and_stray_beacon_frames_are_unexpected(tmp_path: Path) -> None:
+    boot = "6f1c2b3a-4d5e-4f60-8a9b-0c1d2e3f4a5b"
+    good = beacon_format.frame("w", "a" * 32)
+    stray = beacon_format.clocked_frame("", "c" * 32, boot, 1, 1, follow_up=True)
+    path = tmp_path / "b.pcap"
+    for extra, unexpected in ((None, 0), (good, 1), (stray, 1)):
+        path.unlink(missing_ok=True)
+        pcap.write(path, [(1.0, good), *([] if extra is None else [(2.0, extra)])])
+        report, _ = CaptureReport.from_pcap(path, expected_beacons=_expect("a" * 32))
+        assert report.beacons_unexpected == unexpected
+    path.unlink()
+    pcap.write(path, [(1.0, beacon_format.frame("x", "a" * 32))])
+    report, _ = CaptureReport.from_pcap(path, expected_beacons=_expect("a" * 32))
+    assert report.beacons_unexpected == 1
+
+
+def test_undecodable_records_are_counted_not_listed_one_by_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nse.models import _pcap_report
+
+    def refuse(data: bytes) -> Any:
+        raise ValueError("no")
+
+    path = tmp_path / "many.pcap"
+    pcap.write(path, [(float(n), bytes(60)) for n in range(1, 41)])
+    monkeypatch.setattr(_pcap_report, "_decoder", lambda link_type: refuse)
+    report, _ = CaptureReport.from_pcap(path)
+    assert len(report.errors) == 11
+    assert "30 more record(s)" in report.errors[-1]
+
+
+def test_between_is_none_when_the_list_is_only_a_sample(tmp_path: Path) -> None:
+    path = tmp_path / "s.pcap"
+    frames = [(1.0, beacon_format.frame("w", "a" * 32)), (2.0, bytes(60))]
+    pcap.write(path, [*frames, (3.0, beacon_format.frame("w", "b" * 32))])
+    report, packets = CaptureReport.from_pcap(path, expected_beacons=_expect("a" * 32, "b" * 32))
+    assert report.between(packets, "a" * 32, "b" * 32) == packets
+    sample = report.model_copy(
+        update={"output_mode": "file", "limits_reached": ["max_stored_packets"]}
+    )
+    assert sample.between([], "a" * 32, "b" * 32) is None

@@ -39,9 +39,11 @@ instance: :meth:`StimulusStream.command` gives the agent's command line, and
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from nse import _agents
@@ -52,15 +54,17 @@ from nse.models.capture_report import CaptureReport, partial_sample
 from nse.models.clock import ClockMap
 from nse.models.fact import UNKNOWN, Fact
 from nse.models.process import ProcessIdentity, ProcessResult
-from nse.models.stimulus import Endpoint, ReceiptLog
+from nse.models.stimulus import Endpoint, Receipt, ReceiptLog, StimulusResult
 from nse.models.stream import (
     Correlation,
     Fate,
     FateStatus,
+    Gap,
     StreamLog,
     capture_gaps_between,
     capture_spans,
     covered_times,
+    edge_gaps,
     gaps_between,
     parse_log,
 )
@@ -225,16 +229,19 @@ class RunningStream:
     async def stop(self) -> StreamLog:
         """Stop the stream, let the attempts in flight finish, return the final log."""
         if self._final is None:
+            early = self.log().ended == "stopped"
             budget = self.stream.stimulus._budget()
             result = await self.process.terminate(grace=budget)
-            self._final = self._parse(self.process.output("stdout"), final=True, result=result)
+            log = self._parse(self.process.output("stdout"), final=True, result=result)
+            self._final = _stopped_early(log) if early else log
         return self._final
 
     async def wait(self, timeout: float | None = None) -> StreamLog:
         """Wait for a stream with a *count* or *duration* to end on its own."""
         if self._final is None:
             result = await self.process.wait(timeout)
-            self._final = self._parse(self.process.output("stdout"), final=True, result=result)
+            log = self._parse(self.process.output("stdout"), final=True, result=result)
+            self._final = _stopped_early(log) if log.ended == "stopped" else log
         return self._final
 
     async def __aenter__(self) -> RunningStream:
@@ -266,6 +273,13 @@ class RunningStream:
             problem = f"the stream exited with status {result.returncode}: {_stderr(result)}"
             log = log.model_copy(update={"problems": (*log.problems, problem), "complete": False})
         return log
+
+
+def _stopped_early(log: StreamLog) -> StreamLog:
+    """*log*, incomplete: something other than NSE stopped the stream. A process with its
+    UID can, and the log then vouches for less time than the test believes."""
+    problem = "the stream was stopped, and not by stop(): another process signalled it"
+    return log.model_copy(update={"problems": (*log.problems, problem), "complete": False})
 
 
 def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants survive
@@ -323,7 +337,7 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         else None
     )
     capture_doubts = _capture_doubts(stream, packets, capture, nat)
-    problems += capture_doubts + _unrecognisable(stream, packets)
+    problems += capture_doubts + _unrecognisable(stream, packets, nat)
     capture_conclusive = (
         capture is not None
         and capture.instrument_healthy
@@ -350,6 +364,7 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         unmarked = ReceiptLog(
             receipts=tuple(r for r in receipts.receipts if r.probe_id is None), complete=True
         )
+    strays = _stray_connections(stream, unmarked, problems, nat)
 
     fates: list[Fate] = []
     contradictions: list[str] = []
@@ -375,12 +390,12 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         elif _after(index.requests(result), floors.get(seq)):
             on_wire = True
         else:
-            on_wire = False if capture_conclusive else UNKNOWN
+            on_wire = False if capture_conclusive and _recognisable(result) else UNKNOWN
         received: Fact = UNKNOWN
         if receipts is not None:
             if by_probe.get(result.probe_id) or unmarked.matching(result):
                 received = True
-            elif receipts.complete:
+            elif receipts.complete and not strays:
                 received = False
         if received is True and on_wire is False:
             contradictions.append(
@@ -407,13 +422,13 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
     times = covered_times(fates)
     if not times:
         problems.append("no attempt of the stream could run: nothing was tested")
-    gaps = gaps_between(times, max_gap_periods * stream.period)
+    gaps = _gaps(fates, max_gap_periods * stream.period)
     window: tuple[float | None, float | None] = (
         (times[0][1], times[-1][1]) if times else (None, None)
     )
     if clock is not None:
         fates, window = _on_capture_clock(stream, fates, clock, problems, seen)
-        gaps = capture_gaps_between(capture_spans(fates), max_gap_periods * stream.period)
+        gaps = _gaps(fates, max_gap_periods * stream.period, capture=True)
     return Correlation(
         period=stream.period,
         max_gap_periods=max_gap_periods,
@@ -453,17 +468,92 @@ def _capture_doubts(
     return doubts
 
 
-def _unrecognisable(stream: StreamLog, packets: Iterable[Any] | None) -> list[str]:
-    """A problem when attempts missing from the log could not be told in the capture either."""
-    if packets is None or not stream.attempts:
+def _recognisable(result: StimulusResult) -> bool:
+    """Its packets would be told in a capture: a SYN carries no ID, and is known by its port."""
+    if result.transport != "tcp" or result.source is not None:
+        return True
+    return result.outcome == "could_not_run"  # it sent none
+
+
+def _unrecognisable(stream: StreamLog, packets: Iterable[Any] | None, nat: bool) -> list[str]:
+    """Problems when attempts of a TCP stream could not be told in the capture."""
+    if packets is None or not stream.attempts or stream.attempts[0].result.transport != "tcp":
         return []
+    problems = []
     missing = max(attempt.seq for attempt in stream.attempts) - len(stream.attempts)
-    if stream.attempts[0].result.kind != "tcp_connect" or missing <= 0:
+    if missing > 0:
+        problems.append(
+            f"{missing} attempt(s) are not in the stream's log, and a bare SYN carries no probe "
+            "ID: the capture cannot say whether they left"
+        )
+    results = [attempt.result for attempt in stream.attempts]
+    unknown = sum(not _recognisable(result) for result in results)
+    if unknown:
+        problems.append(
+            f"{unknown} attempt(s) report no source port, and a bare SYN carries no probe ID: "
+            "the capture cannot say whether they left"
+        )
+    if stream.cut is not None:
+        syns = probe_packets.unclaimed_syns(results, packets, nat=nat)
+        if syns:
+            problems.append(
+                f"{len(syns)} SYN(s) in the capture match no logged attempt: the stream may have "
+                "gone on after its last logged one"
+            )
+    return problems
+
+
+@functools.cache
+def _own_boot_id() -> str | None:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return None
+
+
+def _stray_connections(
+    stream: StreamLog, receipts: ReceiptLog, problems: list[str], nat: bool
+) -> list[Receipt]:
+    """The receiver's connections that may be an attempt's and match none.
+
+    The receiver may have served others before and after the stream. Its clock
+    is this host's, so the stream's times bound them only if it ran here.
+    """
+    if not stream.attempts or stream.attempts[0].result.transport != "tcp":
         return []
-    return [
-        f"{missing} attempt(s) are not in the stream's log, and a bare SYN carries no probe ID: "
-        "the capture cannot say whether they left"
+    since = until = None
+    if stream.boot_id is not None and stream.boot_id == _own_boot_id():
+        since = stream.attempts[0].started_monotonic
+        if stream.cut is None:
+            ends = [a.result.ended_monotonic or a.started_monotonic for a in stream.attempts]
+            until = max(ends) + 1.0
+    port = stream.attempts[0].result.destination.port
+    found = [
+        receipt
+        for receipt in receipts.unclaimed(
+            (attempt.result for attempt in stream.attempts), since=since, until=until
+        )
+        if nat or receipt.destination.port == port
     ]
+    if found:
+        problems.append(
+            f"the receiver logged {len(found)} connection(s) that match no attempt, first from "
+            f"{found[0].source}: a source NAT may hide whose they are"
+        )
+    return found
+
+
+def _gaps(fates: list[Fate], limit: float, *, capture: bool = False) -> list[Gap]:
+    """The stretches without an attempt that ran, those at the stream's two ends included."""
+    if capture:
+        spans, every = capture_spans(fates), capture_spans(fates, every=True)
+        return capture_gaps_between(spans, limit) + edge_gaps(
+            every, spans, lambda pair: capture_gaps_between(pair, limit)
+        )
+    times, all_times = covered_times(fates), covered_times(fates, every=True)
+    return gaps_between(times, limit) + edge_gaps(
+        all_times, times, lambda pair: gaps_between(pair, limit)
+    )
 
 
 def _keep_name(transport: str, destination: Endpoint, *, nat: bool) -> str:

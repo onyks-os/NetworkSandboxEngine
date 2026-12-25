@@ -975,3 +975,31 @@ def test_a_reduced_identity_does_not_inherit_the_environment(
     assert reduced["PATH"]
     assert _child_env(None, ProcessIdentity()) is None  # same identity: inherited
     assert _child_env({"A": "1"}, ProcessIdentity(uid=0)) == {"A": "1"}
+
+
+@pytest.mark.parametrize("function", ["terminate_namespace", "_kill_group"])
+def test_a_process_forked_during_the_sweep_is_killed_too(
+    monkeypatch: pytest.MonkeyPatch, function: str
+) -> None:
+    from nse.core import process as module
+
+    alive = {100}
+    killed: list[int] = []
+
+    def send(pid: int, netns: Any, sig: int, pgid: int | None = None) -> bool:
+        if sig == signal.SIGKILL and pid in alive:
+            alive.discard(pid)
+            killed.append(pid)
+            if pid < 103:
+                alive.add(pid + 1)  # it forked before it died
+        return True
+
+    monkeypatch.setattr(module, "namespace_processes", lambda netns, pgid=None: sorted(alive))
+    monkeypatch.setattr(module, "_send", send)
+    monkeypatch.setattr(module, "pidfd_open", MagicMock(side_effect=OSError))
+    if function == "terminate_namespace":
+        assert module.terminate_namespace(FAKE, grace=0.01, timeout=1.0) == []
+    else:
+        module._kill_group(FAKE, 100, timeout=1.0)
+    assert killed == [100, 101, 102, 103]
+    assert not alive

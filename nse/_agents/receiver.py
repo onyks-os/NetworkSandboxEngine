@@ -44,6 +44,7 @@ _SO_RXQ_OVFL = 40  # Linux: each datagram carries the socket's drop count
 _SO_MEMINFO, _SK_MEMINFO_DROPS = 55, 8  # Linux >= 4.13: the drop count, read at any time
 _MAX_UNSENT = 1024 * 1024  # per connection: past it the peer gets no more answers
 _DRAIN_SECONDS = 1.0
+_MAX_CONNECTIONS = 256  # open at once: past it the one idle for longest is closed
 _STUN_COOKIE = 0x2112A442
 _RCODES = {"answer": 0, "servfail": 2, "refused": 5}
 
@@ -156,6 +157,7 @@ class Receiver:
         self.selector = selectors.DefaultSelector()
         self.sequence = 0
         self.connections: dict[socket.socket, dict[str, Any]] = {}
+        self.problems: set[str] = set()
         self.dropped = 0  # datagrams the kernel dropped at a full socket queue
         self.stopping = self.syncing = False
 
@@ -272,21 +274,43 @@ class Receiver:
             with contextlib.suppress(OSError):  # best effort: the receipt is the record
                 sock.sendto(reply, source)
 
+    def _problem(self, text: str) -> None:
+        """Say once that something may be missing from the log."""
+        if text not in self.problems:
+            self.problems.add(text)
+            _emit({"event": "problem", "problem": text})
+
     def _accept(self, listener: socket.socket) -> None:
+        if len(self.connections) >= _MAX_CONNECTIONS:
+            self._problem(f"more than {_MAX_CONNECTIONS} connections were open: some were closed")
+            self._close(min(self.connections, key=lambda c: self.connections[c]["last"]))
         try:
             conn, source = listener.accept()
         except (BlockingIOError, InterruptedError):  # pragma: no cover - spurious wakeup
             return
+        except OSError as exc:  # out of descriptors, or the peer already gave up
+            self._problem(f"a connection could not be accepted: {exc}")
+            time.sleep(0.01)  # it stays in the queue: do not spin on it
+            return
         conn.setblocking(False)
-        state = {"source": source, "buffer": b"", "last": time.monotonic(), "unsent": b""}
+        state = {"source": source, "local": conn.getsockname(), "buffer": b""}
+        state.update(last=time.monotonic(), unsent=b"")
         self.connections[conn] = state
         self.selector.register(conn, selectors.EVENT_READ, "conn")
         self._receipt("tcp", "connection", source, conn.getsockname(), b"", "accepted")
 
     def _close(self, conn: socket.socket) -> None:
+        self._partial(conn)
         self.selector.unregister(conn)
         self.connections.pop(conn, None)
         conn.close()
+
+    def _partial(self, conn: socket.socket) -> None:
+        """Log the DNS frame that never got complete: its bytes arrived."""
+        state = self.connections[conn]
+        if state["buffer"]:
+            data, state["buffer"] = state["buffer"], b""
+            self._receipt("tcp", "data", state["source"], state["local"], data, "malformed")
 
     def _stream(self, conn: socket.socket) -> None:
         state = self.connections[conn]
@@ -397,6 +421,10 @@ class Receiver:
         while (unread := self._pass(0)) and time.monotonic() < deadline:
             pass
         self._check_drops()
+        for conn, state in self.connections.items():
+            if event == "end":
+                self._partial(conn)
+            unread = unread or bool(state["buffer"])
         _emit({"event": event, "monotonic": began, "unread": unread})
 
 

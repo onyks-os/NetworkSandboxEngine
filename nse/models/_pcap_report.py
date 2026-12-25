@@ -57,6 +57,9 @@ def _mtime(path: str) -> float:
         return 0.0
 
 
+_DECODE_ERRORS = 10  # listed one by one; the rest are counted
+
+
 def report_from_pcap(
     path: str | os.PathLike[str],
     *,
@@ -73,7 +76,7 @@ def report_from_pcap(
 
     packets: list[Any] = []
     sightings: list[BeaconSighting] = []
-    beacons_over = refused = 0
+    beacons_over = beacons_stray = refused = undecodable = 0
     first = last = None
     observed = stored_bytes = observed_bytes = truncated = 0
     with scan:
@@ -85,8 +88,9 @@ def report_from_pcap(
             last = record.timestamp
             frame = beacon_format.decode(record.data) if ethernet else None
             if frame is not None:
-                if not record_sighting(sightings, frame, record.timestamp, position):
-                    beacons_over += 1
+                outcome = record_sighting(sightings, frame, record.timestamp, position)
+                beacons_over += outcome == "over"
+                beacons_stray += outcome == "stray"
                 continue
             if not dissect:
                 packet: Any = Frame(
@@ -98,9 +102,11 @@ def report_from_pcap(
                 try:
                     packet = decode(record.data)
                 except Exception as exc:
-                    decode_errors.append(
-                        f"{contents.path}: record {record.index} cannot be decoded ({exc!r})"
-                    )
+                    undecodable += 1
+                    if undecodable <= _DECODE_ERRORS:
+                        decode_errors.append(
+                            f"{contents.path}: record {record.index} cannot be decoded ({exc!r})"
+                        )
                     continue
                 packet.time = record.timestamp
                 packet.nse_index = position
@@ -115,6 +121,10 @@ def report_from_pcap(
     if dissect and contents.link_type is not None and decode is None:
         errors.append(f"{contents.path}: link type {contents.link_type} cannot be decoded")
     errors += decode_errors
+    if undecodable > _DECODE_ERRORS:
+        errors.append(
+            f"{contents.path}: {undecodable - _DECODE_ERRORS} more record(s) cannot be decoded"
+        )
     if beacons_over:
         errors.append(
             f"{contents.path}: {beacons_over} beacon frame(s) past {MAX_SIGHTINGS} not recorded"
@@ -159,6 +169,6 @@ def report_from_pcap(
         beacons_expected=expected_beacons,
         beacons_seen=seen,
         keep_filter=str(getattr(keep, "nse_name", "caller")) if refused else None,
-        beacons_unexpected=unexpected + beacons_over,
+        beacons_unexpected=unexpected + beacons_over + beacons_stray,
     )
     return report, packets

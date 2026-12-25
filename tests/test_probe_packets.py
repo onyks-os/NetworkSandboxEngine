@@ -341,7 +341,8 @@ def test_nat_with_an_unspecified_or_unknown_source() -> None:
             _nat_result("udp", (anywhere, 40000)), [out, back], nat=True
         ) == [out]
     unknown = _nat_result("udp", None)  # no source: only the probe ID identifies it
-    assert probe_packets.request_packets(unknown, [out, back], nat=True) == [out, back]
+    assert probe_packets.request_packets(unknown, [out, back], nat=True) == [out]
+    assert probe_packets.reply_packets(unknown, [out, back], nat=True) == [back]
 
 
 def test_nat_icmp_still_tells_requests_from_replies_by_type() -> None:
@@ -460,3 +461,28 @@ def test_frames_that_cannot_be_read_are_counted() -> None:
     assert (
         probe_packets.unreadable([fine, fine[:20], b"\x00" * 12 + b"\x88\x64" + b"\x00" * 60]) == 2
     )
+
+
+def test_a_query_in_mixed_case_is_still_the_probes() -> None:
+    probe = "abcdefabcdefabcdefabcdef"
+    query = probe_packets.dns_query(probe, probe_packets.dns_qname(probe, "nse.test"), "A")
+    mixed = query.replace(probe.encode(), b"aBcDeF" * 4).replace(b"nse-", b"NsE-")
+    assert mixed != query
+    assert probe_packets.extract_probe_id(mixed) == probe
+    assert list(probe_packets.probe_ids_anywhere([mixed])) == [probe]
+
+
+def test_a_reply_to_the_address_of_a_source_nat_is_a_reply() -> None:
+    from scapy.layers.inet import IP, UDP
+    from scapy.packet import Raw
+
+    def frame(source: tuple[str, int], to: tuple[str, int]) -> Any:
+        marker = probe_packets.marker("abcdefabcdefabcdefabcdef")
+        return IP(src=source[0], dst=to[0]) / UDP(sport=source[1], dport=to[1]) / Raw(marker)
+
+    outside, server = ("203.0.113.5", 61000), ("198.51.100.7", 5353)
+    sent, answered = frame(outside, server), frame(server, outside)
+    result = _nat_result("udp", ("10.0.1.2", 40000))
+    window = [sent, answered, sent]
+    assert probe_packets.request_packets(result, window, nat=True) == [sent, sent]
+    assert probe_packets.reply_packets(result, window, nat=True) == [answered]

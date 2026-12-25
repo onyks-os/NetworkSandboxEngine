@@ -221,7 +221,10 @@ class ExperimentReport(BaseModel):
             self.result.outcome == "completed"
             and self.result.teardown_complete
             and all(control.passed for control in self.result.controls)
-            and all(capture.instrument_healthy for capture in self.observations.captures)
+            and all(
+                capture.instrument_healthy and capture.window_complete is True
+                for capture in self.observations.captures
+            )
         )
 
     def attach(
