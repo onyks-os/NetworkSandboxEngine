@@ -26,9 +26,9 @@ from nse import CaptureReport, ClockMap, StimulusStream, StreamLog, beacons, cor
 GUEST = ["ssh", "guest", "--"]
 
 def beacon(label: str):
-    argv, _ = beacons.agent_command("eth0", label)
+    argv, token = beacons.agent_command("eth0", label)
     out = subprocess.run([*GUEST, "sudo", *map(shlex.quote, argv)], capture_output=True, check=True)
-    return beacons.agent_report(out.stdout)
+    return beacons.agent_report(out.stdout, token=token)  # no other beacon will do
 
 stream = StimulusStream(stimuli.udp("10.0.2.2", 9999), period=0.02)
 argv, stream_id = stream.command()
@@ -154,9 +154,21 @@ not of the file:
 ```python
 report, packets = CaptureReport.from_pcap(
     path, expected_beacons=[start, end],
-    keep=lambda packet: b"nse-probe:" in bytes(packet),  # only packets carrying a probe ID
+    keep=stream.keep_filter(),  # every frame that may be one of the stream's attempts
 )
 ```
+
+`StimulusStream.keep_filter()` keeps the frames of the stimulus's transport on
+their way to its destination, and any frame that cannot be read. With
+`nat=True` it keeps them wherever they go: pass the same `nat` to
+`correlate()`. Do not filter by the probe ID's text. A DNS or STUN probe
+carries its ID in another form and a bare SYN carries none, so such a filter
+drops the very packets it is meant to keep.
+
+A `keep` of your own is recorded in `report.keep_filter` as `"caller"` once it
+refuses a frame, and `correlate()` then makes no claim that rests on an
+absence: it cannot tell whether an attempt was among what was refused. To
+narrow further, read with `keep_filter()` and select from the list it returns.
 
 The report is still computed over every record: its counts, times, beacons
 and errors, including a record that cannot be decoded. Only `packets_stored`
@@ -262,8 +274,14 @@ token carries them. The capture records the pair as one sighting, whose
 `beacons.agent_command(iface, label, python="python3")` returns
 `(argv, token)`. It is the command line of a standard-library agent that sends
 the beacon and its follow-up on *iface* and prints what it sent. It needs root,
-or `CAP_NET_RAW`. `beacons.agent_report(output)` turns that output into the
-`Beacon` to pass as `expected_beacons`.
+or `CAP_NET_RAW`. `beacons.agent_report(output, token=token)` turns that output
+into the `Beacon` to pass as `expected_beacons`, and refuses a report of any
+other beacon. Without `token`, the machine under test chooses which beacon the
+capture is judged by.
+
+A beacon whose token was seen more than once is not used by the clock map, and
+`clock.problems` says so: anything on the link can send a copy with other
+clocks, and which one is real cannot be told.
 
 ### Agents as files
 

@@ -303,6 +303,12 @@ class Machine:
     the image's own (the default); cloud-init grows the root filesystem into it.
     *qemu_args* are appended to the command line.
 
+    The default NIC, ``"user"``, is not isolated from this machine: QEMU's user
+    networking gives the guest the network, and ``10.0.2.2`` is this machine's
+    own loopback, with every service that listens on 127.0.0.1. For a guest
+    that runs code you do not trust pass ``nics=["user,restrict=on"]``, which
+    leaves it without either; the guest agent does not need the network.
+
     :meth:`close` (or leaving the ``with`` block) kills QEMU and deletes the
     overlay, seed and sockets; logs and captures stay.
     """

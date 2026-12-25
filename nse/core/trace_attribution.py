@@ -12,6 +12,15 @@ from nse.models.trace_event import TraceEvent
 
 _ICMP_TYPE = re.compile(r"\bicmp(?:v6)? type (\S+)")
 
+_TCP_FLAGS = re.compile(r"\btcp flags (?:== )?([^0-9]*?)(?= tcp | @|$)")
+
+
+def _is_foreign_reset(event: TraceEvent, spec: PacketSpec) -> bool:
+    """A reset *spec* did not ask for: the kernel's own, closing the handshake a
+    forged SYN began. It has the stimulus's tuple and is no stimulus."""
+    flags = _TCP_FLAGS.search(event.raw_message or "")
+    return flags is not None and "rst" in flags.group(1) and "R" not in (spec.tcp_flags or ())
+
 
 def packet_matches(event: TraceEvent, spec: PacketSpec, *, reverse: bool = False) -> bool:
     source, destination = (spec.dst_ip, spec.src_ip) if reverse else (spec.src_ip, spec.dst_ip)
@@ -29,6 +38,8 @@ def packet_matches(event: TraceEvent, spec: PacketSpec, *, reverse: bool = False
         # their tuple and would otherwise count as a further stimulus.
         icmp_type = _ICMP_TYPE.search(event.raw_message or "")
         return reverse or icmp_type is None or icmp_type.group(1) == "echo-request"
+    if spec.protocol == "tcp" and not reverse and _is_foreign_reset(event, spec):
+        return False
     sport, dport = spec.src_port or 12345, spec.dst_port or 80
     if reverse:
         sport, dport = dport, sport

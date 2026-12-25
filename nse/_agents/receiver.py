@@ -7,7 +7,12 @@ Run as ``python -I -c <this source> <json plan>``. It binds what the plan
 asks for, prints a ``ready`` line once every socket is bound, then serves
 until it is stopped, printing one JSON ``receipt`` line per arrival *before*
 answering it. Lines carry a sequence number, so a reader can tell a complete
-log from one that lost lines.
+log from one that lost lines. On SIGUSR1 it logs what had already arrived and
+prints a ``sync`` line; on SIGTERM it does the same, prints ``end`` instead and
+exits. ``unread`` in either says whether anything was left in a socket.
+
+One thread serves every socket, so no send may block: a peer that does not
+read its answers must not keep another's arrivals out of the log.
 
 Kinds:
 
@@ -28,6 +33,7 @@ import errno
 import ipaddress
 import json
 import selectors
+import signal
 import socket
 import sys
 import time
@@ -36,6 +42,8 @@ from typing import Any
 _MAX_DATAGRAM = 65535
 _SO_RXQ_OVFL = 40  # Linux: each datagram carries the socket's drop count
 _SO_MEMINFO, _SK_MEMINFO_DROPS = 55, 8  # Linux >= 4.13: the drop count, read at any time
+_MAX_UNSENT = 1024 * 1024  # per connection: past it the peer gets no more answers
+_DRAIN_SECONDS = 1.0
 _STUN_COOKIE = 0x2112A442
 _RCODES = {"answer": 0, "servfail": 2, "refused": 5}
 
@@ -149,6 +157,7 @@ class Receiver:
         self.sequence = 0
         self.connections: dict[socket.socket, dict[str, Any]] = {}
         self.dropped = 0  # datagrams the kernel dropped at a full socket queue
+        self.stopping = self.syncing = False
 
     def _socket(self, kind: int) -> socket.socket:
         sock = socket.socket(self.family, kind)
@@ -268,8 +277,8 @@ class Receiver:
             conn, source = listener.accept()
         except (BlockingIOError, InterruptedError):  # pragma: no cover - spurious wakeup
             return
-        conn.settimeout(2.0)
-        state = {"source": source, "buffer": b"", "last": time.monotonic()}
+        conn.setblocking(False)
+        state = {"source": source, "buffer": b"", "last": time.monotonic(), "unsent": b""}
         self.connections[conn] = state
         self.selector.register(conn, selectors.EVENT_READ, "conn")
         self._receipt("tcp", "connection", source, conn.getsockname(), b"", "accepted")
@@ -283,6 +292,8 @@ class Receiver:
         state = self.connections[conn]
         try:
             data = conn.recv(_MAX_DATAGRAM)
+        except (BlockingIOError, InterruptedError):  # pragma: no cover - spurious wakeup
+            return
         except OSError:
             data = b""
         if not data:
@@ -306,11 +317,23 @@ class Receiver:
                 continue
             if self.kind == "dns":
                 reply = len(reply).to_bytes(2, "big") + reply
-            try:
-                conn.sendall(reply)
-            except OSError:
-                self._close(conn)
-                return
+            if len(state["unsent"]) + len(reply) <= _MAX_UNSENT:  # the receipt is the record
+                state["unsent"] += reply
+        self._flush(conn)
+
+    def _flush(self, conn: socket.socket) -> None:
+        """Send what the peer will take now; the rest waits until it reads."""
+        state = self.connections[conn]
+        try:
+            while state["unsent"]:
+                state["unsent"] = state["unsent"][conn.send(state["unsent"]) :]
+        except (BlockingIOError, InterruptedError):
+            pass
+        except OSError:
+            self._close(conn)
+            return
+        events = selectors.EVENT_READ | (selectors.EVENT_WRITE if state["unsent"] else 0)
+        self.selector.modify(conn, events, "conn")
 
     def _expire(self) -> None:
         now = time.monotonic()
@@ -318,22 +341,63 @@ class Receiver:
             if now - state["last"] > self.idle_timeout:
                 self._close(conn)
 
+    def handle_signals(self) -> None:
+        """Answer SIGTERM and SIGUSR1 at once: a signal alone does not end a select()."""
+        wake, woken = socket.socketpair()
+        wake.setblocking(False)
+        woken.setblocking(False)
+        self.selector.register(woken, selectors.EVENT_READ, "wake")
+        signal.set_wakeup_fd(wake.fileno(), warn_on_full_buffer=False)
+        self._wake = wake  # keep it open
+        signal.signal(signal.SIGTERM, self._on_signal)
+        signal.signal(signal.SIGUSR1, self._on_signal)
+
+    def _on_signal(self, number: int, _frame: Any) -> None:
+        if number == signal.SIGTERM:
+            self.stopping = True
+        else:
+            self.syncing = True
+
     def serve(self, rounds: int | None = None) -> None:
         """Serve forever, or for *rounds* selector wakeups (for tests)."""
-        while rounds is None or rounds > 0:
-            for key, _ in self.selector.select(timeout=0.5):
-                sock = key.fileobj
-                assert isinstance(sock, socket.socket)
+        while not self.stopping and (rounds is None or rounds > 0):
+            self._pass(0.5)
+            if self.syncing and not self.stopping:
+                self.syncing = False
+                self.drain("sync")
+            self._expire()
+            self._check_drops()
+            if rounds is not None:
+                rounds -= 1
+
+    def _pass(self, timeout: float) -> bool:
+        """Serve every socket that is ready once; whether any had something to read."""
+        read = False
+        for key, events in self.selector.select(timeout=timeout):
+            sock = key.fileobj
+            assert isinstance(sock, socket.socket)
+            if key.data == "wake":
+                sock.recv(4096)
+            elif events & selectors.EVENT_READ:
+                read = True
                 if key.data == "udp":
                     self._datagram(sock)
                 elif key.data == "tcp":
                     self._accept(sock)
                 else:
                     self._stream(sock)
-            self._expire()
-            self._check_drops()
-            if rounds is not None:
-                rounds -= 1
+            elif sock in self.connections:
+                self._flush(sock)
+        return read
+
+    def drain(self, event: str) -> None:
+        """Log what has already arrived, then print *event* to say that this is all."""
+        began = time.monotonic()
+        deadline = began + _DRAIN_SECONDS
+        while (unread := self._pass(0)) and time.monotonic() < deadline:
+            pass
+        self._check_drops()
+        _emit({"event": event, "monotonic": began, "unread": unread})
 
 
 def _undumpable() -> None:
@@ -342,6 +406,11 @@ def _undumpable() -> None:
 
     if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE, 0
         raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE, 0) failed")
+    # A tracer attached before that call stays attached: refuse to report through it.
+    with open("/proc/self/status") as status:
+        tracer = next((line.split()[1] for line in status if line.startswith("TracerPid:")), "0")
+    if tracer != "0":
+        raise PermissionError(errno.EPERM, f"process {tracer} is tracing this one")
 
 
 def main(argv: list[str]) -> int:
@@ -352,9 +421,11 @@ def main(argv: list[str]) -> int:
     except OSError as exc:
         _emit({"event": "error", "stage": "bind", "errno": exc.errno, "error": str(exc)})
         return 1
+    receiver.handle_signals()
     _emit({"event": "ready", "bound": bound})
     receiver.serve()
-    return 0  # pragma: no cover - serve() only returns when given rounds
+    receiver.drain("end")
+    return 0
 
 
 if __name__ == "__main__":

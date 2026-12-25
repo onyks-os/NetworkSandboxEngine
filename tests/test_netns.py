@@ -13,6 +13,7 @@ Integration tests (requiring root/netns/scapy) are gated behind pytest.mark.skip
 import asyncio
 import os
 import subprocess
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -552,3 +553,47 @@ async def test_real_pcap_assertion() -> None:
 
         captured = await sniffer.stop()
         assert len(captured) >= 1
+
+
+# ---------------------------------------------------------------------------
+# The host end and Router Advertisements
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("topology", ["simple", "gateway"])
+def test_the_host_end_ignores_router_advertisements_before_it_is_up(
+    topology: str, resource_kernel: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "vhr-x"
+    conf.mkdir()
+    for setting in ("accept_ra", "autoconf"):
+        (conf / setting).write_text("1")
+    monkeypatch.setattr("nse.core.netns_controller._IPV6_CONF", tmp_path)
+    at_up = []
+
+    def run(command: list[str], *args: object, **kwargs: object) -> object:
+        if command[1:] == ["link", "set", "vhr-x", "up"]:
+            at_up.append([(conf / s).read_text() for s in ("accept_ra", "autoconf")])
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr("subprocess.run", run)
+    controller = NetnsController(use_nsenter=False)
+    if topology == "simple":
+        controller.create_veth_pair("nse_test", "vhr-x", "vrh-x")
+    else:
+        controller.create_gateway_topology("nse_r", "nse_s", "vhr-x", "vrh-x", "vrs-x", "vsr-x")
+    assert at_up == [["0", "0"]]
+
+
+def test_setup_fails_when_the_host_end_would_accept_advertisements(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("nse.core.netns_controller._IPV6_CONF", tmp_path)
+    with pytest.raises(RuntimeError, match="cannot turn off accept_ra on vhr-x"):
+        NetnsController._ignore_router_advertisements("vhr-x")
+    # A read-only /proc/sys whose defaults are already off is as good.
+    (tmp_path / "vhr-x").mkdir()
+    for setting in ("accept_ra", "autoconf"):
+        (tmp_path / "vhr-x" / setting).write_text("0\n")
+    monkeypatch.setattr(Path, "write_text", MagicMock(side_effect=OSError("read-only")))
+    NetnsController._ignore_router_advertisements("vhr-x")

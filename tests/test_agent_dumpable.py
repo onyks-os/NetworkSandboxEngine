@@ -36,3 +36,26 @@ def test_the_agent_turns_off_dumpable_first_thing(name: str) -> None:
         check=True,
     )
     assert done.stdout.strip() == "0"
+
+
+@pytest.mark.parametrize("name", AGENTS)
+def test_an_agent_already_traced_reports_nothing(name: str) -> None:
+    """prctl does not detach a tracer that attached while the interpreter started."""
+    traced = (
+        "import ctypes, sys\n"
+        "namespace = {'__name__': 'agent'}\n"
+        "exec(sys.stdin.read(), namespace)\n"
+        "libc = ctypes.CDLL(None, use_errno=True)\n"
+        "assert libc.ptrace(0, 0, 0, 0) == 0\n"  # PTRACE_TRACEME: the parent traces it
+        "try:\n    namespace['_undumpable']()\n"
+        "except PermissionError as exc:\n    print('refused', exc)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", traced],
+        input=_agents.source(name),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert done.stdout.startswith("refused")
+    assert "is tracing this one" in done.stdout

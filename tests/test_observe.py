@@ -450,3 +450,38 @@ async def test_nat_recognises_a_probe_whose_destination_was_rewritten(
     assert rewritten.requests == (DNAT_REQUEST,)
     assert rewritten.replies == (DNAT_REPLY,)
     assert rewritten.requests[0][IP].dst == "192.0.2.9"  # where it really went
+
+
+# --------------------------------------------------------------------------- absences not shown
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"outcome": "could_not_run", "stage": "socket", "errno": 24},
+        {"kind": "tcp_connect", "transport": "tcp", "outcome": "no_reply", "source": None},
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_probe_that_tested_nothing_shows_no_absence(
+    capture: SimpleNamespace, fields: dict[str, Any]
+) -> None:
+    receiver = FakeReceiver(ReceiptLog(complete=True))
+    stimulus = FakeStimulus(_result(reply=None, reply_source=None, **fields))
+    seen = await stimuli.observe(SANDBOX, stimulus, receiver=receiver, settle=0)  # type: ignore[arg-type]
+    assert (seen.on_wire, seen.received, seen.reply_on_wire) == (UNKNOWN,) * 3
+
+
+@pytest.mark.asyncio
+async def test_a_frame_that_cannot_be_read_leaves_an_absence_unknown(
+    capture: SimpleNamespace,
+) -> None:
+    result = _result(outcome="no_reply", reply=None, reply_source=None)
+    seen = await stimuli.observe(SANDBOX, FakeStimulus(result), settle=0)  # type: ignore[arg-type]
+    assert seen.on_wire is False  # the control: an empty, complete capture
+    capture.packets = [bytes(REQUEST)[:20]]
+    seen = await stimuli.observe(SANDBOX, FakeStimulus(result), settle=0)  # type: ignore[arg-type]
+    assert seen.on_wire is UNKNOWN
+    capture.packets = [bytes(REQUEST)[:20], REQUEST]
+    seen = await stimuli.observe(SANDBOX, FakeStimulus(result), settle=0)  # type: ignore[arg-type]
+    assert seen.on_wire is True  # what was found still counts

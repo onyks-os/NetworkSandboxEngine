@@ -116,14 +116,14 @@ class Probe:
             return None
 
     def _bind(self, sock: socket.socket) -> bool:
+        """Bind the planned port, or one the kernel picks: left to connect(), a host
+        out of ports would look like a refusal."""
         start = self.plan.get("source_port")
-        if start is None:
-            return True
         attempts = int(self.plan.get("port_attempts", 1))
         wildcard = "::" if self.family == socket.AF_INET6 else "0.0.0.0"
         last: OSError | None = None
         for offset in range(attempts):
-            port = 1024 + (int(start) - 1024 + offset) % (65536 - 1024)
+            port = 0 if start is None else 1024 + (int(start) - 1024 + offset) % (65536 - 1024)
             try:
                 sock.bind((wildcard, port))
                 return True
@@ -450,6 +450,11 @@ def _undumpable() -> None:
 
     if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE, 0
         raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE, 0) failed")
+    # A tracer attached before that call stays attached: refuse to report through it.
+    with open("/proc/self/status") as status:
+        tracer = next((line.split()[1] for line in status if line.startswith("TracerPid:")), "0")
+    if tracer != "0":
+        raise PermissionError(errno.EPERM, f"process {tracer} is tracing this one")
 
 
 def main(argv: list[str]) -> int:

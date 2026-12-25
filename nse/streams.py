@@ -48,11 +48,11 @@ from nse import _agents
 from nse.core import probe_packets
 from nse.core.paths import BinaryNotFoundError
 from nse.core.process import ManagedProcess, ProcessExitedError, ProcessStartError
-from nse.models.capture_report import CaptureReport
+from nse.models.capture_report import CaptureReport, partial_sample
 from nse.models.clock import ClockMap
 from nse.models.fact import UNKNOWN, Fact
 from nse.models.process import ProcessIdentity, ProcessResult
-from nse.models.stimulus import ReceiptLog
+from nse.models.stimulus import Endpoint, ReceiptLog
 from nse.models.stream import (
     Correlation,
     Fate,
@@ -69,6 +69,7 @@ from nse.stimuli import Stimulus, default_python
 __all__ = [
     "RunningStream",
     "StimulusStream",
+    "StreamKeep",
     "StreamStartError",
     "correlate",
 ]
@@ -140,6 +141,17 @@ class StimulusStream:
         """
         plan, stream_id = self.agent_plan()
         return [python, "-I", "-S", "-c", _agents.source("stimulus"), plan], stream_id
+
+    def keep_filter(self, *, nat: bool = False) -> StreamKeep:
+        """A ``keep`` for ``CaptureReport.from_pcap`` that loses no attempt of this stream.
+
+        It keeps every frame of the stimulus's transport on its way to the
+        destination (to any, with *nat*), and every frame that cannot be read:
+        a DNS or STUN probe and a bare SYN carry no text marker to filter by.
+        :func:`correlate` accepts packets narrowed by it, and by no other
+        ``keep``, as grounds for an absence; pass both the same *nat*.
+        """
+        return StreamKeep(self.stimulus, nat=nat)
 
     def agent_plan(self) -> tuple[str, str]:
         """The agent's plan (its one argument, JSON) for a new stream, and that stream's ID.
@@ -301,6 +313,7 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
     """
     if max_gap_periods < 1:
         raise ValueError("max_gap_periods must be at least 1")
+    packets = None if packets is None else list(packets)
     problems = [f"stream log: {problem}" for problem in stream.problems]
     if not stream.complete and not stream.problems:
         problems.append("stream log: not final (read it after stop() or wait())")
@@ -309,12 +322,17 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         if packets is not None and stream.attempts
         else None
     )
+    capture_doubts = _capture_doubts(stream, packets, capture, nat)
+    problems += capture_doubts + _unrecognisable(stream, packets)
     capture_conclusive = (
-        capture is not None and capture.instrument_healthy and capture.window_complete is True
+        capture is not None
+        and capture.instrument_healthy
+        and capture.window_complete is True
+        and not capture_doubts
     )
     if packets is None:
         problems.append("no capture: nothing can be said about the wire")
-    elif not capture_conclusive:
+    elif not capture_conclusive and not capture_doubts:
         problems.append(
             "the capture cannot vouch for an absence"
             if capture is not None
@@ -408,6 +426,61 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         contradictions=tuple(contradictions),
         cut=stream.cut,
     )
+
+
+def _capture_doubts(
+    stream: StreamLog, packets: Iterable[Any] | None, capture: CaptureReport | None, nat: bool
+) -> list[str]:
+    """Why an attempt may be in the capture and still not be found among *packets*."""
+    if packets is None or not stream.attempts:
+        return []
+    doubts = []
+    unreadable = probe_packets.unreadable(packets)
+    if unreadable:
+        doubts.append(f"{unreadable} captured frame(s) could not be read")
+    template = stream.attempts[0].result
+    if capture is not None:
+        partial = partial_sample(capture)
+        if partial is not None:
+            doubts.append(partial)
+        # A filter for any destination also keeps what goes to this one.
+        safe = {_keep_name(template.transport, template.destination, nat=n) for n in (nat, True)}
+        if capture.keep_filter is not None and capture.keep_filter not in safe:
+            doubts.append(
+                "from_pcap(keep=) refused frames, and nothing says none was an attempt's: "
+                "use the stream's keep_filter()"
+            )
+    return doubts
+
+
+def _unrecognisable(stream: StreamLog, packets: Iterable[Any] | None) -> list[str]:
+    """A problem when attempts missing from the log could not be told in the capture either."""
+    if packets is None or not stream.attempts:
+        return []
+    missing = max(attempt.seq for attempt in stream.attempts) - len(stream.attempts)
+    if stream.attempts[0].result.kind != "tcp_connect" or missing <= 0:
+        return []
+    return [
+        f"{missing} attempt(s) are not in the stream's log, and a bare SYN carries no probe ID: "
+        "the capture cannot say whether they left"
+    ]
+
+
+def _keep_name(transport: str, destination: Endpoint, *, nat: bool) -> str:
+    where = "anywhere" if nat else f"{destination.address} port {destination.port}"
+    return f"nse: {transport} to {where}"
+
+
+class StreamKeep:
+    """The ``keep`` of :meth:`StimulusStream.keep_filter`: every frame that may be an attempt's."""
+
+    def __init__(self, stimulus: Stimulus, *, nat: bool = False) -> None:
+        self._template = stimulus._failed("0" * 24, "launch", "")
+        self._nat = nat
+        self.nse_name = _keep_name(stimulus.transport, self._template.destination, nat=nat)
+
+    def __call__(self, packet: Any) -> bool:
+        return probe_packets.may_be_request(self._template, packet, nat=self._nat)
 
 
 def _stream_seq(stream_id: str, probe_id: str) -> int | None:

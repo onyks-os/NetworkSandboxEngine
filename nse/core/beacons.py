@@ -131,14 +131,20 @@ def agent_command(iface: str, label: str, *, python: str = "python3") -> tuple[l
 
     Run it as root wherever *iface* is, a VM over ssh for instance: it sends a
     clocked beacon and its follow-up, and prints what it sent. Hand that output
-    to :func:`agent_report` to get the :class:`Beacon` a capture should expect.
+    and the token to :func:`agent_report` to get the :class:`Beacon` a capture should expect.
     """
     plan, token = agent_plan(iface, label)
     return [python, "-I", "-S", "-c", _agents.source("beacon"), plan], token
 
 
-def agent_report(output: bytes | str) -> Beacon:
-    """The beacon the agent says it sent; ``ValueError`` if it did not send one."""
+def agent_report(output: bytes | str, *, token: str | None = None) -> Beacon:
+    """The beacon the agent says it sent; ``ValueError`` if it did not send one.
+
+    Pass the *token* that :func:`agent_command` or :func:`agent_plan` returned:
+    a report of any other token is then refused. Without it the far side
+    chooses which beacon the capture expects, so leave it out only when that
+    machine is trusted, or when the agent drew the token itself.
+    """
     text = output.decode(errors="replace") if isinstance(output, bytes) else output
     lines = [line for line in text.splitlines() if line.strip()]
     if not lines:
@@ -149,6 +155,10 @@ def agent_report(output: bytes | str) -> Beacon:
             raise ValueError(f"the beacon agent could not send: {event.get('error')}")
         if event.get("event") != "beacon":
             raise ValueError(f"not a beacon agent report: {lines[-1][:200]!r}")
+        if token is not None and event["token"] != token:
+            raise ValueError(
+                f"the agent reports a beacon that was not asked for: {lines[-1][:200]!r}"
+            )
         return Beacon(
             label=str(event["label"]),
             token=str(event["token"]),

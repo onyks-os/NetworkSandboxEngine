@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import subprocess
 import sys
 from pathlib import Path
@@ -252,7 +253,7 @@ def _sighting(
 ) -> BeaconSighting:
     return BeaconSighting(
         label=label,
-        token=TOKEN,
+        token=secrets.token_hex(16),  # every beacon draws its own
         seen_at=seen_at,
         index=0,
         clock=SenderClock(
@@ -298,6 +299,29 @@ def test_beacons_of_another_boot_never_map_this_one() -> None:
     )
     assert {b.boot_id: b.beacons for b in clock.boots} == {BOOT: 2, OTHER_BOOT: 1}
     assert clock.to_capture(OTHER_BOOT, 15.0) is None
+
+
+def test_a_beacon_sent_again_maps_nothing() -> None:
+    """A copy with other clocks would move the map; which one is real cannot be told."""
+    first, last = _sighting(1010.0, 10.0), _sighting(1020.0, 20.0)
+    copy = last.model_copy(update={"seen_at": 1500.0})
+    assert ClockMap.from_beacons([first, last]).to_capture(BOOT, 15.0) is not None
+    for replayed in ([first, last, copy], [first, copy, last]):
+        clock = ClockMap.from_beacons(replayed)
+        assert f"{last.token[:8]} was seen 2 times" in clock.problems[0]
+        assert clock.boots[0].beacons == 1
+        assert clock.to_capture(BOOT, 15.0) is None
+
+
+def test_a_report_of_a_beacon_that_was_not_asked_for_is_refused() -> None:
+    report = {"event": "beacon", "iface": "eth0", "label": "go", "token": TOKEN, "boot_id": BOOT}
+    report |= {"sent_at": 1.0}
+    report |= dict.fromkeys(("monotonic_before", "monotonic_after"), 2.0)
+    report |= dict.fromkeys(("boottime_before", "boottime_after"), 3.0)
+    output = json.dumps(report)
+    assert beacons.agent_report(output, token=TOKEN).token == TOKEN
+    with pytest.raises(ValueError, match="not asked for"):
+        beacons.agent_report(output, token="f" * 32)
 
 
 def test_beacons_that_cannot_be_used_are_listed() -> None:

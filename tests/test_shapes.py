@@ -51,7 +51,9 @@ def _wire(stimulus: stimuli.Stimulus, **plan: Any) -> list[bytes]:
     return [_ether(p) for p in agent.build(full, SOURCE[stimulus.family], ident=99, seq=1)]
 
 
-CAPTURE_OK = SimpleNamespace(instrument_healthy=True, window_complete=True, errors=[])
+CAPTURE_OK = SimpleNamespace(
+    instrument_healthy=True, window_complete=True, errors=[], output_mode="memory"
+)
 
 SHAPES: list[tuple[str, stimuli.Stimulus]] = [
     ("fragments-4", stimuli.fragments(HOST[4], 9999)),
@@ -195,6 +197,9 @@ class _Raw:
 
     def __exit__(self, *exc: object) -> None:
         return None
+
+    def bind(self, address: Any) -> None:
+        pass
 
     def connect(self, address: Any) -> None:
         _Raw.addresses.append(address)
@@ -405,14 +410,23 @@ def _control(stimulus: stimuli.Stimulus) -> Any:
 def test_absence_needs_a_complete_healthy_capture() -> None:
     stimulus = stimuli.fragments(HOST[4], 9999)
     control, result = _control(stimulus), _sent(stimulus, outcome="refused", stage="send")
-    blind = SimpleNamespace(instrument_healthy=False, window_complete=None, errors=["sniffer died"])
+    blind = SimpleNamespace(
+        instrument_healthy=False,
+        window_complete=None,
+        errors=["sniffer died"],
+        output_mode="memory",
+    )
     verdict = shape_absent(result, [], control=control, capture=blind)  # type: ignore[arg-type]
     assert verdict.absent is None
     assert "the capture is not healthy: sniffer died" in verdict.problems
     assert "the capture's window is not known to be complete (None)" in verdict.problems
-    dropped = SimpleNamespace(instrument_healthy=True, window_complete=False, errors=[])
+    dropped = SimpleNamespace(
+        instrument_healthy=True, window_complete=False, errors=[], output_mode="memory"
+    )
     assert shape_absent(result, [], control=control, capture=dropped).absent is None  # type: ignore[arg-type]
-    unhealthy = SimpleNamespace(instrument_healthy=False, window_complete=True, errors=[])
+    unhealthy = SimpleNamespace(
+        instrument_healthy=False, window_complete=True, errors=[], output_mode="memory"
+    )
     assert (
         "see its report" in shape_absent(result, [], control=control, capture=unhealthy).problems[0]
     )  # type: ignore[arg-type]
@@ -491,3 +505,41 @@ def test_a_packet_that_cannot_be_rebuilt_is_not_the_probe() -> None:
 
     stimulus = stimuli.gre(HOST[4])
     assert stimuli.requests_in(_sent(stimulus), [Broken(), *_wire(stimulus)]) == _wire(stimulus)
+
+
+@pytest.mark.parametrize("fails_at", ["socket", "bind"])
+def test_a_source_lookup_the_host_cannot_serve_did_not_run(
+    monkeypatch: pytest.MonkeyPatch, fails_at: str
+) -> None:
+    """Out of descriptors or ports: nothing was tried on the path, so nothing refused it."""
+
+    class Helper(socket.socket):
+        def __init__(self, family: int, kind: int, *rest: Any) -> None:
+            if fails_at == "socket" and kind == socket.SOCK_DGRAM:
+                raise OSError(errno.EMFILE, "Too many open files")
+            super().__init__(family, socket.SOCK_DGRAM)
+
+        def bind(self, address: Any) -> None:
+            raise OSError(errno.EAGAIN, "Resource temporarily unavailable")
+
+    monkeypatch.setattr(agent.socket, "socket", Helper)
+    report = agent.run(stimuli.gre("127.0.0.1").plan(PROBE))
+    assert (report["outcome"], report["stage"]) == ("could_not_run", "socket")
+
+
+def test_a_sampled_capture_shows_no_absence() -> None:
+    stimulus = stimuli.gre(HOST[4])
+    result, wire = _sent(stimulus), _wire(stimulus)
+    check = check_shape(result, wire)
+    sample = SimpleNamespace(
+        **vars(CAPTURE_OK)
+        | {
+            "output_mode": "file",
+            "limits_reached": ["max_stored_packets"],
+            "packets_stored": 0,
+            "packets_observed": 1,
+        }
+    )
+    verdict = shape_absent(result, [], control=check, capture=sample)  # type: ignore[arg-type]
+    assert verdict.absent is None
+    assert "are a sample (0 of 1 frames" in " ".join(verdict.problems)

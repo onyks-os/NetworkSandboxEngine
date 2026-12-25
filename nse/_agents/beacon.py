@@ -35,6 +35,7 @@ Standard library only: this runs where NSE may not be installed.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import secrets
@@ -152,6 +153,11 @@ def _undumpable() -> None:
 
     if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE, 0
         raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE, 0) failed")
+    # A tracer attached before that call stays attached: refuse to report through it.
+    with open("/proc/self/status") as status:
+        tracer = next((line.split()[1] for line in status if line.startswith("TracerPid:")), "0")
+    if tracer != "0":
+        raise PermissionError(errno.EPERM, f"process {tracer} is tracing this one")
 
 
 def main(argv: list[str]) -> int:

@@ -8,6 +8,52 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ## [Unreleased]
 
+### Security
+
+- A finding of absence now needs evidence that the packets were looked at. An
+  absence is unknown, or the window inconclusive, when the stimulus could not
+  run, when a captured frame could not be read, when the packets are a file
+  capture's in-memory sample, when a `keep` NSE does not know refused frames,
+  and when attempts that carry no probe ID (bare SYNs) are missing from the
+  stream's log. Each of these could read as "not on the wire" before.
+- `StimulusStream.keep_filter()`: the `keep` for `CaptureReport.from_pcap()`
+  that loses no attempt. The one the documentation showed dropped DNS, STUN
+  and bare SYN probes. `CaptureReport.keep_filter` records which filter
+  refused frames.
+- With `nat=True` a probe whose source was rewritten is recognised by its
+  probe ID. It used to be missed.
+- The destination of a stimulus is kept in the spelling captures use
+  (`fd00::1` for `FD00:0::1`); another spelling never matched a packet. An
+  IPv4-mapped IPv6 address is refused.
+- A receiver no longer waits for a peer that does not read its answers, which
+  kept other arrivals out of the log. `log()` and `stop()` have it log what is
+  still in its sockets, and call the log complete only if it confirms.
+- A clocked beacon seen more than once is not used by `ClockMap`, and a stream
+  log line whose probe ID is not its attempt's is refused.
+  `beacons.agent_report(token=)` refuses a beacon that was not asked for.
+- The agents refuse to run when another process is already tracing them.
+- A host out of ports or descriptors makes a stimulus `could_not_run`; it read
+  as `refused`, the answer of a firewall.
+- The default capture filter leaves out only Neighbour Discovery that stays on
+  its link. An ICMPv6 packet of those types sent to a remote address, with any
+  payload, was not captured.
+- The host end of a sandbox link ignores Router Advertisements, so code in the
+  sandbox cannot add routes or addresses to the host. If that cannot be set,
+  the setup fails.
+- `include` in a ruleset is refused wherever nft would read it, also after a
+  quoted `#` or across a continued line.
+- The release workflow takes only `sbom.json` from the SBOM job, whose
+  third-party tools could otherwise have replaced the wheel before signing.
+- The documentation of `nse.vm.Machine` says that the default NIC reaches this
+  machine's loopback, and how to isolate a guest (`user,restrict=on`).
+- zizmor audits the workflows on every push and pull request. What it found is
+  fixed: checkouts no longer leave the token in the runner's git configuration,
+  the release workflow passes the documentation job the one secret it needs
+  instead of all of them, and the SBOM generator and markdownlint are installed
+  pinned by hash.
+- Dependabot proposes a new version only a week after its release. Security
+  updates do not wait.
+
 ### Added
 
 - `nse.vm`: a capture goes on across `swap_network()`. The new link is recorded
@@ -28,6 +74,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 - NSE ships a `py.typed` marker (PEP 561), in the wheel and the sdist, so
   type checkers in projects that use NSE read its annotations instead of
   treating every NSE object as `Any` (#132).
+- ClusterFuzzLite fuzzes the parsers of untrusted bytes with Atheris, guided by
+  coverage: 2 minutes on a pull request that touches the package, 15 minutes
+  weekly. The Hypothesis fuzzing stays.
 
 ### Changed
 
@@ -40,6 +89,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Fixed
 
+- A `PacketSpec` or suite packet of protocol `tcp` without `tcp_flags` is a SYN.
+  It was a segment with no flags, which rules on new connections do not match,
+  so its DROP said nothing about the port. `tcp_flags: []` still sends none.
+- The reset the kernel sends after an accepted forged SYN is no longer counted
+  as another packet of the test, which made such a run an oracle error.
+- A stream's log, a receiver's log or a probe's report with an infinite or huge
+  number, a source without a port, or JSON nested too deep raised an exception
+  out of its parser. The log is now incomplete, and the probe `could_not_run`,
+  as for any other unreadable output. Found by ClusterFuzzLite.
 - Stimuli to a scoped IPv6 address, such as mDNS to `ff02::fb%eth0` or a
   link-local `fe80::1%eth0`, were refused at connect with EINVAL: the agents
   passed the address as a pair, so the interface never reached the kernel.

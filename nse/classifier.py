@@ -59,6 +59,7 @@ from nse.formats.ip import (
     classify,
     fragments_overlap,
 )
+from nse.models.capture_report import partial_sample
 
 if TYPE_CHECKING:
     from nse.models.capture_report import CaptureReport
@@ -250,6 +251,9 @@ def shape_absent(
         problems.append(
             f"the capture's window is not known to be complete ({capture.window_complete})"
         )
+    partial = partial_sample(capture)
+    if partial is not None:
+        problems.append(partial)
     unparsed = [
         shape for shape in (classify(p, link_type=link_type) for p in packets) if shape.unparsed
     ]

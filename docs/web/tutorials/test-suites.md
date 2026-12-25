@@ -22,7 +22,7 @@ tests:
         dst_ip: string         # Optional, defaults per topology
         src_port: integer      # Optional
         dst_port: integer      # Optional
-        tcp_flags: list        # Optional (e.g. ["S", "A"])
+        tcp_flags: list        # Optional, defaults to ["S"], a new connection; [] sets none
         expected_verdict: ACCEPT | DROP | REJECT   # Optional, defaults to ACCEPT
 ```
 

@@ -513,9 +513,15 @@ cannot require a control; [`shape_absent()`](packet-shapes.md) can: it answers
 
 ### The default filter, and when to replace it
 
-`DEFAULT_FILTER` excludes ARP and ICMPv6 types 133-137 - Neighbour Discovery,
-whose hop limit of 255 means it cannot reach a remote observer. Everything else
-is captured, **including ICMPv6 echo to a globally routable address**.
+`DEFAULT_FILTER` excludes ARP and the Neighbour Discovery (ICMPv6 types
+133-137) that stays on its link: hop limit 255, and a link-local source, a
+link-local or link-scope destination, or both ends in one /64. Everything else
+is captured, **including ICMPv6 echo to a globally routable address** and an
+ND-typed packet to one, which a router forwards like any other.
+
+The /64 is a judgement from the packet alone. Code that may forge its source
+address can make a packet to a remote host look like two neighbours talking;
+if that is in your threat model, pass a filter with `replace_default_filter=True`.
 
 A `filter` argument is combined with the default. Pass
 `replace_default_filter=True` to use yours alone:

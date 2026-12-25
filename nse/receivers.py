@@ -28,6 +28,8 @@ an absence in an incomplete log proves nothing.
 from __future__ import annotations
 
 import json
+import signal
+import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -52,6 +54,8 @@ DnsMode = Literal["answer", "drop", "servfail", "refused"]
 
 _READY = b'"event": "ready"'
 _OUTPUT_LIMIT = 16 * 1024 * 1024
+_SYNC_TIMEOUT = 2.0  # over the agent's own limit for emptying its sockets
+_UNCONFIRMED = "the receiver did not confirm that every arrival is in the log"
 
 
 class ReceiverStartError(RuntimeError):
@@ -187,7 +191,12 @@ class Receiver:
         return self.bound[0].port
 
     def log(self) -> ReceiptLog:
-        """Every receipt so far, and whether the log can vouch for being complete."""
+        """Every receipt so far, and whether the log can vouch for being complete.
+
+        The receiver is asked to log what is still in its sockets first, which
+        takes milliseconds; if it does not answer within two seconds, or more
+        kept arriving, the log is not complete.
+        """
         if self._final is not None:
             return self._final
         problems = []
@@ -196,7 +205,21 @@ class Receiver:
         dropped = self.process.output_dropped()
         if dropped:
             problems.append(f"{dropped} byte(s) of the log were over the output limit")
+        if not problems and not self._sync():
+            problems.append(_UNCONFIRMED)
         return _parse(self.process.output(), problems, final=False)
+
+    def _sync(self) -> bool:
+        """Have the agent log what already arrived; whether it said that was all."""
+        asked = time.monotonic()
+
+        def answered(output: bytes) -> bool:
+            events = [_mark(line, "sync") for line in output.split(b"\n")[:-1]]
+            return any(
+                e is not None and e["monotonic"] >= asked and not e["unread"] for e in events
+            )
+
+        return self.process.signal_and_read(signal.SIGUSR1, answered, timeout=_SYNC_TIMEOUT)
 
     async def stop(self) -> ReceiptLog:
         """Stop the receiver and return its final log (the same on every call)."""
@@ -231,6 +254,19 @@ def _drops(event: Any, dropped: int, problems: list[str]) -> int:
     return count if isinstance(count, int) and count > dropped else dropped
 
 
+def _mark(line: bytes, event: str) -> dict[str, Any] | None:
+    """*line* as the agent's *event* marker (``sync`` or ``end``); None if it is not one."""
+    try:
+        mark = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(mark, dict) or mark.get("event") != event:
+        return None
+    if not isinstance(mark.get("monotonic"), float) or not isinstance(mark.get("unread"), bool):
+        return None
+    return mark
+
+
 def _parse(output: bytes, problems: list[str], *, final: bool) -> ReceiptLog:
     lines = output.split(b"\n")
     # A last line without its newline is still being written while the receiver
@@ -238,6 +274,9 @@ def _parse(output: bytes, problems: list[str], *, final: bool) -> ReceiptLog:
     if lines and lines[-1] and final:
         problems.append("the log ends with an incomplete line")
     lines = lines[:-1]
+    end = _mark(lines[-1], "end") if lines else None
+    if final and not problems and (end is None or end["unread"]):
+        problems.append(_UNCONFIRMED)
     receipts = []
     expected, dropped = 1, 0
     for line in lines:

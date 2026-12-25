@@ -19,6 +19,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator, Sequence
 from dataclasses import dataclass, field
 from ipaddress import ip_interface, ip_network
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from nse.core.async_work import run_blocking
@@ -49,6 +50,8 @@ if TYPE_CHECKING:
     from nse.models.process import ProcessIdentity, ProcessResult
     from nse.models.test_request import TestRequest
     from nse.models.trace_event import TraceEvent
+
+_IPV6_CONF = Path("/proc/sys/net/ipv6/conf")  # of the namespace NSE runs in
 
 logger = logging.getLogger("nse.core.netns")
 
@@ -831,6 +834,8 @@ class NetnsController:
             _run([*host, resolve("ip"), "addr", "add", v4_host, "dev", veth_host])
         if v6_host:
             _run([*host, resolve("ip"), "addr", "add", v6_host, "dev", veth_host])
+        if host_netns is None:
+            self._ignore_router_advertisements(veth_host)
         _run([*host, resolve("ip"), "link", "set", veth_host, "up"])
         if host_netns is not None:
             _run([*host, resolve("ip"), "link", "set", "lo", "up"])
@@ -862,6 +867,29 @@ class NetnsController:
             )
         self._run_in_netns(netns_name, [resolve("ip"), "link", "set", veth_peer, "up"])
         self._run_in_netns(netns_name, [resolve("ip"), "link", "set", "lo", "up"])
+
+    @staticmethod
+    def _ignore_router_advertisements(veth_host: str) -> None:
+        """Keep the sandbox from giving this host routes or addresses, before the link is up.
+
+        A new interface accepts Router Advertisements by default, and code in the
+        sandbox with raw sockets can send them. Fails the setup if the kernel
+        would still accept them. A host without IPv6 has nothing to turn off.
+        """
+        conf = _IPV6_CONF / veth_host
+        if not _IPV6_CONF.is_dir():
+            return
+        for setting in ("accept_ra", "autoconf"):
+            try:
+                (conf / setting).write_text("0")
+            except OSError as exc:
+                with contextlib.suppress(OSError):
+                    if (conf / setting).read_text().strip() == "0":
+                        continue
+                raise RuntimeError(
+                    f"cannot turn off {setting} on {veth_host}: the sandbox could change "
+                    f"this host's IPv6 routes ({exc})"
+                ) from exc
 
     def create_gateway_topology(
         self,
@@ -945,6 +973,7 @@ class NetnsController:
 
         _run([resolve("ip"), "addr", "add", host_v4, "dev", veth_host])
         _run([resolve("ip"), "addr", "add", host_v6, "dev", veth_host])
+        self._ignore_router_advertisements(veth_host)
         _run([resolve("ip"), "link", "set", veth_host, "up"])
 
         self._run_in_netns(

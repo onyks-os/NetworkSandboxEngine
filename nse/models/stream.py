@@ -219,12 +219,7 @@ def parse_log(  # noqa: C901 - #68: may not grow; refactor only where mutants su
                 seq = _bounded(int(event["seq"]), len(lines), "seq")
                 if seq in attempts:
                     repeated.add(seq)
-                attempts[seq] = StreamAttempt(
-                    seq=seq,
-                    started_monotonic=float(event["started_monotonic"]),
-                    started_boottime=_optional_float(event.get("started_boottime")),
-                    result=stream.stimulus._from_report(str(event["probe_id"]), event, identity),
-                )
+                attempts[seq] = _attempt(event, seq, stream_id, stream, identity)
             else:
                 raise ValueError(f"unknown event {kind!r}")
         except (LookupError, TypeError, ValueError, OverflowError, RecursionError) as exc:
@@ -281,6 +276,20 @@ def parse_log(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         complete=final and not problems,
         cut=cut,
         problems=tuple(problems),
+    )
+
+
+def _attempt(
+    event: dict[str, Any], seq: int, stream_id: str, stream: StreamSource, identity: Any
+) -> StreamAttempt:
+    probe_id = str(event["probe_id"])
+    if probe_id != f"{stream_id}{seq:08x}":  # the agent derives one from the other
+        raise ValueError(f"probe ID {probe_id!r} is not attempt {seq}'s of stream {stream_id}")
+    return StreamAttempt(
+        seq=seq,
+        started_monotonic=float(event["started_monotonic"]),
+        started_boottime=_optional_float(event.get("started_boottime")),
+        result=stream.stimulus._from_report(probe_id, event, identity),
     )
 
 

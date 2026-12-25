@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from scapy.layers.inet import IP, TCP, UDP
+from scapy.layers.inet import ICMP, IP, TCP, UDP
 from scapy.layers.inet6 import IPv6
 from scapy.packet import Raw
 
@@ -824,3 +824,90 @@ def test_a_reply_carrying_another_probe_id_never_matches_by_port() -> None:
     other = reply / Raw(probe_packets.marker("f" * 24))
     assert stimuli.replies_in(attempt.result, [other]) == []
     assert stimuli.replies_in(attempt.result, [reply]) == [reply]
+
+
+# --------------------------------------------------------------------------- absences not shown
+
+
+def _lost(**capture: Any) -> Any:
+    """Two sent attempts of which the packets show one."""
+    return correlate(_log(*_even(2)), [_packet(1)], capture=_capture(**capture))
+
+
+def test_a_sampled_file_capture_shows_no_absence() -> None:
+    assert _lost(output_mode="file").conclusive  # the control: the list is all there was
+    for limit in ("max_stored_packets", "max_stored_bytes"):
+        joined = _lost(output_mode="file", limits_reached=[limit], packets_observed=2)
+        assert not joined.conclusive
+        assert "are a sample" in " ".join(joined.problems)
+
+
+def test_a_frame_that_cannot_be_read_shows_no_absence() -> None:
+    joined = correlate(_log(*_even(2)), [_packet(1), b"\x00" * 9], capture=_capture())
+    assert not joined.conclusive
+    assert "1 captured frame(s) could not be read" in joined.problems
+
+
+def test_only_a_keep_that_loses_no_attempt_shows_an_absence() -> None:
+    stream = StimulusStream(stimuli.udp(DEST, PORT), period=1)
+    other = StimulusStream(stimuli.udp("10.9.9.8", PORT), period=1)
+    for keep_filter, conclusive in [
+        (None, True),
+        (stream.keep_filter().nse_name, True),
+        (stream.keep_filter(nat=True).nse_name, True),
+        (other.keep_filter().nse_name, False),
+        ("caller", False),
+    ]:
+        joined = _lost(keep_filter=keep_filter)
+        assert joined.conclusive is conclusive, keep_filter
+        assert any("keep_filter()" in p for p in joined.problems) is not conclusive
+    packets = [_packet(1)]
+    log, narrow = _log(*_even(2)), stream.keep_filter().nse_name
+    joined = correlate(log, packets, capture=_capture(keep_filter=narrow), nat=True)
+    assert not joined.conclusive  # it dropped what a NAT sent elsewhere
+
+
+def test_the_streams_own_keep_recognises_every_probe_form() -> None:
+    probe = _probe(1)
+    dns = stimuli.dns_query(DEST)
+    assert b"nse-probe:" not in bytes.fromhex(dns.plan(probe)["payload"])  # what a marker misses
+    for stimulus, frame in [
+        (dns, UDP(sport=1, dport=53) / Raw(bytes.fromhex(dns.plan(probe)["payload"]))),
+        (stimuli.stun_binding(DEST, 3478), UDP(sport=1, dport=3478) / Raw(b"\x00\x01")),
+        (stimuli.tcp_connect(DEST, 80), TCP(sport=1, dport=80, flags="S")),
+        (stimuli.icmp_echo(DEST), ICMP() / Raw(b"x")),
+    ]:
+        stream = StimulusStream(stimulus, period=1)
+        keep, wide = stream.keep_filter(), stream.keep_filter(nat=True)
+        there, elsewhere = IP(dst=DEST) / frame, IP(dst="10.9.9.8") / frame
+        assert keep(there)
+        assert wide(there)
+        assert not keep(elsewhere)
+        assert wide(elsewhere)
+        assert keep(b"\x00" * 9)  # it cannot say what an unreadable frame is
+        other = TCP() if stimulus.transport != "tcp" else UDP()
+        assert not wide(IP(dst=DEST) / other)
+
+
+def test_bare_syns_missing_from_the_log_cannot_be_found_in_the_capture() -> None:
+    for stimulus, blind in (
+        (stimuli.tcp_connect(DEST, PORT), True),
+        (stimuli.udp(DEST, PORT), False),
+    ):
+        attempts = [
+            _attempt(seq, 100.0 + seq / 10, stimulus=stimulus, source_port=40000 + seq)
+            for seq in (1, 3)
+        ]
+        joined = correlate(_log(*attempts), [], capture=_capture())
+        assert any("carries no probe ID" in p for p in joined.problems) is blind
+
+
+def test_an_attempt_with_another_probe_id_is_refused() -> None:
+    stream = StimulusStream(stimuli.udp(DEST, PORT), period=0.1)
+    good, forged = (
+        StreamLog.parse(START + _line(1, probe_id=probe), PREFIX, final=False, stream=stream)
+        for probe in (_probe(1), _probe(2))
+    )
+    assert [a.seq for a in good.attempts] == [1]
+    assert forged.attempts == ()
+    assert any("is not attempt 1's" in p for p in forged.problems)

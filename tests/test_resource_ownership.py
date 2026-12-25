@@ -6,6 +6,7 @@ import asyncio
 import subprocess
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -105,6 +106,8 @@ def kernel(monkeypatch: pytest.MonkeyPatch) -> Kernel:
     monkeypatch.setattr(NetworkResources, "links", lambda self, name: kernel.links(name))
     monkeypatch.setattr(NetworkResources, "unmarked", lambda self: kernel.unmarked())
     monkeypatch.setattr(NetworkResources, "routes", lambda self, version: [])
+    # The fake links have no entry there; test_netns.py covers what is written.
+    monkeypatch.setattr("nse.core.netns_controller._IPV6_CONF", Path("/nonexistent"))
     return kernel
 
 

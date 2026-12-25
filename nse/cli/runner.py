@@ -201,7 +201,7 @@ def build_case(raw: dict[str, Any], index: int) -> tuple[str, TestRequest, list[
                     dst_ip=entry.get("dst_ip", default_dst),
                     src_port=entry.get("src_port"),
                     dst_port=entry.get("dst_port"),
-                    tcp_flags=entry.get("tcp_flags", []),
+                    **({"tcp_flags": entry["tcp_flags"]} if "tcp_flags" in entry else {}),
                 )
             )
         except ValidationError as exc:

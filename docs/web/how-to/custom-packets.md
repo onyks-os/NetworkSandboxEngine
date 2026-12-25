@@ -16,14 +16,17 @@ class PacketSpec(BaseModel):
     dst_ip: str = Field(default="10.0.0.2", description="Destination IPv4 or IPv6 address")
     src_port: int | None = Field(default=12345, description="Source port for TCP/UDP")
     dst_port: int | None = Field(default=80, description="Destination port for TCP/UDP")
-    tcp_flags: list[str] | None = Field(default=None, description="TCP flags, e.g. ['SYN', 'ACK']")
+    tcp_flags: list[str] | None = Field(default=None, description="TCP flags, one letter each")
 ```
 
 ---
 
 ## TCP Flags & State Testing
 
-Forge TCP packets with specific flags:
+Forge TCP packets with specific flags, one letter each (`F`, `S`, `R`, `P`,
+`A`, `U`, `E`, `C`). Without `tcp_flags` a TCP packet is a SYN, a connection
+attempt. `tcp_flags=[]` sends a segment with no flag, which rules on new
+connections do not match.
 
 ```python
 # SYN Packet
@@ -32,7 +35,7 @@ syn_packet = PacketSpec(
     src_ip="10.0.0.1",
     dst_ip="10.0.0.2",
     dst_port=443,
-    tcp_flags=["SYN"]
+    tcp_flags=["S"]
 )
 
 # ACK Packet
@@ -41,7 +44,7 @@ ack_packet = PacketSpec(
     src_ip="10.0.0.1",
     dst_ip="10.0.0.2",
     dst_port=443,
-    tcp_flags=["ACK"]
+    tcp_flags=["A"]
 )
 ```
 

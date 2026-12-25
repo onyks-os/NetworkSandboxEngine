@@ -75,7 +75,7 @@ Key architectural properties:
 | Changed | Not changed |
 | :--- | :--- |
 | Network namespaces `nse_*` (`/var/run/netns`) | The host's nftables or iptables ruleset |
-| The host end of each veth link (`vhr-*`), with its addresses | Host sysctls: forwarding and DAD settings are set inside the namespaces |
+| The host end of each veth link (`vhr-*`), with its addresses | Host sysctls: forwarding and DAD settings are set inside the namespaces. On its own `vhr-*` interface NSE turns off `accept_ra` and `autoconf`, so that the sandbox cannot give the host routes |
 | In the gateway topology, routes to the sandbox subnets via that link | Existing interfaces, addresses and routes |
 | Ownership journals and locks under `/run/nse` | Anything outside the run's own records |
 
@@ -174,9 +174,10 @@ shows the claim "nothing leaves" passing on the wrong interface, and its
 positive control rejecting it.
 
 **The default filter suppresses link-local noise, and nothing else.**
-`DEFAULT_FILTER` excludes ARP and ICMPv6 types 133-137 - Neighbour Discovery,
-which carries a hop limit of 255 and cannot reach a remote observer. Everything
-else is captured, including ICMPv6 echo to a globally routable address. A
+`DEFAULT_FILTER` excludes ARP and Neighbour Discovery (ICMPv6 types 133-137)
+that stays on its link: hop limit 255, and a link-local source, a link-local or
+link-scope destination, or both ends in one /64. Everything else is captured,
+including ICMPv6 echo, or an ND-typed packet, to a globally routable address. A
 `filter` argument is combined with that default; `replace_default_filter=True`
 uses yours alone. The escape hatch exists because the filter is compiled into
 BPF and evaluated in the kernel: a packet it excludes never reaches userspace,
