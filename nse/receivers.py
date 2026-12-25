@@ -258,7 +258,7 @@ def _mark(line: bytes, event: str) -> dict[str, Any] | None:
     """*line* as the agent's *event* marker (``sync`` or ``end``); None if it is not one."""
     try:
         mark = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(mark, dict) or mark.get("event") != event:
         return None
@@ -301,7 +301,7 @@ def _parse(output: bytes, problems: list[str], *, final: bool) -> ReceiptLog:
                 response=event["response"],
                 probe_id=probe_packets.extract_probe_id(bytes.fromhex(event["data"])),
             )
-        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+        except (ValueError, LookupError, TypeError, AttributeError, RecursionError) as exc:
             problems.append(f"unreadable log line {line[:80]!r}: {exc}")
             continue
         if receipt.seq != expected:

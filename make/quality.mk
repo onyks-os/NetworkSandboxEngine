@@ -16,7 +16,7 @@ lint-code: lang-lint ## Lint and type-check first-party source
 lint-shell: ## Lint shell scripts with ShellCheck
 	@if command -v shellcheck >/dev/null 2>&1; then \
 		echo "==> [$(PROJECT_SHORT)] Running ShellCheck..."; \
-		found=$$(find $(SCRIPT_DIRS) -name '*.sh' 2>/dev/null); \
+		found=$$(find $(SCRIPT_DIRS) .clusterfuzzlite -name '*.sh' 2>/dev/null); \
 		if [ -n "$$found" ]; then shellcheck $$found; else echo "==> No shell scripts found."; fi; \
 	else \
 		echo "==> ShellCheck not found, skipping. Install it: https://shellcheck.net"; \
@@ -25,7 +25,7 @@ lint-shell: ## Lint shell scripts with ShellCheck
 lint-docs: ## Lint Markdown and check for broken relative links
 	@if command -v markdownlint >/dev/null 2>&1; then \
 		echo "==> [$(PROJECT_SHORT)] Running markdownlint..."; \
-		markdownlint '**/*.md' --ignore node_modules --ignore .venv --ignore venv --ignore target; \
+		markdownlint '**/*.md' --ignore '**/node_modules/**' --ignore .venv --ignore venv --ignore target; \
 	else \
 		echo "==> markdownlint not found, skipping. Install it: npm i -g markdownlint-cli"; \
 	fi

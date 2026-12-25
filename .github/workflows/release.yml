@@ -44,10 +44,20 @@ jobs:
           python -m pip install --require-hashes -r requirements-dev.txt
           python -m pip install --no-deps --no-build-isolation -e .
 
+      # The project's own binary, pinned by hash: `npm install` would resolve
+      # cdxgen's dependency tree again at every release. tools/ holds the locks
+      # of CI tools, which are not part of NSE.
       - name: Generate SBOM
+        env:
+          CDXGEN_VERSION: 12.9.3
+          CDXGEN_SHA256: 6a40968a67fa650a76e6185a3943c377ef2df81dc43b049cc4edf050a358505f
         run: |
-          npm install -g @cyclonedx/cdxgen@12.9.3
-          cdxgen -o sbom.json
+          cdxgen="$RUNNER_TEMP/cdxgen"
+          curl -fsSL --retry 3 -o "$cdxgen" \
+            "https://github.com/cdxgen/cdxgen/releases/download/v${CDXGEN_VERSION}/cdxgen-linux-amd64-slim"
+          echo "$CDXGEN_SHA256  $cdxgen" | sha256sum --check
+          chmod +x "$cdxgen"
+          "$cdxgen" --exclude 'tools/**' -o sbom.json
 
       - name: Upload the SBOM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -366,4 +376,5 @@ jobs:
     uses: ./.github/workflows/publish-docs.yml
     with:
       ref: ${{ github.ref_name }}
-    secrets: inherit
+    secrets:
+      DOCS_SITE_TOKEN: ${{ secrets.DOCS_SITE_TOKEN }}

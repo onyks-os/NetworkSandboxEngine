@@ -46,6 +46,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   third-party tools could otherwise have replaced the wheel before signing.
 - The documentation of `nse.vm.Machine` says that the default NIC reaches this
   machine's loopback, and how to isolate a guest (`user,restrict=on`).
+- zizmor audits the workflows on every push and pull request. What it found is
+  fixed: checkouts no longer leave the token in the runner's git configuration,
+  the release workflow passes the documentation job the one secret it needs
+  instead of all of them, and the SBOM generator and markdownlint are installed
+  pinned by hash.
+- Dependabot proposes a new version only a week after its release. Security
+  updates do not wait.
 
 ### Added
 
@@ -67,6 +74,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 - NSE ships a `py.typed` marker (PEP 561), in the wheel and the sdist, so
   type checkers in projects that use NSE read its annotations instead of
   treating every NSE object as `Any` (#132).
+- ClusterFuzzLite fuzzes the parsers of untrusted bytes with Atheris, guided by
+  coverage: 2 minutes on a pull request that touches the package, 15 minutes
+  weekly. The Hypothesis fuzzing stays.
 
 ### Changed
 
@@ -84,6 +94,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   so its DROP said nothing about the port. `tcp_flags: []` still sends none.
 - The reset the kernel sends after an accepted forged SYN is no longer counted
   as another packet of the test, which made such a run an oracle error.
+- A stream's log, a receiver's log or a probe's report with an infinite or huge
+  number, a source without a port, or JSON nested too deep raised an exception
+  out of its parser. The log is now incomplete, and the probe `could_not_run`,
+  as for any other unreadable output. Found by ClusterFuzzLite.
 - Stimuli to a scoped IPv6 address, such as mDNS to `ff02::fb%eth0` or a
   link-local `fe80::1%eth0`, were refused at connect with EINVAL: the agents
   passed the address as a pair, so the interface never reached the kernel.

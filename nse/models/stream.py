@@ -222,7 +222,7 @@ def parse_log(  # noqa: C901 - #68: may not grow; refactor only where mutants su
                 attempts[seq] = _attempt(event, seq, stream_id, stream, identity)
             else:
                 raise ValueError(f"unknown event {kind!r}")
-        except (KeyError, TypeError, ValueError) as exc:
+        except (LookupError, TypeError, ValueError, OverflowError, RecursionError) as exc:
             problems.append(f"unreadable line in the stream's output ({exc}): {line[:200]!r}")
     if len(runs) > 1:
         boots = list(dict.fromkeys(str(run["boot_id"]) for run in runs))
@@ -360,7 +360,7 @@ def _expected_attempts(
         return max(attempts, default=0)
     try:
         return _bounded(int(end.get("attempts", -1)), lines, "attempts", low=-1)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         problems.append(f"the end: {exc}")
         return max(attempts, default=0)
 
@@ -376,7 +376,7 @@ def _order_problems(lines: list[str], attempts: dict[int, StreamAttempt]) -> lis
     """Lines the agent cannot have written: a second end, anything after the end, time going back."""
     kinds = []
     for line in lines:
-        with contextlib.suppress(ValueError, TypeError, AttributeError):
+        with contextlib.suppress(ValueError, TypeError, AttributeError, RecursionError):
             kinds.append(json.loads(line).get("event"))
     problems = []
     if "end" in kinds and (kinds.count("end") > 1 or kinds[-1] != "end"):

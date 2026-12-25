@@ -464,6 +464,7 @@ NetworkSandboxEngine/
 ├── benchmarks/                 # Blind-instrument benchmark (netns and VM tiers)
 ├── docs/                       # Architecture specs and MkDocs web documentation
 ├── examples/                   # Complete experiments, run in CI
+├── fuzzing/                    # Coverage-guided fuzz targets (ClusterFuzzLite)
 ├── tests/                      # Unit, golden file, and privileged e2e tests
 │   └── fixtures/nft_trace/     # Golden `nft monitor trace` corpus
 ├── pyproject.toml              # Build backend configuration
