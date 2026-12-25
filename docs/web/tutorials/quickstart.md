@@ -133,6 +133,20 @@ asyncio.run(test_ruleset())
 
 ---
 
+## 4. Running in a container
+
+```bash
+podman build -t nse .
+podman run --rm --cap-add=NET_ADMIN --cap-add=NET_RAW \
+    -v "$PWD/my_test.yaml:/suite.yaml:ro" nse --file /suite.yaml
+```
+
+Useful for pinning the nftables version your rules are tested against.
+
+Run `podman build` in a checkout of the repository.
+
+---
+
 ## Next Steps
 
 - Explore **[Test Suite YAML Format](test-suites.md)** for advanced test definitions.
