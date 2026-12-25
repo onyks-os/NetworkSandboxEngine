@@ -100,7 +100,7 @@ class RuleEngine:
         rule naming an interface by ``iif`` or a device needs it to exist, as
         when it is loaded.
         """
-        _refuse_unsafe(rules)
+        rules = _checked(rules)
         with _temp_rules_file(rules) as path:
             result = subprocess.run(
                 [resolve("unshare"), "--net", "--", resolve("nft"), "--check", "-f", path],
@@ -134,8 +134,7 @@ class RuleEngine:
             + _TRACE_INIT_RULESET
             + (_TRACE_OUTPUT_RULESET if self.trace_output else "")
         )
-        _refuse_unsafe(rules)
-        full_ruleset = f"{trace}\n{rules}"
+        full_ruleset = f"{trace}\n{_checked(rules)}"
 
         with _temp_rules_file(full_ruleset) as path:
             cmd = [*self.exec_prefix(netns_name), resolve("nft"), "-f", path]
@@ -179,12 +178,14 @@ _OPAQUE_RE = re.compile(r'"[^"]*"|#[^\n]*|\\\n')
 _INCLUDE_RE = re.compile(r"(?<![A-Za-z_./-])include(?![\w./-])")
 
 
-def _refuse_unsafe(rules: str) -> None:
-    """Refuse ``include`` and quoted text over more than one line.
+def _checked(rules: str) -> str:
+    """*rules* as nft may read them, or an error for ``include`` and quoted text over
+    more than one line.
 
     ``include`` makes nft read a host file as root, and echo it in its errors.
     A line break in a comment is printed in the trace as it is, where it would
-    cut a rule's line before its verdict.
+    cut a rule's line before its verdict. The newline at the end is for nft's
+    scanner, which takes a ``#`` for a comment only when one follows.
     """
     if any(m[0][0] == '"' and "\n" in m[0] for m in _OPAQUE_RE.finditer(rules)):
         raise RuleValidationError([{"message": "quoted text may not hold a line break"}])
@@ -193,6 +194,7 @@ def _refuse_unsafe(rules: str) -> None:
         raise RuleValidationError(
             [{"message": "include is not allowed: give the rules themselves, not a file"}]
         )
+    return f"{rules}\n"
 
 
 class _temp_rules_file:

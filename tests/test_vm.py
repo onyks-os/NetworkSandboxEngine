@@ -1118,3 +1118,44 @@ def test_the_size_of_what_the_guest_writes_can_be_bounded(
     with pytest.raises(vm.MachineError, match="did not start"):
         m.start()
     assert (tmp_path / "grown").stat().st_size == 4096
+
+
+@pytest.mark.parametrize(
+    ("info", "said"),
+    [
+        ({"format": "qcow2", "backing-filename": "/etc/shadow"}, "backing"),
+        ({"format": "qcow2", "full-backing-filename": "/etc/shadow"}, "backing"),
+        (
+            {
+                "format": "qcow2",
+                "format-specific": {"type": "qcow2", "data": {"data-file": "/etc/shadow"}},
+            },
+            "data-file",
+        ),
+        ({"format": "vmdk"}, "format"),  # its extents are other files, by name
+    ],
+)
+def test_an_image_that_names_other_files_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, info: dict[str, Any], said: str
+) -> None:
+    reply = json.dumps({"virtual-size": 1 << 20, **info})
+    monkeypatch.setattr(vm, "_run", lambda argv: reply if argv[1] == "info" else "")
+    monkeypatch.setattr(vm, "_tool", lambda name: name)
+    m = vm.Machine("box", tmp_path / "base", tmp_path, qemu="false")
+    with pytest.raises(vm.MachineError, match=said):
+        m.start()
+    assert not m.work.exists()
+
+
+def test_a_work_folder_others_can_change_is_refused_without_a_digest_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    info = json.dumps({"format": "raw", "virtual-size": 1 << 20})
+    monkeypatch.setattr(vm, "_run", lambda argv: info if argv[1] == "info" else "")
+    monkeypatch.setattr(vm, "_tool", lambda name: name)
+    m = vm.Machine("box", tmp_path / "base", tmp_path, qemu="false")
+    m.work.mkdir()
+    m.work.chmod(0o777)
+    with pytest.raises(vm.MachineError, match="can be changed by another user"):
+        m.start()
+    assert not (m.work / "qemu.log").exists()

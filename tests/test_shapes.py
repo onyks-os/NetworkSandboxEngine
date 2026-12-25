@@ -58,6 +58,7 @@ CAPTURE_OK = SimpleNamespace(
     output_mode="memory",
     packets_truncated=0,
     snaplen_sufficient=True,
+    keep_filter=None,
 )
 
 SHAPES: list[tuple[str, stimuli.Stimulus]] = [
@@ -554,3 +555,13 @@ def test_frames_cut_before_the_marker_show_no_absence() -> None:
     verdict = shape_absent(result, [], control=check, capture=cut)  # type: ignore[arg-type]
     assert verdict.absent is None
     assert "2 frame(s) were cut" in " ".join(verdict.problems)
+
+
+def test_a_keep_that_refused_frames_shows_no_shape_absent() -> None:
+    stimulus = stimuli.fragments(HOST[4], 9999)
+    control, result = _control(stimulus), _sent(stimulus)
+    for name in ("caller", "nse: udp to anywhere"):
+        kept = SimpleNamespace(**vars(CAPTURE_OK) | {"keep_filter": name})
+        verdict = shape_absent(result, [], control=control, capture=kept)  # type: ignore[arg-type]
+        assert verdict.absent is None
+        assert "refused frames" in verdict.describe()

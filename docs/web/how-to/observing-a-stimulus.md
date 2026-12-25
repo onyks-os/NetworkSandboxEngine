@@ -77,8 +77,12 @@ and `describe()` appends each as `CONTRADICTION: ...`:
 - **received, but not on the wire:** the capture is blind to the path the
   traffic took (a wrong interface, a filter that excludes it). Its silence about
   anything else proves nothing.
-- **answered, but no reply on the wire:** the capture is blind to the return
-  path.
+- **answered, but not on the wire, or no reply on the wire:** the capture is
+  blind to the path, or to the return path. A completed TCP handshake is an
+  answer. This is also what a redirect to a proxy on the same machine looks
+  like from the outside link: the proxy answers, and nothing leaves. Capture
+  where the proxy listens too, or judge the link with
+  [`exposure()`](ordering.md).
 - **on the wire, but the process reported `could_not_run` or a refused
   send:** the probe's own report is wrong.
 

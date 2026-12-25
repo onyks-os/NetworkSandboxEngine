@@ -11,13 +11,13 @@ import asyncio
 import errno
 import os
 import socket
-import stat
 import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from conftest import fake_python
 from nse import receivers, stimuli
 from nse.core import probe_packets
 from nse.models.process import ProcessIdentity
@@ -32,14 +32,6 @@ async def _receipts(receiver: Any, probe_id: str) -> list[Any]:
             return list(found)
         await asyncio.sleep(0.05)
     return []
-
-
-def _fake_python(tmp_path: Path, body: str) -> str:
-    """An "interpreter" that ignores its arguments and does *body* instead."""
-    path = tmp_path / "python"
-    path.write_text(f"#!/bin/sh\n{body}\n")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
-    return str(path)
 
 
 @pytest.mark.asyncio
@@ -313,7 +305,7 @@ async def test_an_identity_that_cannot_be_applied_could_not_run(local_sandbox: A
 async def test_a_broken_probe_could_not_run_and_says_why(
     local_sandbox: Any, tmp_path: Path, body: str, expected: str
 ) -> None:
-    python = _fake_python(tmp_path, body)
+    python = fake_python(tmp_path, body)
     result = await stimuli.udp("127.0.0.1", 9).run(local_sandbox, python=python)
     assert result.outcome == "could_not_run"
     assert result.stage == "output"
@@ -323,7 +315,7 @@ async def test_a_broken_probe_could_not_run_and_says_why(
 
 @pytest.mark.asyncio
 async def test_a_probe_that_hangs_could_not_run(local_sandbox: Any, tmp_path: Path) -> None:
-    python = _fake_python(tmp_path, "sleep 30")
+    python = fake_python(tmp_path, "sleep 30")
     result = await stimuli.udp("127.0.0.1", 9).run(local_sandbox, python=python, timeout=0.3)
     assert result.outcome == "could_not_run"
     assert result.reason is not None
@@ -401,8 +393,8 @@ def test_the_default_interpreter_is_this_one_resolved() -> None:
 
 
 @pytest.fixture
-def without_setpriv(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Any:
-    """A minimal image: no trusted directory holds setpriv (or anything else)."""
+def without_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Any:
+    """A minimal image: no trusted directory holds anything."""
     from nse.core import paths
 
     paths.clear_cache()
@@ -412,19 +404,15 @@ def without_setpriv(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Any:
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("without_setpriv")
-async def test_a_missing_setpriv_could_not_run_and_names_the_package(local_sandbox: Any) -> None:
-    import os
-
-    from nse.models.process import ProcessIdentity
-
-    result = await stimuli.udp("127.0.0.1", 9).run(
-        local_sandbox, identity=ProcessIdentity(uid=os.getuid(), gid=os.getgid())
-    )
+@pytest.mark.usefixtures("without_tools")
+async def test_an_interpreter_named_without_a_path_comes_from_the_trusted_directories(
+    local_sandbox: Any,
+) -> None:
+    """It starts with NSE's privileges: $PATH must not choose it."""
+    result = await stimuli.udp("127.0.0.1", 9).run(local_sandbox, python="python3")
     assert result.outcome == "could_not_run"
     assert result.stage == "launch"
-    assert "setpriv" in (result.reason or "")
-    assert "Install util-linux" in (result.reason or "")
+    assert "'python3' was not found in any trusted directory" in (result.reason or "")
 
 
 @pytest.mark.parametrize(

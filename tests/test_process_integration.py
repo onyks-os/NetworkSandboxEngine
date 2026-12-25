@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import multiprocessing
 import os
 import shutil
@@ -14,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from nse import _agents
 from nse.core import resource_registry
 from nse.core.mock_listener import ListenerStartError, start_listener
 from nse.core.netns_controller import NetnsController
@@ -246,3 +248,52 @@ async def test_a_sigterm_ignoring_process_is_killed(runtime_registry: Path) -> N
         await process.wait_for_output(b"ready", timeout=10)
         result = await process.terminate(grace=0.3)
         assert result.returncode == -signal.SIGKILL
+
+
+#: Tries, as its own UID, to look into each new process, from the moment it exists.
+SPY = """
+import os, sys, time
+print("ready", flush=True)
+seen, opened, end = set(), [], time.monotonic() + float(sys.argv[1])
+while time.monotonic() < end:
+    for name in os.listdir("/proc"):
+        if not name.isdigit() or int(name) == os.getpid():
+            continue
+        try:
+            cmdline = open("/proc/" + name + "/cmdline", "rb").read()
+            if sys.argv[2].encode() not in cmdline:
+                continue
+            seen.add(name)
+            os.listdir("/proc/" + name + "/fd")  # as open to the UID as its memory is
+            opened.append(name)
+        except OSError:
+            pass
+print(len(seen), len(set(opened)), flush=True)
+"""
+
+
+@pytest.mark.skipif(SYSTEM_PYTHON is None, reason="needs a system python3")
+@pytest.mark.parametrize("agent", [True, False], ids=["agent", "ordinary-program"])
+async def test_code_with_an_agents_uid_never_reaches_its_memory(
+    runtime_registry: Path, agent: bool
+) -> None:
+    """The ordinary program is the control: the spy does open what can be opened."""
+    who = ProcessIdentity(uid=NOBODY, gid=NOBODY, capabilities={"net_raw"})
+    mark = "spied-on-0123456789"
+    assert SYSTEM_PYTHON is not None
+    source = _agents.source("stimulus") if agent else "import time; time.sleep(0.05)"
+    controller = NetnsController(use_nsenter=is_in_container())
+    async with controller.create_namespace("nse_proc_spy") as ns:
+        spy = await ns.start_process([SYSTEM_PYTHON, "-c", SPY, "3", mark], identity=who)
+        await asyncio.sleep(0.3)
+        plan = json.dumps({"note": mark, "kind": "none"})
+        for _ in range(15):
+            result = await ns.run_process(
+                [SYSTEM_PYTHON, "-I", "-S", "-c", source, plan], identity=who, timeout=10
+            )
+            assert result.identity.uids == (NOBODY,) * 4
+            assert result.identity.capabilities_effective == ("net_raw",)
+        report = (await spy.wait(timeout=10)).stdout or b""
+    seen, opened = map(int, report.split()[1:])
+    assert seen > 0
+    assert (opened == 0) is agent, report

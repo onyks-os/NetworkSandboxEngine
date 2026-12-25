@@ -92,7 +92,8 @@ class PacketClass:
     tcp_options: tuple[int, ...] = ()
     #: The capture holds fewer bytes than the datagram's own lengths say it has.
     cut: bool = False
-    #: Bytes after the datagram in its frame, when any is not zero (zeros are padding).
+    #: Bytes after the datagram in its frame, when any is not zero (zeros are padding),
+    #: and bytes of the datagram past the length its UDP header gives, zero or not.
     trailing: int = 0
     #: What the transport carries: a TCP or UDP payload, or a whole ICMP message.
     #: ``None`` when there is none to read: a non-first fragment, a header length
@@ -426,6 +427,8 @@ def _upper(protocol: int, payload: bytes, base: dict[str, Any]) -> PacketClass:
         base["icmp_type"] = payload[0]
     elif protocol == 47:
         base["gre_protocol"] = struct.unpack("!H", payload[2:4])[0]
+    elif protocol == 17:
+        base["trailing"] += max(0, len(payload) - struct.unpack("!H", payload[4:6])[0])
     return PacketClass(kind, carried=_carried(protocol, payload), **base)
 
 

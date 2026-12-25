@@ -21,7 +21,7 @@ from typing import Any
 
 from nse.formats import beacon as beacon_format
 from nse.formats import pcap
-from nse.formats.ip import Frame
+from nse.formats.ip import Frame, classify
 from nse.models.capture_report import (
     MAX_SIGHTINGS,
     Beacon,
@@ -76,7 +76,7 @@ def report_from_pcap(
 
     packets: list[Any] = []
     sightings: list[BeaconSighting] = []
-    beacons_over = beacons_stray = refused = undecodable = 0
+    beacons_over = beacons_stray = refused = refused_unread = undecodable = 0
     first = last = None
     observed = stored_bytes = observed_bytes = truncated = 0
     with scan:
@@ -112,6 +112,7 @@ def report_from_pcap(
                 packet.nse_index = position
             if keep is not None and not keep(packet):
                 refused += 1
+                refused_unread += classify(record.data, link_type=contents.link_type).unparsed
                 continue
             packets.append(packet)
             stored_bytes += len(record.data)
@@ -169,6 +170,7 @@ def report_from_pcap(
         beacons_expected=expected_beacons,
         beacons_seen=seen,
         keep_filter=str(getattr(keep, "nse_name", "caller")) if refused else None,
+        keep_refused_unread=refused_unread,
         beacons_unexpected=unexpected + beacons_over + beacons_stray,
     )
     return report, packets

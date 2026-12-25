@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import socket
-import stat
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +18,7 @@ from scapy.layers.inet import ICMP, IP, TCP, UDP
 from scapy.layers.inet6 import IPv6
 from scapy.packet import Raw
 
+from conftest import fake_python
 from nse import (
     UNKNOWN,
     CaptureReport,
@@ -254,10 +254,12 @@ async def test_a_stream_whose_interpreter_is_missing_does_not_start(
 
 
 @pytest.mark.asyncio
-async def test_a_stream_program_that_exits_at_once_did_not_start(local_sandbox: Any) -> None:
+async def test_a_stream_program_that_exits_at_once_did_not_start(
+    local_sandbox: Any, tmp_path: Path
+) -> None:
     stream = StimulusStream(stimuli.udp("127.0.0.1", 9), period=0.1)
     with pytest.raises(StreamStartError, match="did not start") as caught:
-        await stream.start(local_sandbox, python="/bin/false")
+        await stream.start(local_sandbox, python=fake_python(tmp_path, "exit 1"))
     assert caught.value.result is not None
 
 
@@ -265,12 +267,10 @@ async def test_a_stream_program_that_exits_at_once_did_not_start(local_sandbox: 
 async def test_a_stream_that_never_says_it_started_is_stopped(
     local_sandbox: Any, tmp_path: Path
 ) -> None:
-    silent = tmp_path / "silent"
-    silent.write_text("#!/bin/sh\nexec sleep 30\n")
-    silent.chmod(silent.stat().st_mode | stat.S_IXUSR)
+    silent = fake_python(tmp_path, "exec sleep 30")
     stream = StimulusStream(stimuli.udp("127.0.0.1", 9), period=0.1)
     with pytest.raises(StreamStartError, match=r"within 0\.3s") as caught:
-        await stream.start(local_sandbox, python=str(silent), ready_timeout=0.3)
+        await stream.start(local_sandbox, python=silent, ready_timeout=0.3)
     assert caught.value.result is not None
     assert caught.value.result.termination != "exited"
 
@@ -664,23 +664,18 @@ def test_correlate_with_nat_follows_a_rewritten_destination() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_stream_that_cannot_find_setpriv_does_not_start(
+async def test_a_stream_that_cannot_find_its_interpreter_does_not_start(
     local_sandbox: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
-    import os
-
     from nse.core import paths
-    from nse.models.process import ProcessIdentity
     from nse.streams import StimulusStream, StreamStartError
 
     paths.clear_cache()
     monkeypatch.setattr(paths, "TRUSTED_DIRS", (str(tmp_path),))
     try:
         stream = StimulusStream(stimuli.udp("127.0.0.1", 9), period=0.05, count=1)
-        with pytest.raises(StreamStartError, match="Install util-linux"):
-            await stream.start(
-                local_sandbox, identity=ProcessIdentity(uid=os.getuid(), gid=os.getgid())
-            )
+        with pytest.raises(StreamStartError, match="'python3' was not found"):
+            await stream.start(local_sandbox, python="python3")
     finally:
         paths.clear_cache()
 
@@ -1033,3 +1028,25 @@ async def test_a_stream_somebody_else_stopped_is_incomplete(local_sandbox: Any) 
             assert log.ended == "stopped"
             assert not log.complete
             assert "another process signalled it" in " ".join(log.problems)
+
+
+def test_an_answered_attempt_the_capture_missed_is_a_contradiction() -> None:
+    answered = _log(*_even(3, "answered"))
+    blind = correlate(answered, [], capture=_capture())
+    assert not blind.conclusive
+    assert "the capture is blind to this path" in " ".join(blind.contradictions)
+    seen = correlate(answered, [_packet(seq) for seq in (1, 2, 3)], capture=_capture())
+    assert seen.conclusive, seen.describe()
+
+
+def test_syns_a_complete_log_does_not_name_leave_its_attempts_unknown() -> None:
+    """The log says which ports it used; a NAT, or a false log, makes that wrong."""
+    log = _log(*(_tcp(seq, 100.0 + 0.1 * seq, 41000 + seq) for seq in (1, 2, 3)))
+    assert correlate(log, [], capture=_capture()).conclusive  # the control: no SYN at all
+    joined = correlate(log, [_syn(61000)], capture=_capture())
+    assert not joined.conclusive
+    assert {fate.on_wire for fate in joined.fates} == {UNKNOWN}
+    assert "1 SYN(s) in the capture match no logged attempt" in " ".join(joined.problems)
+    # Every attempt was found: another program's SYN hides none of them.
+    found = [_syn(41000 + seq) for seq in (1, 2, 3)]
+    assert correlate(log, [*found, _syn(61000)], capture=_capture()).conclusive

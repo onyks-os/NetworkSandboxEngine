@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from scapy.layers.inet import IP, UDP
+from scapy.layers.inet import IP, TCP, UDP
 from scapy.layers.l2 import Ether
 from scapy.packet import Raw
 
@@ -564,3 +564,74 @@ def test_an_endpoint_has_one_spelling() -> None:
     assert Endpoint(address="", port=1).address == ""
     with pytest.raises(ValueError):
         Endpoint(address="localhost", port=1)
+
+
+def _handshake(**fields: Any) -> StimulusResult:
+    base: dict[str, Any] = {
+        "kind": "tcp_connect",
+        "transport": "tcp",
+        "payload": b"",
+        "connected": True,
+        "reply": None,
+        "reply_source": None,
+    }
+    base.update(fields)
+    return _result(**base)
+
+
+def _tcp(flags: str, *, sport: int = 40000, back: bool = False) -> Any:
+    ends, ports = ("10.0.1.2", "10.0.1.1"), (sport, 9999)
+    if back:
+        ends, ports = ends[::-1], ports[::-1]
+    segment = IP(src=ends[0], dst=ends[1]) / TCP(sport=ports[0], dport=ports[1], flags=flags)
+    return Ether(bytes(Ether() / segment))
+
+
+@pytest.mark.parametrize("outcome", ["answered", "no_reply"])
+@pytest.mark.asyncio
+async def test_a_handshake_the_capture_missed_is_a_contradiction(
+    capture: SimpleNamespace, outcome: str
+) -> None:
+    """connect() succeeded, so a SYN and a SYN-ACK went somewhere."""
+    stimulus = FakeStimulus(_handshake(outcome=outcome))
+    window = await stimuli.observe_window(SANDBOX, [stimulus], settle=0)  # type: ignore[arg-type, list-item]
+    assert not window.conclusive
+    assert "the capture is blind" in " ".join(window.observations[0].contradictions())
+    capture.packets = [_tcp("S"), _tcp("SA", back=True), _tcp("A")]
+    seen = await stimuli.observe(SANDBOX, stimulus, settle=0)  # type: ignore[arg-type]
+    assert seen.contradictions() == []
+
+
+@pytest.mark.asyncio
+async def test_a_syn_from_a_port_no_probe_bound_leaves_its_absence_unknown(
+    capture: SimpleNamespace,
+) -> None:
+    """A source NAT rewrites a bare SYN's port, and it carries no probe ID."""
+    lost = _handshake(outcome="no_reply", stage="connect", connected=False)
+    capture.packets = [_tcp("S", sport=61000)]
+    seen = await stimuli.observe(SANDBOX, FakeStimulus(lost), settle=0)  # type: ignore[arg-type]
+    assert seen.on_wire is UNKNOWN
+    # A SYN that is another probe's in the window says nothing about this one.
+    other = _handshake(
+        probe_id="1" * 24,
+        source=Endpoint(address="10.0.1.2", port=61000),
+        outcome="no_reply",
+        stage="connect",
+        connected=False,
+    )
+    window = await stimuli.observe_window(
+        SANDBOX,  # type: ignore[arg-type]
+        [FakeStimulus(lost), FakeStimulus(other)],  # type: ignore[list-item]
+        settle=0,
+    )
+    assert [o.on_wire for o in window.observations] == [False, True]
+
+
+@pytest.mark.asyncio
+async def test_another_syn_hides_nothing_of_a_probe_that_was_found(
+    capture: SimpleNamespace,
+) -> None:
+    lost_reply = _handshake(outcome="no_reply", stage="connect", connected=False)
+    capture.packets = [_tcp("S"), _tcp("S", sport=61000)]
+    seen = await stimuli.observe(SANDBOX, FakeStimulus(lost_reply), settle=0)  # type: ignore[arg-type]
+    assert (seen.on_wire, seen.reply_on_wire) == (True, False)

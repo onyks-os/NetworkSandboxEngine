@@ -350,6 +350,12 @@ class CaptureReport(BaseModel):
         "'caller' for a function NSE does not know, else the name of NSE's own "
         "(StimulusStream.keep_filter). None when every packet was returned.",
     )
+    keep_refused_unread: int = Field(
+        default=0,
+        ge=0,
+        description="Of the frames keep= refused, those nobody could read "
+        "(classify() says unparsed): any of them may be what a verdict looks for.",
+    )
     beacons_unexpected: int = Field(
         default=0,
         ge=0,

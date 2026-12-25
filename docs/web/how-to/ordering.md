@@ -79,7 +79,10 @@ verdict = ordering(report, packets, mark, logs, clock=clock, window=(opened, clo
 assert verdict.status == "pass", verdict.describe()
 ```
 
-`keep` selects the stream's frames, for example by MAC, address and port.
+`keep` selects the stream's frames, for example by MAC, address and port. The
+report counts the frames it refused that nobody could read
+(`keep_refused_unread`), and any makes the verdict inconclusive: one of them may
+be the frame you look for.
 `window` keeps only the frames read between the two beacons.
 
 ## What the verdict says
