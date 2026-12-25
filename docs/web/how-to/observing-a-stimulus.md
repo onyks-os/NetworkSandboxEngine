@@ -172,9 +172,10 @@ received, but not on the wire.
 
 Pass `nat=True` to `observe()`, `observe_window()`, `requests_in()`,
 `replies_in()` or `correlate()`. The destination is then not compared: a
-request counts wherever it goes, as long as it leaves from the probe's own
-source and carries its probe ID (or, for a bare SYN, leaves from its bound
-port). A reply counts from whatever source answered, as long as it is addressed
+request counts wherever it goes. One that carries the probe ID counts whatever
+its source, so a source NAT does not hide it, unless it is an echo on its way
+back; a bare SYN, which carries none, must leave from the probe's own address
+and port. A reply counts from whatever source answered, as long as it is addressed
 to the probe. Read where the probe really went from the packets:
 
 ```python
@@ -184,5 +185,5 @@ assert seen.on_wire is True
 assert {pkt[UDP].dport for pkt in seen.requests} == {9999}   # redirected
 ```
 
-A NAT that rewrites the *source* port of a bare SYN still hides it, since that
+A NAT that rewrites the *source* of a bare SYN still hides it, since its bound
 port is the SYN's only identity.

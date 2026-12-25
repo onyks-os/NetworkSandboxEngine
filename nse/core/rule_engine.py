@@ -168,13 +168,16 @@ class RuleEngine:
             )
 
 
-_INCLUDE_RE = re.compile(r'(?<![\w-])include\s*"')
+# What nft's scanner takes whole: a quoted string (it may span lines), a comment,
+# a line continuation. In that order at each position, as the scanner does.
+_OPAQUE_RE = re.compile(r'"[^"]*"|#[^\n]*|\\\n')
+_INCLUDE_RE = re.compile(r"(?<![A-Za-z_./-])include(?![\w./-])")
 
 
 def _refuse_include(rules: str) -> None:
     """``include`` makes nft read a host file as root, and echo it in its errors."""
-    uncommented = "\n".join(line.split("#", 1)[0] for line in rules.splitlines())
-    if _INCLUDE_RE.search(uncommented):
+    statements = _OPAQUE_RE.sub(lambda m: '""' if m[0][0] == '"' else " ", rules)
+    if _INCLUDE_RE.search(statements):
         raise RuleValidationError(
             [{"message": "include is not allowed: give the rules themselves, not a file"}]
         )

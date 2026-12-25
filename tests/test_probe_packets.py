@@ -435,3 +435,28 @@ def test_a_scoped_destination_matches_the_unscoped_header() -> None:
     assert probe_packets.reply_packets(result, [out, back]) == [back]
     assert probe_packets.unscoped("fe80::1%eth0") == "fe80::1"
     assert probe_packets.unscoped("10.0.0.1") == "10.0.0.1"
+
+
+def test_nat_finds_a_probe_whose_source_was_rewritten_by_its_id() -> None:
+    from scapy.layers.inet import IP, TCP, UDP
+    from scapy.packet import Raw
+
+    marker = probe_packets.marker("abcdefabcdefabcdefabcdef")
+    result = _nat_result("udp", ("10.0.1.2", 40000))
+    masqueraded = IP(src="198.51.100.7", dst="10.0.1.1") / UDP(sport=61000, dport=53) / Raw(marker)
+    echo = IP(src="10.0.1.1", dst="198.51.100.7") / UDP(sport=53, dport=61000) / Raw(marker)
+    assert probe_packets.request_packets(result, [echo, masqueraded], nat=True) == [masqueraded]
+    # Without an ID there is nothing but the source to go by.
+    syn = IP(src="198.51.100.7", dst="10.0.1.1") / TCP(sport=61000, dport=53, flags="S")
+    bare = _nat_result("tcp", ("10.0.1.2", 41000), payload=b"")
+    assert probe_packets.request_packets(bare, [syn], nat=True) == []
+
+
+def test_frames_that_cannot_be_read_are_counted() -> None:
+    from scapy.layers.inet import IP, UDP
+
+    fine = bytes(_frame(IP(dst="10.0.1.1") / UDP()))
+    assert probe_packets.unreadable([fine]) == 0
+    assert (
+        probe_packets.unreadable([fine, fine[:20], b"\x00" * 12 + b"\x88\x64" + b"\x00" * 60]) == 2
+    )

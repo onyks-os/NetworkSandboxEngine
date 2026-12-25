@@ -197,6 +197,39 @@ def test_a_ruleset_that_includes_a_file_is_refused_before_nft_runs(load: bool, i
     run.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "rules",
+    [
+        'add table inet t { comment "#"; }; include "/etc/shadow"\n',
+        'include \\\n"/etc/shadow"\n',
+        'add table inet t { comment "a\n#"; }; include "/etc/shadow"\n',
+        "table inet t {}; include '/etc/shadow'\n",
+    ],
+)
+def test_an_include_hidden_from_a_line_by_line_reading_is_refused(rules: str) -> None:
+    with (
+        patch("subprocess.run") as run,
+        pytest.raises(RuleValidationError, match="include is not allowed"),
+    ):
+        RuleEngine().validate(rules)
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        'table inet t { comment "include /etc/x"; }\n',
+        "table inet include-me {}\n",
+        'table inet t { comment "it is # here"; } # include "/etc/shadow"\n',
+    ],
+)
+def test_the_word_include_elsewhere_is_not_refused(rules: str) -> None:
+    with patch("subprocess.run") as run:
+        run.return_value = subprocess.CompletedProcess([], 0, "", "")
+        RuleEngine().validate(rules)
+    run.assert_called()
+
+
 def test_include_in_a_comment_is_not_refused() -> None:
     with patch("nse.core.rule_engine.subprocess.run") as run:
         run.return_value = subprocess.CompletedProcess([], 0, "", "")
@@ -854,6 +887,30 @@ def test_neighbour_discovery_is_still_suppressed(name: str, layer_name: str) -> 
     assert _survives_default_filter(packet) is False, name
 
 
+@pytest.mark.parametrize(
+    ("src", "dst", "hop_limit", "captured"),
+    [
+        ("fe80::1", "fe80::2", 255, False),
+        ("fd00:1::1", "ff02::1:ff00:2", 255, False),
+        ("fd00:1::1", "fd00:1::2", 255, False),  # neighbours with global addresses
+        ("fe80::1", "fd00:1::2", 255, False),  # a router probing one: link-local source
+        ("fd00:1::1", "2001:4860:4860::8888", 255, True),
+        ("fd00:1::1", "fd00:2::1", 255, True),
+        ("fd00:1::1", "ff05::1", 255, True),  # site scope: routers may forward it
+        ("fe80::1", "fe80::2", 64, True),  # no neighbour would accept it
+    ],
+)
+def test_only_neighbour_discovery_that_stays_on_the_link_is_suppressed(
+    src: str, dst: str, hop_limit: int, captured: bool
+) -> None:
+    """A router forwards an ND-typed packet to a remote address, whatever it carries."""
+    from scapy.all import Ether, IPv6
+    from scapy.layers.inet6 import ICMPv6ND_NS
+
+    packet = Ether() / IPv6(src=src, dst=dst, hlim=hop_limit) / ICMPv6ND_NS(tgt=dst) / b"secret"
+    assert _survives_default_filter(packet) is captured
+
+
 def test_arp_is_still_suppressed() -> None:
     from scapy.all import ARP, Ether
 
@@ -877,6 +934,13 @@ def test_packet_spec_rejects_unknown_tcp_flags() -> None:
 
     with pytest.raises(ValidationError, match="Invalid TCP flag"):
         PacketSpec(protocol="tcp", tcp_flags=["Z"])
+
+
+def test_a_tcp_packet_without_flags_given_opens_a_connection() -> None:
+    """A segment with no flag matches no rule on new connections, so its DROP says nothing."""
+    assert PacketSpec(protocol="tcp").tcp_flags == ["S"]
+    assert PacketSpec(protocol="tcp", tcp_flags=[]).tcp_flags == []
+    assert not PacketSpec(protocol="udp").tcp_flags
 
 
 def test_packet_spec_upper_cases_tcp_flags() -> None:

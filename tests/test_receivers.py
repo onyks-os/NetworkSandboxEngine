@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import os
@@ -46,6 +47,8 @@ def _line(seq: int, **fields: Any) -> bytes:
     record.update(fields)
     return json.dumps(record).encode() + b"\n"
 
+
+_END = b'{"event": "end", "monotonic": 3.0, "unread": false}\n'
 
 # --------------------------------------------------------------------------- starting
 
@@ -116,13 +119,17 @@ async def test_a_receiver_that_dies_says_why(local_sandbox: Any, tmp_path: Path)
 
 @pytest.mark.asyncio
 async def test_a_receiver_stopped_mid_line_has_an_incomplete_log(
-    local_sandbox: Any, tmp_path: Path
+    local_sandbox: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ready = '{"event": "ready", "bound": [{"address": "127.0.0.1", "port": 9}]}'
     cut = _line(1)[:30].decode()
-    python = _fake_python(tmp_path, f"echo '{ready}'; printf '%s' '{cut}'; exec sleep 30")
+    python = _fake_python(
+        tmp_path, f"trap '' USR1; echo '{ready}'; printf '%s' '{cut}'; exec sleep 30"
+    )
     echo = await receivers.udp_echo("127.0.0.1").start(local_sandbox, python=python)
-    assert echo.log().complete  # while it runs, the line may still be being written
+    monkeypatch.setattr(receivers, "_SYNC_TIMEOUT", 0.2)
+    live = echo.log()  # the line may still be being written; but this one answers no sync
+    assert live.problems == ("the receiver did not confirm that every arrival is in the log",)
     final = await echo.stop()
     assert final.problems == ("the log ends with an incomplete line",)
 
@@ -164,13 +171,18 @@ async def test_a_log_over_the_output_limit_is_incomplete(
 
 
 def test_the_log_parser_reports_gaps_unreadable_lines_and_cut_lines() -> None:
-    clean = _parse(_line(1) + b'{"event": "ready", "bound": []}\n' + _line(2), [], final=True)
+    clean = _parse(
+        _line(1) + b'{"event": "ready", "bound": []}\n' + _line(2) + _END, [], final=True
+    )
     assert clean.complete
     assert [r.seq for r in clean.receipts] == [1, 2]
-    gap = _parse(_line(1) + _line(3), [], final=True)
+    for unconfirmed in (b"", _END.replace(b"false", b"true"), b'{"event": "end"}\n'):
+        log = _parse(_line(1) + unconfirmed, [], final=True)
+        assert log.problems == ("the receiver did not confirm that every arrival is in the log",)
+    gap = _parse(_line(1) + _line(3) + _END, [], final=True)
     assert not gap.complete
     assert "receipt 2 is missing" in gap.problems[0]
-    garbage = _parse(_line(1) + b"{not json\n" + _line(2, source="x"), [], final=True)
+    garbage = _parse(_line(1) + b"{not json\n" + _line(2, source="x") + _END, [], final=True)
     assert not garbage.complete
     assert len(garbage.problems) == 2
     long_line = _line(2, source="x")[:-1]
@@ -182,7 +194,7 @@ def test_the_log_parser_reports_gaps_unreadable_lines_and_cut_lines() -> None:
     cut = _parse(_line(1) + _line(2)[:20], [], final=True)
     assert not cut.complete
     assert cut.problems == ("the log ends with an incomplete line",)
-    blank = _parse(b"\n" + _line(1) + b"\n" + _line(2), [], final=True)
+    blank = _parse(b"\n" + _line(1) + b"\n" + _line(2) + _END, [], final=True)
     assert blank.complete
     assert [r.seq for r in blank.receipts] == [1, 2]
 
@@ -488,13 +500,14 @@ def test_a_reply_that_cannot_be_sent_closes_the_connection() -> None:
         def getsockname(self) -> Any:
             return ("127.0.0.1", 1)
 
-        def sendall(self, data: bytes) -> None:
+        def send(self, data: bytes) -> int:
             raise OSError("gone")
 
     server, _ = _serving("tcp_echo", transports=["tcp"])
     broken = Broken()
     closed = []
-    server.connections[broken] = {"source": ("127.0.0.1", 2), "buffer": b"", "last": 0.0}  # type: ignore[index]
+    state = {"source": ("127.0.0.1", 2), "buffer": b"", "last": 0.0, "unsent": b""}
+    server.connections[broken] = state  # type: ignore[index]
     server._close = closed.append  # type: ignore[method-assign]
     server._stream(broken)  # type: ignore[arg-type]
     assert closed == [broken]
@@ -529,9 +542,12 @@ def test_main_serves_after_saying_ready(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(agent.Receiver, "serve", lambda self: None)
+    monkeypatch.setattr(agent.Receiver, "handle_signals", lambda self: None)
     plan = {"kind": "udp_echo", "family": 6, "address": "::1", "port": 0, "transports": ["udp"]}
-    agent.main(["-c", json.dumps(plan)])
-    assert json.loads(capsys.readouterr().out)["event"] == "ready"
+    assert agent.main(["-c", json.dumps(plan)]) == 0
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [e["event"] for e in events] == ["ready", "end"]
+    assert events[1]["unread"] is False
 
 
 @pytest.mark.asyncio
@@ -594,3 +610,65 @@ def test_a_drop_with_no_datagram_after_it_is_still_logged(
         if b'"receipt"' not in more:
             break
     assert b'"drops"' not in more  # logged once, until it rises again
+
+
+# --------------------------------------------------------------------------- a peer that stalls it
+
+
+@pytest.mark.asyncio
+async def test_a_peer_that_reads_no_answers_hides_no_other_arrival(local_sandbox: Any) -> None:
+    """Its answers must wait for it, not the loop: another arrival is logged at once,
+    and neither a live nor a final log is called complete before it is."""
+    server = await receivers.tcp_echo("127.0.0.1").start(local_sandbox)
+    where = ("127.0.0.1", server.port)
+    try:
+        with socket.create_connection(where, timeout=2) as deaf:
+            deaf.setblocking(False)
+            with contextlib.suppress(BlockingIOError):
+                for _ in range(400):  # more than the two sockets' buffers hold
+                    deaf.send(b"x" * 65536)
+                    await asyncio.sleep(0)
+            for final in (False, True):
+                with socket.create_connection(where, timeout=2) as other:
+                    source = Endpoint(address="127.0.0.1", port=other.getsockname()[1])
+                    started = time.monotonic()
+                    log = await server.stop() if final else server.log()
+                    assert time.monotonic() - started < 1.9
+                assert len(log.from_source(source)) == 1
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_receiver_that_cannot_answer_vouches_for_nothing(
+    local_sandbox: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(receivers, "_SYNC_TIMEOUT", 0.2)
+    echo = await receivers.udp_echo("127.0.0.1").start(local_sandbox)
+    assert echo.log().complete  # the control
+    os.kill(echo.process.pid, signal.SIGSTOP)
+    try:
+        assert "did not confirm" in echo.log().problems[0]
+    finally:
+        os.kill(echo.process.pid, signal.SIGCONT)
+        await echo.stop()
+
+
+def test_answers_a_peer_does_not_read_are_bounded_and_sent_when_it_does(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    server, port = _serving("tcp_echo", transports=["tcp"])
+    with socket.create_connection(("127.0.0.1", port), timeout=2) as client:
+        server.serve(rounds=1)
+        [(conn, state)] = server.connections.items()
+        state["unsent"] = b"late"
+        server._flush(conn)
+        assert client.recv(10) == b"late"
+        state["unsent"] = b"y" * 100
+        monkeypatch.setattr(agent, "_MAX_UNSENT", 100)
+        client.sendall(b"over")
+        server.serve(rounds=1)
+        assert client.recv(200) == b"y" * 100  # the answer over the limit is not queued
+        assert state["unsent"] == b""
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert records[-1]["kind"] == "data"  # but its arrival is logged

@@ -179,6 +179,8 @@ class Stimulus:
             object.__setattr__(self, "family", probe_packets.family_of(self.host))
         except ValueError:
             raise ValueError(f"{self.host!r} is not an IP address (no name is resolved)") from None
+        # Captured addresses are compared as text: keep the one spelling they use.
+        object.__setattr__(self, "host", _canonical(self.host))
         if not 0 <= self.port <= 65535 or (self.transport not in ("icmp", "ip") and self.port == 0):
             raise ValueError(f"invalid port {self.port}")
         if self.source_port is not None and not 1024 <= self.source_port <= 65535:
@@ -378,6 +380,17 @@ class Stimulus:
     def with_reply(self, timeout: float | None) -> Stimulus:
         """This stimulus, waiting *timeout* seconds for a reply (None: not at all)."""
         return replace(self, reply_timeout=timeout)
+
+
+def _canonical(host: str) -> str:
+    """*host* as captured packets spell it: ``FD00::0:1`` becomes ``fd00::1``."""
+    address = ipaddress.ip_address(host)
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        raise ValueError(
+            f"{host!r} is an IPv4-mapped address: the kernel sends IPv4 to it, "
+            f"so give {str(address.ipv4_mapped)!r}"
+        )
+    return str(address)
 
 
 def _endpoint(value: Any) -> Endpoint | None:
@@ -615,8 +628,9 @@ class Observation:
 
     ``True`` and ``False`` are findings; :data:`~nse.UNKNOWN` means the
     instrument cannot say: the capture was not complete (or not healthy) and
-    nothing matching was in it, or there was no receiver, or the receiver's log
-    was incomplete and the probe was not in it. ``UNKNOWN`` raises
+    nothing matching was in it, or a captured frame could not be read, or there
+    was no receiver, or the receiver's log was incomplete and the probe was not
+    in it, or the stimulus itself could not run. ``UNKNOWN`` raises
     :class:`~nse.InconclusiveError` when read as a bool, so ``assert not
     seen.on_wire`` cannot pass on it.
     """
@@ -732,7 +746,13 @@ class Window:
 
     @property
     def conclusive(self) -> bool:
-        return self.vouched and not self.contradictions()
+        """Every stimulus ran, and what the instruments say of each can be relied on."""
+        return (
+            self.vouched
+            and all(_ran(observation.result) for observation in self.observations)
+            and not probe_packets.unreadable(self.packets)
+            and not self.contradictions()
+        )
 
     def __iter__(self) -> Iterator[Observation]:
         return iter(self.observations)
@@ -880,6 +900,13 @@ async def observe_window(
     )
 
 
+def _ran(result: StimulusResult) -> bool:
+    """The probe tested the path, and would be recognised: a bare SYN by its source port."""
+    if result.outcome == "could_not_run":
+        return False
+    return result.kind != "tcp_connect" or result.source is not None
+
+
 def _observation(
     result: StimulusResult,
     report: CaptureReport,
@@ -889,10 +916,15 @@ def _observation(
     nat: bool,
     canary: Observation | None,
 ) -> Observation:
+    # An absence is a finding only for a probe that ran and that every frame
+    # was compared with. A shape is searched for in the raw bytes of all frames.
+    ran = _ran(result)
+    readable = result.shape is not None or not probe_packets.unreadable(packets)
+
     def fact(found: list[Any]) -> Fact:
         if found:
             return True
-        return False if conclusive else UNKNOWN
+        return False if conclusive and ran and readable else UNKNOWN
 
     requests = requests_in(result, packets, nat=nat)
     replies = replies_in(result, packets, nat=nat)
@@ -900,7 +932,7 @@ def _observation(
     received: Fact = UNKNOWN
     if log is not None:
         receipts = tuple(log.matching(result))
-        received = True if receipts else (False if log.complete else UNKNOWN)
+        received = True if receipts else (False if log.complete and ran else UNKNOWN)
     return Observation(
         result=result,
         capture=report,

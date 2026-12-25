@@ -425,3 +425,36 @@ async def test_a_missing_setpriv_could_not_run_and_names_the_package(local_sandb
     assert result.stage == "launch"
     assert "setpriv" in (result.reason or "")
     assert "Install util-linux" in (result.reason or "")
+
+
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [("FD00:0:0::1", "fd00::1"), ("fe80::0001%eth0", "fe80::1%eth0"), ("10.0.1.1", "10.0.1.1")],
+)
+def test_the_destination_is_kept_as_captures_spell_it(given: str, kept: str) -> None:
+    """Compared as text, another spelling of the same address never matched a packet."""
+    assert stimuli.udp(given, 9).host == kept
+
+
+def test_an_ipv4_mapped_destination_is_refused() -> None:
+    with pytest.raises(ValueError, match=r"give '10\.0\.1\.1'"):
+        stimuli.udp("::ffff:10.0.1.1", 9)
+
+
+@pytest.mark.parametrize("kind", ["udp", "tcp_connect"])
+def test_a_host_out_of_ports_did_not_refuse_the_probe(
+    kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """connect() binds by itself and fails with EAGAIN, which read as the path's answer."""
+    import errno
+
+    from nse._agents import stimulus as agent
+
+    class NoPorts(socket.socket):
+        def bind(self, address: Any) -> None:
+            raise OSError(errno.EAGAIN, "Resource temporarily unavailable")
+
+    monkeypatch.setattr(agent.socket, "socket", NoPorts)
+    build = stimuli.udp if kind == "udp" else stimuli.tcp_connect
+    report = agent.Probe(build("127.0.0.1", 9).plan("0" * 24)).run()
+    assert (report["outcome"], report["stage"]) == ("could_not_run", "bind")

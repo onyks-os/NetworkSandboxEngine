@@ -316,6 +316,7 @@ def test_keep_holds_only_what_it_accepts_and_the_report_counts_every_record(
     assert [bytes(p[Raw]) for p in packets] == [b"keep-1", b"keep-2"]
     assert [p.time for p in packets] == pytest.approx([1000.03, 1000.05])
     assert len(all_packets) == 4
+    assert (everything.keep_filter, report.keep_filter) == (None, "caller")
     assert report.packets_stored == 2
     assert report.bytes_stored == len(frames[3]) + len(frames[5])
     same = {

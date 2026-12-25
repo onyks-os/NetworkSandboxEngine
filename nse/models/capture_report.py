@@ -344,6 +344,12 @@ class CaptureReport(BaseModel):
         "closing beacon (nse.vm.Machine.power_off): how it ended, and whether that "
         "can vouch for it.",
     )
+    keep_filter: str | None = Field(
+        default=None,
+        description="For a pcap file whose keep= refused frames: which filter it was. "
+        "'caller' for a function NSE does not know, else the name of NSE's own "
+        "(StimulusStream.keep_filter). None when every packet was returned.",
+    )
     beacons_unexpected: int = Field(
         default=0,
         ge=0,
@@ -516,6 +522,19 @@ class CaptureReport(BaseModel):
         if self.kernel_drops:
             return False
         return self.packets_observed >= self.kernel_packets
+
+
+def partial_sample(report: CaptureReport) -> str | None:
+    """Why the packets a file-mode capture returned are not all it read; None if they are.
+
+    The window can be complete, in the file, while the list is only a sample.
+    """
+    if report.output_mode != "file" or not _SAMPLE_LIMITS.intersection(report.limits_reached):
+        return None
+    return (
+        f"the packets are a sample ({report.packets_stored} of {report.packets_observed} frames "
+        "read): the record is the capture's file, read it with CaptureReport.from_pcap"
+    )
 
 
 MAX_SIGHTINGS = 4096

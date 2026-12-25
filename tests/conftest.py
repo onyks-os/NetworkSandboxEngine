@@ -46,6 +46,7 @@ def resource_kernel(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(NetworkResources, "links", lambda self, name: [])
     monkeypatch.setattr(NetworkResources, "routes", lambda self, version: [])
     monkeypatch.setattr(NetworkResources, "unmarked", lambda self: [])
+    monkeypatch.setattr("nse.core.netns_controller._IPV6_CONF", Path("/nonexistent"))
 
     def inspect(self: NetworkResources, resource: Resource, marker: str) -> Inspection:
         return Inspection("owned", resource.name, resource.netns)

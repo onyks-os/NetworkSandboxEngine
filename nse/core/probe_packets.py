@@ -263,6 +263,14 @@ def _shape(packet: Any) -> ip_format.PacketClass | None:
     return shape if shape.is_ip and shape.carried is not None else None
 
 
+def unreadable(packets: Iterable[Any]) -> int:
+    """How many of *packets* no function here can read: any of them may be the probe.
+
+    A match in the rest is still a match, but its absence is not shown.
+    """
+    return sum(1 for packet in packets if ip_format.classify(packet).unparsed)
+
+
 def _transport_matches(result: StimulusResult, shape: ip_format.PacketClass) -> bool:
     if result.transport in ("udp", "tcp"):
         return shape.kind == result.transport
@@ -299,10 +307,12 @@ def request_packets(
     by its port: the port may have been reused.
 
     With *nat*, the destination is not compared: a packet counts wherever it
-    goes, as long as it leaves from the probe's source (when known) and
-    carries the probe ID, or, for a bare SYN, leaves from the bound port. That recognises a probe after a DNAT or a redirect
-    rewrote its destination; the packets' own addresses say where it went. A
-    NAT that rewrites the *source* port of a bare SYN still hides it.
+    goes. One that carries the probe ID counts whatever its source, so a source
+    NAT does not hide it, unless it travels back: to the probe's own source, or
+    from the destination the probe was sent to (an echo of the ID). One that
+    carries no ID (a bare SYN) must leave from the probe's source, so a NAT that
+    rewrites the source of a bare SYN still hides it. The packets' own addresses
+    say where the probe went.
     """
     if result.shape is not None:
         return [p for p in shape_packets(result, packets) if not _toward_source(result, p)]
@@ -318,17 +328,27 @@ def request_packets(
                 found.append(packet)
             continue
         if nat:
-            # Any destination, so the direction comes from the probe's own end:
-            # an echoed reply carries the same probe ID.
-            if result.source is not None and not _from_endpoint(
-                shape.source, shape.source_port, result.source
-            ):
+            if not _nat_request(result, shape):
                 continue
         elif shape.destination_port != result.destination.port:
             continue
         if _is_probes(result, shape, shape.source_port):
             found.append(packet)
     return found
+
+
+def may_be_request(result: StimulusResult, packet: Any, *, nat: bool = False) -> bool:
+    """*packet* could be a request like *result*'s, whatever ID or port it has, or is unreadable."""
+    shape = ip_format.classify(packet)
+    if shape.unparsed:
+        return True
+    if not _transport_matches(result, shape):
+        return False
+    if nat:
+        return True
+    if shape.destination != unscoped(result.destination.address):
+        return False
+    return result.transport == "icmp" or shape.destination_port == result.destination.port
 
 
 def shape_packets(result: StimulusResult, packets: Iterable[Any]) -> list[Any]:
@@ -356,6 +376,20 @@ def _toward_source(result: StimulusResult, packet: Any) -> bool:
     if result.source is None:
         return False
     return ip_format.classify(packet).destination == result.source.address
+
+
+def _nat_request(result: StimulusResult, shape: ip_format.PacketClass) -> bool:
+    """*shape* may be *result*'s request, its destination and source rewritten or not."""
+    if _carried_probe(shape) is None:
+        return result.source is None or _from_endpoint(
+            shape.source, shape.source_port, result.source
+        )
+    target = Endpoint(address=unscoped(result.destination.address), port=result.destination.port)
+    if _from_endpoint(shape.source, shape.source_port, target):
+        return False  # the destination echoing the ID
+    return result.source is None or not _from_endpoint(
+        shape.destination, shape.destination_port, result.source
+    )
 
 
 def _from_endpoint(address: str | None, port: int | None, endpoint: Endpoint) -> bool:

@@ -28,7 +28,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from nse.models.capture_report import Beacon, CaptureReport
+from nse.models.capture_report import Beacon, CaptureReport, partial_sample
 from nse.models.clock import ClockMap, EventMark, MappedTime
 from nse.models.stream import StreamLog
 
@@ -208,6 +208,9 @@ def _capture_doubts(report: CaptureReport) -> list[str]:
             f"{report.beacons_unexpected} beacon frame(s) with a token no expected beacon has: "
             "their bytes were not judged (expect() them if another capture sent them)"
         )
+    partial = partial_sample(report)
+    if partial is not None:
+        doubts.append(partial)
     if report.window_complete is not True:
         doubts.append(
             f"the capture cannot vouch for an absence (window_complete={report.window_complete})"

@@ -25,6 +25,7 @@ of that beacon.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Iterable
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -82,13 +83,23 @@ class ClockMap(BaseModel):
         """The map the clocked beacons among *sightings* support.
 
         A beacon is used only when its follow-up was seen too, so that its
-        sending time is bracketed. For each boot, the offset is the midpoint of
+        sending time is bracketed, and only when it was seen once: anything on
+        the link can send a token again with other clocks. For each boot, the offset is the midpoint of
         the range the beacons give, and its uncertainty is the widest bracket
         plus the spread of the beacons' offsets.
         """
         problems: list[str] = []
         by_boot: dict[str, list[tuple[float, float, float]]] = {}
+        sightings = list(sightings)
+        times_seen = Counter(sighting.token for sighting in sightings)
+        problems += [
+            f"beacon token {token[:8]} was seen {count} times: none of them is used"
+            for token, count in times_seen.items()
+            if count > 1
+        ]
         for sighting in sightings:
+            if times_seen[sighting.token] > 1:
+                continue
             clock = sighting.clock
             if clock is None:
                 problems.append(f"beacon {sighting.label!r} carries no clock")

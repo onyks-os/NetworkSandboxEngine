@@ -55,7 +55,7 @@ import select
 import signal
 import socket
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Literal, Union
 
@@ -500,6 +500,29 @@ class ManagedProcess:
         """Bytes of *stream* discarded so far because the capture limit was reached."""
         return self._capture(stream).dropped
 
+    def signal_and_read(
+        self, sig: int, done: Callable[[bytes], bool], *, timeout: float, stream: Stream = "stdout"
+    ) -> bool:
+        """Signal the process and read *stream* until *done* accepts what came after it.
+
+        Blocks the caller for at most *timeout* seconds; False if it expired or
+        the process ended. For a program that answers a signal at once, from
+        code that cannot await.
+        """
+        capture = self._capture(stream)
+        start, deadline = len(capture.data), time.monotonic() + timeout
+        if capture.eof or not self._signal(sig):
+            return False
+        poller = select.poll()
+        poller.register(capture.fd, select.POLLIN)
+        while not done(bytes(capture.data[start:])):
+            remaining = deadline - time.monotonic()
+            if capture.eof or capture.dropped or remaining <= 0:
+                return False
+            if poller.poll(remaining * 1000):
+                capture._readable()
+        return True
+
     def _capture(self, stream: Stream) -> _Capture:
         try:
             return self._captures[stream]
@@ -570,6 +593,18 @@ class ManagedProcess:
         if self._stop_task is None:
             self._stop_task = asyncio.ensure_future(self._do_stop(reason, grace))
         return asyncio.shield(self._stop_task)
+
+    def _signal(self, sig: int) -> bool:
+        """Signal the leader alone; whether it was there to take it."""
+        if self._exited.done():
+            return False
+        if self._pidfd is None:
+            return _send_without_pidfd(self.pid, self.netns, sig, None)
+        try:
+            pidfd_send_signal(self._pidfd, sig)
+        except OSError:
+            return False
+        return True
 
     def _signal_group(self, sig: int) -> None:
         if self._pidfd is not None and not self._exited.done():

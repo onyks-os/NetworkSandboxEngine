@@ -91,7 +91,14 @@ bare SYN, which carries no data.
 - a sequence number is missing or a line cannot be read;
 - the receiver's output exceeded the limit and was cut;
 - the receiver exited on its own instead of being stopped;
-- the final line was cut off.
+- the final line was cut off;
+- the receiver did not confirm that it had logged every arrival.
+
+`log()` asks the running receiver to log what is still in its sockets, and
+`stop()` has it do the same before it exits. This takes milliseconds. If it
+does not answer within two seconds, or arrivals kept coming for a second, the
+log is not complete. Answers that a peer does not read wait for that peer
+only (up to 1 MiB, then it gets no more): they do not delay other arrivals.
 
 A receipt found in an incomplete log still counts. An absence in an incomplete
 log is not a finding: [`observe()`](observing-a-stimulus.md) reports it as

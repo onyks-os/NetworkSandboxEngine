@@ -73,7 +73,7 @@ def report_from_pcap(
 
     packets: list[Any] = []
     sightings: list[BeaconSighting] = []
-    beacons_over = 0
+    beacons_over = refused = 0
     first = last = None
     observed = stored_bytes = observed_bytes = truncated = 0
     with scan:
@@ -105,6 +105,7 @@ def report_from_pcap(
                 packet.time = record.timestamp
                 packet.nse_index = position
             if keep is not None and not keep(packet):
+                refused += 1
                 continue
             packets.append(packet)
             stored_bytes += len(record.data)
@@ -157,6 +158,7 @@ def report_from_pcap(
         packets_truncated=truncated,
         beacons_expected=expected_beacons,
         beacons_seen=seen,
+        keep_filter=str(getattr(keep, "nse_name", "caller")) if refused else None,
         beacons_unexpected=unexpected + beacons_over,
     )
     return report, packets

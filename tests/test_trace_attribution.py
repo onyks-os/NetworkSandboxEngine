@@ -74,6 +74,26 @@ def test_tuple_matching_normalizes_ipv6_and_checks_ports_and_direction(
         assert not packet_matches(event, spec)
 
 
+def test_the_kernels_reset_after_an_accepted_syn_is_not_another_stimulus() -> None:
+    """No socket sent the forged SYN, so its host answers the SYN/ACK with a reset,
+    on the stimulus's own tuple."""
+    tuple_ = "ip saddr 10.0.0.1 ip daddr 10.0.0.2 tcp sport 12345 tcp dport 80 tcp flags =="
+    syn, reset = (
+        hook("a1", f"{tuple_} syn tcp window 8192"),
+        hook("a2", f"{tuple_} rst tcp window 0"),
+    )
+    spec = PacketSpec(protocol="tcp")
+    assert packet_matches(syn, spec)
+    assert not packet_matches(reset, spec)
+    assert packet_matches(
+        reset, PacketSpec(protocol="tcp", tcp_flags=["R"])
+    )  # one that was asked for
+    attribution = TraceAttribution([spec])
+    attribution.observe(syn)
+    attribution.observe(reset)
+    assert attribution.stimuli == {"a1": (0,)}
+
+
 def test_first_hook_attribution_survives_nat_and_missing_packet_fields() -> None:
     attribution = TraceAttribution([PacketSpec(protocol="udp")])
     first = hook("a1", "ip saddr 10.0.0.1 ip daddr 10.0.0.2 udp sport 12345 udp dport 80")

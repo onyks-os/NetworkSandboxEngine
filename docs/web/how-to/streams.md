@@ -126,7 +126,13 @@ whenever an instrument cannot vouch for the window:
   [Observing Outside the Sandbox](observing-outside-the-sandbox.md#a-stream-its-machine-ended).
 - **The capture cannot vouch for an absence.** There was no capture, no
   report, or the report is not healthy and complete, for instance with a
-  missing beacon or kernel drops. Packets that *were* seen still count.
+  missing beacon or kernel drops. The same holds when the packets given are
+  only a part of it: a file capture's in-memory sample, a list narrowed by a
+  `keep` other than the stream's own
+  ([`keep_filter()`](observing-outside-the-sandbox.md#2-a-pcap-file-nse-did-not-capture)),
+  or frames that cannot be read. Packets that *were* seen still count.
+- **Bare SYNs are missing from the log.** A `tcp_connect` probe carries no
+  probe ID, so the capture cannot say whether an attempt the log lost left.
 - **The receiver's log is incomplete.**
 - **The instruments contradict each other.** The receiver logged what the
   capture missed, or the capture saw what the process says it never sent.

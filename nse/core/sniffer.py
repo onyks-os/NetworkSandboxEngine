@@ -99,9 +99,20 @@ ND_TYPE_MAX = 137
 #:
 #: Narrowed to the ND types the comment always claimed. See
 #: https://github.com/onyks-os/NetworkSandboxEngine/issues/14.
+#:
+#: The type alone does not keep a packet on its link: only the node a packet is
+#: addressed to checks the hop limit, so a router forwards a "Neighbour
+#: Solicitation" sent to a remote address, whatever it carries. What is left out
+#: is therefore what no router forwards: hop limit 255 as ND requires, and a
+#: link-local source, a link-local or link-scope multicast destination, or both
+#: ends in one /64 (how neighbours with global addresses resolve each other).
+_ND_ON_LINK = (
+    "ip6[7] = 255 and (ip6[8:2] & 0xffc0 = 0xfe80 or ip6[24:2] & 0xffc0 = 0xfe80 "
+    "or ip6[24:2] & 0xff0f = 0xff02 or (ip6[8:4] = ip6[24:4] and ip6[12:4] = ip6[28:4]))"
+)
 DEFAULT_FILTER = (
     f"not arp and not (icmp6 and icmp6[icmp6type] >= {ND_TYPE_MIN} "
-    f"and icmp6[icmp6type] <= {ND_TYPE_MAX})"
+    f"and icmp6[icmp6type] <= {ND_TYPE_MAX} and {_ND_ON_LINK})"
 )
 
 #: Default seconds ``start()`` waits for the backend to confirm readiness.

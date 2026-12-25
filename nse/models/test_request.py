@@ -11,7 +11,7 @@ import ipaddress
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
 from nse.models.network_config import GatewayNetwork, SimpleNetwork
 
@@ -54,7 +54,8 @@ class PacketSpec(BaseModel):
     )
     tcp_flags: list[str] = Field(
         default_factory=list,
-        description="List of TCP flag names to set (e.g. ['S'] for SYN).",
+        description="TCP flags to set, one letter each (e.g. ['S'] for SYN). Left out for "
+        "a tcp packet, it is ['S'], a connection attempt; [] sets no flag.",
         examples=[["S"]],
     )
 
@@ -75,6 +76,14 @@ class PacketSpec(BaseModel):
             if f.upper() not in valid:
                 raise ValueError(f"Invalid TCP flag: {f!r}. Valid: {valid}")
         return [f.upper() for f in flags]
+
+    @model_validator(mode="after")
+    def default_tcp_flags(self) -> PacketSpec:
+        # A segment without flags matches no rule on new connections: its DROP
+        # would say nothing about whether the port is open.
+        if self.protocol == "tcp" and "tcp_flags" not in self.model_fields_set:
+            self.tcp_flags = ["S"]
+        return self
 
 
 class TestRequest(BaseModel):

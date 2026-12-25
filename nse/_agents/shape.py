@@ -27,6 +27,7 @@ Standard library only: NSE's tests import this module to check what it builds.
 
 from __future__ import annotations
 
+import errno
 import json
 import random
 import socket
@@ -295,9 +296,25 @@ def sockaddr(family: int, host: str, port: int) -> Any:
     ]
 
 
+class HelperError(OSError):
+    """The socket that looks up the source address could not be created or bound."""
+
+
 def source_address(family: int, target: Any) -> str:
-    """The address the kernel picks toward *target*, a :func:`sockaddr` (nothing is sent)."""
-    with socket.socket(family_constant(family), socket.SOCK_DGRAM) as probe:
+    """The address the kernel picks toward *target*, a :func:`sockaddr` (nothing is sent).
+
+    :class:`HelperError` when the helper socket itself is not to be had: that
+    says nothing about the path.
+    """
+    try:
+        probe = socket.socket(family_constant(family), socket.SOCK_DGRAM)
+    except OSError as exc:
+        raise HelperError(exc.errno, str(exc)) from exc
+    with probe:
+        try:
+            probe.bind(("0.0.0.0" if family == 4 else "::", 0))
+        except OSError as exc:  # out of ports: connect() would report it as its own failure
+            raise HelperError(exc.errno, str(exc)) from exc
         probe.connect(target)
         return str(probe.getsockname()[0])
 
@@ -318,6 +335,14 @@ def run(plan: dict[str, Any]) -> dict[str, Any]:
     try:
         target = sockaddr(family, host, plan.get("port") or 9)
         source = source_address(family, target)
+    except HelperError as exc:
+        return {
+            **report,
+            "outcome": "could_not_run",
+            "stage": "socket",
+            "errno": exc.errno,
+            "error": str(exc),
+        }
     except OSError as exc:
         return {
             **report,
@@ -358,6 +383,11 @@ def _undumpable() -> None:
 
     if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE, 0
         raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE, 0) failed")
+    # A tracer attached before that call stays attached: refuse to report through it.
+    with open("/proc/self/status") as status:
+        tracer = next((line.split()[1] for line in status if line.startswith("TracerPid:")), "0")
+    if tracer != "0":
+        raise PermissionError(errno.EPERM, f"process {tracer} is tracing this one")
 
 
 def main(argv: list[str]) -> int:

@@ -125,7 +125,7 @@ async def test_without_cap_net_raw_an_icmp_echo_could_not_run_not_refused(
     assert seen.result.outcome == "could_not_run", seen.describe()
     assert seen.result.stage == "socket"
     assert seen.result.errno == errno.EPERM
-    assert seen.on_wire is False
+    assert seen.on_wire is UNKNOWN  # nothing was sent: the path was not tested
 
 
 @pytest.mark.asyncio
