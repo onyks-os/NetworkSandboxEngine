@@ -41,6 +41,8 @@ from __future__ import annotations
 import contextlib
 import errno
 import json
+import os
+import select
 import signal
 import socket
 import sys
@@ -319,7 +321,10 @@ class Stream:
         self.stream = plan["stream"]
         self.template = bytes.fromhex(plan["payload"])
         self.template_id = self.stream["template_id"]
-        self.stop = threading.Event()
+        # Not a threading.Event: its lock is not reentrant, and the signal handler
+        # runs in the thread that waits. set() there could wait for itself forever.
+        self.stopping = False
+        self.wake, self._waker = os.pipe()
         self.lock = threading.Lock()
         self.threads: list[threading.Thread] = []
         # A bare SYN is identified only by its source port, so no two attempts
@@ -328,6 +333,11 @@ class Stream:
         # attempt was given.
         source = plan.get("source_port")
         self.next_port: int | None = None if source is None else int(source)
+
+    def on_sigterm(self, *_: object) -> None:
+        if not self.stopping:
+            self.stopping = True
+            os.write(self._waker, b"x")  # never read: the pipe stays readable
 
     def claim_port(self) -> int | None:
         with self.lock:
@@ -387,7 +397,7 @@ class Stream:
         count = self.stream.get("count")
         duration = self.stream.get("duration")
         limit = int(self.stream.get("max_in_flight", 256))
-        signal.signal(signal.SIGTERM, lambda *_: self.stop.set())
+        signal.signal(signal.SIGTERM, self.on_sigterm)
         start = time.monotonic()
         started = {"event": "started", "monotonic": start, "boottime": _boottime()}
         started["boot_id"] = _boot_id()
@@ -398,7 +408,7 @@ class Stream:
         # was not scheduled in time) is skipped, never made up for later: it
         # shows as a gap between started_monotonic values, not as a burst.
         seq, slot, reason = 0, 0, "stopped"
-        while not self.stop.is_set():
+        while not self.stopping:
             if count is not None and seq >= int(count):
                 reason = "count"
                 break
@@ -407,7 +417,7 @@ class Stream:
                 reason = "duration"
                 break
             delay = due - time.monotonic()
-            if delay > 0 and self.stop.wait(delay):
+            if delay > 0 and select.select([self.wake], [], [], delay)[0]:
                 break
             if delay < -period:  # late by more than a period: resume on schedule
                 slot = int((time.monotonic() - start) / period)

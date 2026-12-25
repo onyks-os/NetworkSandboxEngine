@@ -161,6 +161,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   fragments are joined whatever protocol the later ones name.
 - `boot_id_after` may be the content of the file, with its newline.
 - Diagrams of the documentation site are drawn once, with its own settings.
+- Stopping a stream could hang its agent, which NSE then killed: the log was
+  incomplete although nothing was wrong.
+- Cancelling the start of a process returns only once everything it had started
+  has exited, not only its leader.
 
 ## [3.2.0] - 2026-12-20
 
