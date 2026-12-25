@@ -49,9 +49,9 @@ scripts do not ship in the wheel; `.github/workflows/**` and the release tooling
   signals sent to the wrong PID, files written as root in a directory another user controls. Where: S2, S4, S1.
   Why: NSE runs as root (assumed priority).
 - W5 Cleanup that deletes a host resource NSE does not own, or keeps one it should remove. Where: S2.
-  Why: README "Setup refuses to start rather than shadow anything".
+  Why: docs/web/explanation/namespace-lifecycle.md "Setup refuses to start rather than shadow anything".
 - W6 A malformed PCAP or beacon from P2 that makes the reader report a complete window, or that exhausts memory
-  despite the bounded-memory claim. Where: S5. Why: README "refuses any damage" (assumed priority).
+  despite the bounded-memory claim. Where: S5. Why: docs/web/how-to/observing-outside-the-sandbox.md (assumed priority).
 - W7 CI or release workflows that let P5 run code with write tokens, publish, or alter signed artifacts. Where: S7.
   Why: release artifacts are signed and reproducible (docs/verification.md).
 
@@ -65,7 +65,7 @@ scripts do not ship in the wheel; `.github/workflows/**` and the release tooling
 ## Validation
 
 - V1 A false-negative finding (W1) names the input or condition, the code path that turns it into a pass, and the
-  guarantee (G-1 to G-6 in README, or `window_complete`) that it defeats.
+  guarantee (G-1 to G-6 in docs/web/reference/guarantees.md, or `window_complete`) that it defeats.
 - V2 A host-escape finding (W2) names the field of the suite, ruleset or spec, and the command that runs in the
   host namespace with it.
 - V3 Owners check findings with `make test-blind` and the unit tests under `tests/`; namespace tests need root (assumed).

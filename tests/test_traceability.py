@@ -1,6 +1,6 @@
-"""Traceability (#69): every promise in the README names a test that exists.
+"""Traceability (#69): every promise in the docs names a test that exists.
 
-The oracle contract's guarantees (G-1...) and the Features (F-...) each cite
+The guarantees (G-1...) and the features (F-...) of ``reference/guarantees.md`` each cite
 what verifies them: ``tests/<file>.py::<test>``, ``<workflow>.yml#<job>`` or
 ``make <target>``. This fails on a promise that cites nothing and on a
 reference to a test, job or target that no longer exists.
@@ -12,13 +12,13 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-README = (ROOT / "README.md").read_text()
+PAGE = (ROOT / "docs" / "web" / "reference" / "guarantees.md").read_text()
 REFERENCE = re.compile(r"`(tests/[\w/]+\.py::\w+|[\w-]+\.yml#[\w-]+|make [\w-]+)`")
 
 
 def _section(heading: str) -> str:
-    start = README.index(f"\n## {heading}\n")
-    return README[start : README.index("\n## ", start + 1)]
+    start = PAGE.index(f"\n## {heading}\n")
+    return PAGE[start : PAGE.index("\n## ", start + 1)]
 
 
 def _promises() -> dict[str, list[str]]:

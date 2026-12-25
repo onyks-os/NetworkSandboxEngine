@@ -4,6 +4,31 @@ Each controller owns the resources it creates. A new controller can recover a
 previous run's abandoned resources, but cannot delete another live controller's
 resources merely because their names have an NSE prefix.
 
+## What a run changes on the host
+
+| Changed | Not changed |
+| :--- | :--- |
+| Network namespaces `nse_*` (`/var/run/netns`) | The host's nftables or iptables ruleset |
+| The host end of each veth link (`vhr-*`), with its addresses | Host sysctls: forwarding and DAD settings are set inside the namespaces. On its own `vhr-*` interface NSE turns off `accept_ra` and `autoconf`, so that the sandbox cannot give the host routes |
+| In the gateway topology, routes to the sandbox subnets via that link | Existing interfaces, addresses and routes |
+| Ownership journals and locks under `/run/nse` | Anything outside the run's own records |
+
+With `create_namespace(..., isolated_host=True)` the host end of the link is not
+in the host either: it goes into a namespace of its own, `nsh_<name>`, created and
+removed with the sandbox. By default, traffic from the sandbox to the host end
+is local input for the host and crosses the host's own firewall. firewalld, for
+one, drops it. NSE warns when the host ruleset may filter it; see
+[the host endpoint](../how-to/in-process-integration.md#the-host-endpoint-and-the-hosts-firewall).
+
+Every one of these is recorded in an ownership journal before it is created,
+and removed at teardown, or by the next NSE start if a run was killed.
+Processes still running in a sandbox namespace are stopped before it is deleted.
+
+Setup refuses to start rather than shadow anything: an interface name already in
+use, or a sandbox subnet overlapping an existing host route, is an error before
+the kernel is touched. A cleanup that cannot prove ownership preserves the
+resource and says so.
+
 ## Names identify a family, not ownership
 
 The pipeline derives names from its test ID:

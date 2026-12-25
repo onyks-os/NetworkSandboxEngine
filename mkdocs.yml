@@ -110,6 +110,7 @@ nav:
       - The Verdict Oracle: explanation/deterministic-oracle.md
       - Namespace Lifecycle & Naming: explanation/namespace-lifecycle.md
   - Reference:
+      - Guarantees & Features: reference/guarantees.md
       - CLI Commands: reference/cli.md
       - Core API: reference/api.md
       - Configuration & Dependencies: reference/dependencies.md
