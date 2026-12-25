@@ -254,6 +254,11 @@ def shape_absent(
     partial = partial_sample(capture)
     if partial is not None:
         problems.append(partial)
+    if capture.packets_truncated and capture.snaplen_sufficient is not True:
+        problems.append(
+            f"{capture.packets_truncated} frame(s) were cut, perhaps before the shape's marker: "
+            "say how many bytes it needs with required_bytes"
+        )
     unparsed = [
         shape for shape in (classify(p, link_type=link_type) for p in packets) if shape.unparsed
     ]

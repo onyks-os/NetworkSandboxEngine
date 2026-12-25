@@ -277,7 +277,7 @@ class Stimulus:
             return self._failed(probe_id, "launch", f"{exc}" + (f": {detail}" if detail else ""))
         except BinaryNotFoundError as exc:  # setpriv on a minimal image, for instance
             return self._failed(probe_id, "launch", str(exc))
-        return self._result(probe_id, process)
+        return self._result(probe_id, process, plan)
 
     def _base(self, probe_id: str) -> dict[str, Any]:
         return {
@@ -305,7 +305,9 @@ class Stimulus:
             identity=identity,
         )
 
-    def _result(self, probe_id: str, process: ProcessResult) -> StimulusResult:
+    def _result(
+        self, probe_id: str, process: ProcessResult, plan: dict[str, Any] | None = None
+    ) -> StimulusResult:
         stderr = (process.stderr or b"").decode(errors="replace").strip()[-_STDERR_TAIL:]
         if process.termination != "exited":
             return self._failed(
@@ -331,7 +333,10 @@ class Stimulus:
                 process.identity,
             )
         try:
-            return self._from_report(probe_id, json.loads(lines[-1]), process.identity)
+            report = json.loads(lines[-1])
+            if plan is not None:
+                _check_source_port(report, plan)
+            return self._from_report(probe_id, report, process.identity)
         except (LookupError, TypeError, ValueError, OverflowError, RecursionError) as exc:
             return self._failed(
                 probe_id,
@@ -380,6 +385,17 @@ class Stimulus:
     def with_reply(self, timeout: float | None) -> Stimulus:
         """This stimulus, waiting *timeout* seconds for a reply (None: not at all)."""
         return replace(self, reply_timeout=timeout)
+
+
+def _check_source_port(report: dict[str, Any], plan: dict[str, Any]) -> None:
+    """The agent binds a planned port, or one of those after it: a bare SYN is known by it,
+    so a report of another port would say that the probe never left."""
+    if not plan["source_port"] or not report.get("source"):
+        return
+    port = int(report["source"][1])
+    offset = (port - plan["source_port"]) % (65536 - 1024)
+    if port < 1024 or offset >= plan.get("port_attempts", 1):
+        raise ValueError(f"source port {port} was not planned ({plan['source_port']} was)")
 
 
 def _canonical(host: str) -> str:
@@ -608,7 +624,15 @@ def requests_in(result: StimulusResult, packets: Iterable[Any], *, nat: bool = F
     a DNAT or a redirect rewrote is still recognised; read where it went from
     the packets' own addresses. A NAT that rewrites the source port of a bare
     SYN still hides it.
+
+    An empty list says the probe did not leave only if it ran: check
+    ``result.left_socket``. ``ValueError`` for a ``tcp_connect`` without a source
+    (it could not run): nothing would tell its SYN.
     """
+    if result.kind == "tcp_connect" and result.source is None:
+        raise ValueError(
+            f"nothing can tell this probe's SYN: it has no source port ({result.describe()})"
+        )
     return probe_packets.request_packets(result, packets, nat=nat)
 
 
@@ -888,12 +912,16 @@ async def observe_window(
     packets = asserter._stored() if report.instrument_healthy else []
     log = receiver.log() if receiver is not None else None
     base = _vouched(report, None)
+    every = [*results, *(r for r in (canary_result,) if r is not None)]
+    starts = [r.sent_monotonic for r in every if r.sent_monotonic is not None]
+    strays = [] if log is None else log.unclaimed(every, since=min(starts, default=None))
     canary_seen = None
     if canary_result is not None:
-        canary_seen = _observation(canary_result, report, packets, log, base, nat, None)
+        canary_seen = _observation(canary_result, report, packets, log, base, nat, None, strays)
     vouched = _vouched(report, canary_seen)
     observations = tuple(
-        _observation(result, report, packets, log, vouched, nat, canary_seen) for result in results
+        _observation(result, report, packets, log, vouched, nat, canary_seen, strays)
+        for result in results
     )
     return Window(
         observations=observations, canary=canary_seen, capture=report, packets=tuple(packets)
@@ -904,7 +932,7 @@ def _ran(result: StimulusResult) -> bool:
     """The probe tested the path, and would be recognised: a bare SYN by its source port."""
     if result.outcome == "could_not_run":
         return False
-    return result.kind != "tcp_connect" or result.source is not None
+    return result.transport != "tcp" or result.source is not None
 
 
 def _observation(
@@ -915,6 +943,7 @@ def _observation(
     conclusive: bool,
     nat: bool,
     canary: Observation | None,
+    strays: list[Receipt],
 ) -> Observation:
     # An absence is a finding only for a probe that ran and that every frame
     # was compared with. A shape is searched for in the raw bytes of all frames.
@@ -926,13 +955,17 @@ def _observation(
             return True
         return False if conclusive and ran and readable else UNKNOWN
 
-    requests = requests_in(result, packets, nat=nat)
+    requests = probe_packets.request_packets(result, packets, nat=nat)
     replies = replies_in(result, packets, nat=nat)
     receipts: tuple[Receipt, ...] | None = None
     received: Fact = UNKNOWN
     if log is not None:
         receipts = tuple(log.matching(result))
-        received = True if receipts else (False if log.complete and ran else UNKNOWN)
+        # A canary nobody saw vouches for no absence, here as on the wire; and a
+        # connection from an unknown address may be this probe's, behind a NAT.
+        shown = log.complete and ran and (canary is None or canary.on_wire is True)
+        shown = shown and not (strays and result.transport == "tcp")
+        received = True if receipts else (False if shown else UNKNOWN)
     return Observation(
         result=result,
         capture=report,

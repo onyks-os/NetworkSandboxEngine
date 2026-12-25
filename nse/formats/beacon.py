@@ -117,7 +117,9 @@ def decode(raw: bytes) -> BeaconFrame | None:
         size = body[at]
         token = body[at + 1 : at + 1 + TOKEN_BYTES]
         label = body[at + 1 + TOKEN_BYTES : at + 1 + TOKEN_BYTES + size]
-        if len(label) != size or body[at + 1 + TOKEN_BYTES + size :].strip(b"\x00"):
+        if len(label) != size or size > MAX_LABEL_BYTES:
+            return None  # NSE sends no such label: traffic
+        if body[at + 1 + TOKEN_BYTES + size :].strip(b"\x00"):
             return None
         return BeaconFrame(
             token=token.hex(), label=label.decode(errors="replace"), mac=raw[6:12].hex(":")
@@ -141,6 +143,8 @@ def decode(raw: bytes) -> BeaconFrame | None:
     # Only padding may follow: a frame that carries more is traffic, not a beacon.
     if len(label) != size or body[at + size :].strip(b"\x00"):
         return None
+    if size > (0 if kind == _KIND_FOLLOW_UP else MAX_LABEL_BYTES):
+        return None  # NSE sends no such label either
     return BeaconFrame(
         token=token.hex(),
         label=label.decode(errors="replace"),

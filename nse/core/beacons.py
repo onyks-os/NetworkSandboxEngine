@@ -22,6 +22,7 @@ import secrets
 import socket
 import threading
 import time
+from collections import deque
 
 from nse import _agents
 from nse.core.async_work import run_blocking
@@ -64,6 +65,11 @@ __all__ = [
 ]
 
 
+#: Tokens of the beacons this process sent, or gave an agent to send, lately. Every
+#: capture on the link sees them: they may not be its own, but are not forged.
+sent_here: deque[str] = deque(maxlen=4096)
+
+
 def _send_here(iface: str, data: bytes) -> bytes:
     """Send *data* on *iface* in the calling thread's namespace; return the source MAC used."""
     with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0) as sock:
@@ -97,6 +103,7 @@ def send_blocking(iface: str, netns: str | None, label: str) -> Beacon:
     if errors:
         raise errors[0]
     sent_at, sent_monotonic = times
+    sent_here.append(token)
     return Beacon(
         label=label,
         token=token,
@@ -123,6 +130,7 @@ def agent_plan(iface: str, label: str) -> tuple[str, str]:
     """
     frame(label, "0" * 32)  # validates the label here rather than on the far side
     token = secrets.token_hex(_TOKEN_BYTES)
+    sent_here.append(token)
     return json.dumps({"iface": iface, "label": label, "token": token}), token
 
 

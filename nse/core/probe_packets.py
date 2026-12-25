@@ -22,7 +22,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import secrets
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 from nse.formats import ip as ip_format
@@ -33,7 +33,8 @@ STUN_COOKIE = 0x2112A442
 QUIC_INITIAL_SIZE = 1200  # RFC 9000 14.1: a client Initial is padded to 1200 bytes
 
 _MARKER_RE = re.compile(rb"nse-probe:([0-9a-f]{24})")
-_DNS_LABEL_RE = re.compile(rb"\x1cnse-([0-9a-f]{24})")
+#: In any case: a resolver may randomise it (0x20) in the queries it forwards.
+_DNS_LABEL_RE = re.compile(rb"\x1cnse-([0-9a-f]{24})", re.IGNORECASE)
 _RCODE_NAMES = {
     0: "NOERROR",
     1: "FORMERR",
@@ -76,7 +77,7 @@ def extract_probe_id(data: bytes) -> str | None:
         return data[8:20].hex()
     found = _DNS_LABEL_RE.search(data)
     if found:
-        return found.group(1).decode("ascii")
+        return found.group(1).decode("ascii").lower()
     return None
 
 
@@ -93,7 +94,7 @@ def probe_ids_anywhere(packets: Iterable[Any]) -> dict[str, list[Any]]:
         except Exception:  # a packet that cannot be built carries nothing readable
             continue
         ids = {m.group(1).decode("ascii") for m in _MARKER_RE.finditer(data)}
-        ids |= {m.group(1).decode("ascii") for m in _DNS_LABEL_RE.finditer(data)}
+        ids |= {m.group(1).decode("ascii").lower() for m in _DNS_LABEL_RE.finditer(data)}
         for probe_id in sorted(ids):
             found.setdefault(probe_id, []).append(packet)
     return found
@@ -312,11 +313,13 @@ def request_packets(
     from the destination the probe was sent to (an echo of the ID). One that
     carries no ID (a bare SYN) must leave from the probe's source, so a NAT that
     rewrites the source of a bare SYN still hides it. The packets' own addresses
-    say where the probe went.
+    say where the probe went. A packet that answers an earlier one (from its
+    destination to its source) is a reply, not a request.
     """
     if result.shape is not None:
-        return [p for p in shape_packets(result, packets) if not _toward_source(result, p)]
+        return _shape_directions(result, packets)[0]
     found = []
+    flows: set[_Flow] = set()
     for packet in packets:
         shape = _shape(packet)
         if shape is None or not _transport_matches(result, shape):
@@ -328,8 +331,9 @@ def request_packets(
                 found.append(packet)
             continue
         if nat:
-            if not _nat_request(result, shape):
+            if not _nat_request(result, shape) or _flow(shape)[::-1] in flows:
                 continue
+            flows.add(_flow(shape))
         elif shape.destination_port != result.destination.port:
             continue
         if _is_probes(result, shape, shape.source_port):
@@ -369,6 +373,55 @@ def shape_packets(result: StimulusResult, packets: Iterable[Any]) -> list[Any]:
         if marker in data:
             found.append(packet)
     return found
+
+
+_Flow = tuple[tuple[Any, Any], tuple[Any, Any]]
+
+
+def _flow(shape: ip_format.PacketClass) -> _Flow:
+    return (shape.source, shape.source_port), (shape.destination, shape.destination_port)
+
+
+def _shape_directions(
+    result: StimulusResult, packets: Iterable[Any]
+) -> tuple[list[Any], list[Any]]:
+    """*result*'s own packets, and those that echo them back.
+
+    Back is to the probe's address, from the one it was sent to, or against an
+    earlier packet of the probe: a NAT may have rewritten either address.
+    """
+    requests: list[Any] = []
+    replies: list[Any] = []
+    flows = set()
+    for packet in shape_packets(result, packets):
+        shape = ip_format.classify(packet)
+        ends = shape.source, shape.destination
+        back = _toward_source(result, packet) or (
+            ends[0] is not None
+            and ends[0] != ends[1]
+            and (ends[0] == unscoped(result.destination.address) or ends[::-1] in flows)
+        )
+        (replies if back else requests).append(packet)
+        if not back:
+            flows.add(ends)
+    return requests, replies
+
+
+def unclaimed_syns(
+    results: Sequence[StimulusResult], packets: Iterable[Any], *, nat: bool = False
+) -> list[Any]:
+    """The SYNs to the destination of *results* (to any, with *nat*) from a port none bound."""
+    ports = {result.source.port for result in results if result.source is not None}
+    return [
+        packet
+        for packet in packets
+        if (shape := _shape(packet)) is not None
+        and shape.kind == "tcp"
+        and "S" in (shape.tcp_flags or "")
+        and "A" not in (shape.tcp_flags or "")
+        and shape.source_port not in ports
+        and may_be_request(results[0], packet, nat=nat)
+    ]
 
 
 def _toward_source(result: StimulusResult, packet: Any) -> bool:
@@ -450,12 +503,14 @@ def reply_packets(
     """The captured packets that answer *result*'s stimulus, travelling back to it.
 
     With *nat*, the reply's source (the rewritten destination answering) is
-    not compared; when the probe's own source is known, the reply must be
-    addressed to it.
+    not compared. When the probe's own source is known, the reply must be
+    addressed to it, or carry the probe ID and answer an earlier packet of the
+    probe whose source a NAT rewrote.
     """
     if result.shape is not None:
-        return [p for p in shape_packets(result, packets) if _toward_source(result, p)]
+        return _shape_directions(result, packets)[1]
     found = []
+    flows: set[_Flow] = set()
     for packet in packets:
         shape = _shape(packet)
         if shape is None or not _transport_matches(result, shape):
@@ -468,8 +523,14 @@ def reply_packets(
             continue
         if nat:
             # Any source answered, so the reply must be addressed to the probe.
-            if result.source is not None and not _from_endpoint(
-                shape.destination, shape.destination_port, result.source
+            answers = _flow(shape)[::-1] in flows
+            if not answers and _is_probes(result, shape, None) and _nat_request(result, shape):
+                flows.add(_flow(shape))
+                continue
+            if (
+                not answers
+                and result.source is not None
+                and not _from_endpoint(shape.destination, shape.destination_port, result.source)
             ):
                 continue
         elif shape.source_port != result.destination.port:

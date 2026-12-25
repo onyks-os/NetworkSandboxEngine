@@ -32,8 +32,9 @@ from nse.models.experiment_report import (
     OracleStatus,
     RunInfo,
     StageError,
+    StimulusObservation,
 )
-from nse.models.test_request import TestRequest
+from nse.models.test_request import PacketSpec, TestRequest
 from nse.models.trace_event import TraceEvent
 
 
@@ -74,7 +75,12 @@ def make_report(
         observations=Observations(
             events=events,
             canaries={"readiness": observed, "liveness": observed},
-            stimuli=[],
+            stimuli=[
+                StimulusObservation(index=index, injected_at=1.0, trace_ids=[trace_id])
+                for index, trace_id in enumerate(
+                    dict.fromkeys(e.trace_id for e in events if e.type != "error" and e.trace_id)
+                )
+            ],
         ),
         run=RunInfo(
             test_id="t",
@@ -476,3 +482,44 @@ def test_wrong_verdicts_with_incomplete_teardown_report_both() -> None:
     assert records[0]["status"] == "failed"  # the ruleset is the primary finding
     assert records[0]["teardown_complete"] is False
     assert (outcome.failed, outcome.teardown_errors) == (1, 1)
+
+
+SUITE_PACKETS = [PacketSpec(protocol="tcp", dst_port=80), PacketSpec(protocol="tcp", dst_port=22)]
+
+
+def test_an_extra_trace_of_one_packet_does_not_stand_in_for_another() -> None:
+    events = _events(("a1", "accept"), ("b2", "drop"))
+    request = TestRequest(rules="x", packets=SUITE_PACKETS)
+    report = make_report(events, request)
+    assert runner_module._judge("ok", ["ACCEPT", "DROP"], report).passed
+
+    def traced(*traces: list[str]) -> ExperimentReport:
+        stimuli = [
+            StimulusObservation(index=i, injected_at=1.0, trace_ids=t) for i, t in enumerate(traces)
+        ]
+        observations = report.observations.model_copy(update={"stimuli": stimuli})
+        return report.model_copy(update={"observations": observations})
+
+    pooled = runner_module._judge("pooled", ["ACCEPT", "DROP"], traced(["a1", "b2"], []))
+    assert not pooled.passed
+    assert pooled.oracle_error
+    assert "packet 2: 0 verdict(s), not 1" in "".join(pooled.lines)
+    identical = traced(["a1", "b2"], ["a1", "b2"])  # told apart by order only
+    assert runner_module._judge("same", ["ACCEPT", "DROP"], identical).passed
+
+
+def test_a_suite_with_yaml_aliases_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "bomb.yaml"
+    path.write_text("tests:\n  - &a {name: one}\n  - *a\n")
+    with pytest.raises(runner_module.SuiteConfigError, match="alias"):
+        runner_module.load_suite(str(path))
+    path.write_text("tests:\n  - {name: one}\n")
+    assert runner_module.load_suite(str(path)) == [{"name": "one"}]
+
+
+@pytest.mark.parametrize("key", ["name", "topology", "expected_verdict"])
+def test_a_list_is_never_turned_into_text(key: str) -> None:
+    case: dict[str, Any] = {**SUITE[0], "packets": [{"dst_port": 80}]}
+    (case["packets"][0] if key == "expected_verdict" else case)[key] = [["x"]]
+    with pytest.raises(runner_module.SuiteConfigError, match=f"{key} must be text"):
+        runner_module.build_case(case, 0)

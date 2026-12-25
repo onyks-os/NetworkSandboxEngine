@@ -160,7 +160,9 @@ def test_a_stimulus_trace_id_reused_by_another_packet_is_an_oracle_problem() -> 
     [problem] = attribution.reuse_problems()
     assert "a1" in problem
     assert "reused" in problem
-    assert attribution.reuse_problems(ignore={"a1"}) == []  # a canary's trace
+    # Under a canary's trace id the stimulus's verdict is dropped with the canary's.
+    assert "another packet" in attribution.reuse_problems(ignore={"a1"})[0]
+    assert attribution.reuse_problems(ignore={"b2"}) == attribution.reuse_problems()
 
 
 def test_one_packet_through_several_chains_is_not_a_reuse() -> None:
@@ -181,3 +183,19 @@ def test_a_reused_background_trace_id_is_not_a_problem() -> None:
         attribution.observe(hook("b1", body))
     assert attribution.reused == {"b1"}
     assert attribution.reuse_problems() == []  # its verdicts are never counted
+
+
+def test_a_stimulus_given_the_id_of_a_background_packet_is_reported() -> None:
+    attribution = TraceAttribution([PacketSpec(protocol="udp", dst_port=53)])
+    background = "ip6 saddr fe80::1 ip6 daddr ff02::2 icmpv6 type nd-router-solicit"
+    stimulus = "ip saddr 10.0.0.1 ip daddr 10.0.0.2 udp sport 12345 udp dport 53"
+    for body in (background, background):
+        event = _parse_line(f'trace id a1 inet nse_trace pre packet: iif "veth0" {body}')
+        assert event is not None
+        attribution.observe(event)
+    assert attribution.reuse_problems() == []
+    event = _parse_line(f'trace id a1 inet nse_trace pre packet: iif "veth0" {stimulus}')
+    assert event is not None
+    attribution.observe(event)
+    [problem] = attribution.reuse_problems()
+    assert "left out with that packet's" in problem

@@ -33,12 +33,17 @@ from typing import Any, Literal
 
 from nse.formats.ip import PacketClass, PacketKind, classify
 from nse.models.capture_report import Beacon, CaptureReport
+from nse.models.clock import MappedTime
 from nse.ordering import _capture_doubts, _frames
 
 __all__ = ["Allowance", "Exposure", "exposure"]
 
 ExposureStatus = Literal["pass", "fail", "inconclusive"]
-_Window = tuple[Beacon | str, Beacon | str] | tuple[float, float]
+_Window = tuple[Beacon | str, Beacon | str] | tuple[float, float] | tuple[MappedTime, MappedTime]
+
+_SOURCE_ROUTES = frozenset({131, 137})  # IPv4 loose and strict source routing
+#: MSS, window scale, SACK permitted, SACK, timestamps: what every kernel sends.
+_USUAL_TCP_OPTIONS = frozenset({2, 3, 4, 5, 8})
 
 
 @dataclass(frozen=True)
@@ -57,7 +62,9 @@ class Allowance:
     * *dns_name*: a DNS query asking for this name and nothing else (case and a
       trailing dot ignored): the UDP or TCP payload of the frame itself, one
       question, no answer or authority records, and at most an EDNS record;
-    * *window*: read between two beacons (or their tokens), or with a capture
+    * *window*: two :class:`~nse.models.clock.MappedTime` (a frame within the
+      uncertainty of a bound is uncertain), read between two beacons (or their
+      tokens), or with a capture
       ``time`` within two capture-clock times (a
       :class:`~nse.models.clock.ClockMap` maps a machine's clock onto it).
 
@@ -162,12 +169,13 @@ def exposure(
         for a, inside in zip(allowances, placed, strict=True)
         if inside is None
     ]
+    edges = [_edge(a, frames) for a in allowances]
     shapes = [(f, classify(f)) for f in frames]
     matches: dict[int, Allowance | str | None] = {}
     first_fragments: dict[tuple[Any, ...], Allowance | str | None] = {}
     for frame, shape in shapes:
         if not shape.unparsed and shape.fragment != "non_first":
-            matches[id(frame)] = _match(frame, shape, allowances, placed)
+            matches[id(frame)] = _match(frame, shape, allowances, placed, edges)
             if shape.fragment == "first":
                 first_fragments[_datagram(shape)] = matches[id(frame)]
     escaped: list[Any] = []
@@ -184,10 +192,10 @@ def exposure(
         elif _datagram(shape) in first_fragments:
             match = first_fragments[_datagram(shape)]
             if isinstance(match, Allowance):  # the later fragment must be in its window too
-                inside = placed[next(i for i, a in enumerate(allowances) if a is match)]
-                match = "uncertain" if inside is None else match if id(frame) in inside else None
+                at = next(i for i, a in enumerate(allowances) if a is match)
+                match = _in_window(frame, match, placed[at], edges[at])
         else:
-            match = _match(frame, shape, allowances, placed)
+            match = _match(frame, shape, allowances, placed, edges)
         if isinstance(match, Allowance):
             allowed.append((frame, match))
         elif match == "uncertain":
@@ -198,8 +206,7 @@ def exposure(
     used = {id(a) for _, a in allowed}
     unused = [a for a in allowances if id(a) not in used]
     reasons += _capture_doubts(report)
-    if unreadable:
-        reasons.append(f"{unreadable} frame(s) could not be read")
+    reasons += _uncertainty(unreadable, len(uncertain) - unreadable)
 
     if escaped:
         reasons.insert(0, f"{len(escaped)} frame(s) escaped: no allowance matches them")
@@ -221,6 +228,18 @@ def exposure(
     )
 
 
+def _uncertainty(unreadable: int, undecided: int) -> list[str]:
+    reasons = []
+    if unreadable:
+        reasons.append(f"{unreadable} frame(s) could not be read")
+    if undecided:
+        reasons.append(
+            f"{undecided} frame(s) meet an allowance as far as can be told: they are near the "
+            "bounds of its window, which cannot be placed exactly, or were cut"
+        )
+    return reasons
+
+
 def _datagram(shape: PacketClass) -> tuple[Any, ...]:
     return (shape.family, shape.source, shape.destination, shape.protocol, shape.fragment_id)
 
@@ -233,12 +252,33 @@ def _place(
     if window is None:
         return every
     start, end = window
+    if isinstance(start, MappedTime) and isinstance(end, MappedTime):
+        first, last = start.time + start.uncertainty, end.time - end.uncertainty
+        return {id(f) for f in frames if first <= float(f.time) <= last}
     if isinstance(start, (int, float)) and isinstance(end, (int, float)):
         return {id(f) for f in frames if start <= float(f.time) <= end}
-    if isinstance(start, (int, float)) or isinstance(end, (int, float)):
+    if isinstance(start, (int, float, MappedTime)) or isinstance(end, (int, float, MappedTime)):
         raise ValueError(f"allowance {allowance.reason!r}: a window is two times or two beacons")
     inside = report.between(frames, start, end)
     return None if inside is None else {id(f) for f in inside}
+
+
+def _edge(allowance: Allowance, frames: list[Any]) -> set[int]:
+    """The ids of *frames* a mapped window's uncertainty leaves neither inside nor outside."""
+    bounds = [b for b in allowance.window or () if isinstance(b, MappedTime)]
+    return {
+        id(f)
+        for f in frames
+        if any(abs(float(f.time) - bound.time) < bound.uncertainty for bound in bounds)
+    }
+
+
+def _in_window(
+    frame: Any, allowance: Allowance, inside: set[int] | None, edge: set[int]
+) -> Allowance | str | None:
+    if inside is None or id(frame) in edge:
+        return "uncertain"
+    return allowance if id(frame) in inside else None
 
 
 def _match(
@@ -246,21 +286,28 @@ def _match(
     shape: PacketClass,
     allowances: Sequence[Allowance],
     placed: list[set[int] | None],
+    edges: list[set[int]],
 ) -> Allowance | str | None:
     """The first allowance that takes *frame*; ``"uncertain"`` when only an unplaced one could."""
     could = False
-    for allowance, inside in zip(allowances, placed, strict=True):
+    for allowance, inside, edge in zip(allowances, placed, edges, strict=True):
         if not _meets(frame, shape, allowance):
             continue
-        if inside is None:
-            could = True
-        elif id(frame) in inside:
+        match = _in_window(frame, allowance, inside, edge)
+        if match == "uncertain" or (match and allowance.dns_name is not None and shape.cut):
+            could = True  # its window, or the part of the query that was not captured
+        elif match:
             return allowance
     return "uncertain" if could else None
 
 
 def _meets(frame: Any, shape: PacketClass, allowance: Allowance) -> bool:
-    """Whether *frame* meets every field of *allowance* but its window."""
+    """Whether *frame* meets every field of *allowance* but its window.
+
+    A source route names further destinations, so no allowance takes one.
+    """
+    if _SOURCE_ROUTES.intersection(shape.ip_options) or "routing" in shape.extension_headers:
+        return False
     if allowance.protocol is not None and shape.kind != allowance.protocol:
         return False
     if allowance.port is not None and shape.destination_port != allowance.port:
@@ -274,8 +321,8 @@ def _meets(frame: Any, shape: PacketClass, allowance: Allowance) -> bool:
         (shape.destination, shape.destination_port) not in allowance.endpoints
     ):
         return False
-    if allowance.dns_name is None:
-        return True
+    if allowance.dns_name is None or (shape.cut and shape.kind in ("udp", "tcp")):
+        return True  # a query cut by the snap length is judged uncertain by the caller
     labels = _dns_query(shape)
     return labels is not None and labels == allowance.dns_name.rstrip(".").lower().split(".")
 
@@ -285,8 +332,13 @@ def _dns_query(shape: PacketClass) -> list[str] | None:
 
     Read from the wire, not from Scapy's dotted rendering, so a label that holds
     a dot is not taken for two. ``None`` for anything else: another transport, a
-    tunnel, more than one question, records that could carry data, trailing bytes.
+    tunnel, more than one question, records, options or headers that could carry
+    data, trailing bytes.
     """
+    if shape.trailing or shape.ip_options or shape.extension_headers:
+        return None
+    if set(shape.tcp_options) - _USUAL_TCP_OPTIONS:
+        return None
     if shape.kind not in ("udp", "tcp") or shape.fragment is not None or shape.carried is None:
         return None
     message = shape.carried
@@ -295,6 +347,19 @@ def _dns_query(shape: PacketClass) -> list[str] | None:
             return None
         message = message[2:]
     return _parse_query(message)
+
+
+def _plain_edns(options: bytes) -> bool:
+    """Only the options resolvers send by themselves: a cookie (RFC 7873), zero padding."""
+    while options:
+        code, size = int.from_bytes(options[:2], "big"), int.from_bytes(options[2:4], "big")
+        value = options[4 : 4 + size]
+        cookie = code == 10 and (size == 8 or 16 <= size <= 40)
+        padding = code == 12 and not value.strip(b"\x00")
+        if len(value) != size or not (cookie or padding):
+            return False
+        options = options[4 + size :]
+    return True
 
 
 def _parse_query(message: bytes) -> list[str] | None:
@@ -322,5 +387,8 @@ def _parse_query(message: bytes) -> list[str] | None:
     if ar:  # only an EDNS OPT record, owned by the root
         if at + 11 > len(message) or message[at] != 0 or message[at + 1 : at + 3] != b"\x00\x29":
             return None
-        at += 11 + int.from_bytes(message[at + 9 : at + 11], "big")
+        size = int.from_bytes(message[at + 9 : at + 11], "big")
+        if not _plain_edns(message[at + 11 : at + 11 + size]):
+            return None
+        at += 11 + size
     return labels if labels and at == len(message) else None

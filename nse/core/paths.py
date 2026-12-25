@@ -90,9 +90,10 @@ def _is_safely_owned(path: Path) -> bool:
     A binary that is group- or world-writable can be swapped by whoever holds
     that access, which defeats the point of resolving it from a fixed directory
     in the first place. The same applies to the directory holding it: write
-    access there is enough to replace the file by rename.
+    access there is enough to replace the file by rename. For a symbolic link,
+    the directory that counts as well is the one its target is in.
     """
-    for target in (path, path.parent):
+    for target in (path, path.parent, path.resolve().parent):
         try:
             info = target.stat()
         except OSError:

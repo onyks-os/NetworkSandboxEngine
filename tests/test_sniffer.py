@@ -1125,12 +1125,17 @@ async def test_marked_window_is_complete_and_beacons_stay_out_of_the_packets(
     assert first.netns is None
 
 
-async def test_a_beacon_of_another_capture_is_counted_not_kept(backend: Backend) -> None:
+async def test_a_beacon_of_another_capture_is_counted_not_kept(
+    backend: Backend, monkeypatch: pytest.MonkeyPatch
+) -> None:
     asserter = PCAPAsserter("veth0")
     await asserter.start()
     with patch.object(sniffer._beacons, "send", _fake_sender(backend)):
         await asserter.mark("start")
     backend.socket.send(_beacon_frame("other", "0" * 32))
+    with pytest.raises(sniffer.CaptureError, match="1 beacon frame"):  # nobody here sent it
+        await asserter.stop()
+    monkeypatch.setattr(sniffer._beacons, "sent_here", ["0" * 32])  # another capture here did
     await asserter.stop()
     report = await asserter.stop_report()
     assert [s.label for s in report.beacons_seen] == ["start"]
@@ -1209,7 +1214,7 @@ async def test_beacon_frames_are_written_to_the_file(backend: Backend, tmp_path:
     await asserter.start()
     frame = _beacon_frame("w", "ab" * 16)
     backend.socket.send(frame)
-    await asserter.stop()
+    await asserter.stop_report()
     assert _pcap_payloads(out) == [frame]
     assert (await asserter.stop_report()).beacons_seen[0].label == "w"
 
@@ -1287,8 +1292,8 @@ async def test_a_clocked_beacon_and_its_follow_up_are_one_sighting(backend: Back
     backend.socket.send(
         beacon_format.clocked_frame("", token, boot, 1_000_001_000, 2_000_001_000, follow_up=True)
     )
-    packets = await asserter.stop()
     report = await asserter.stop_report()
+    packets = asserter._stored()
     assert [bytes(p) for p in packets] == [b"payload"]  # the follow-up is not a packet either
     (sighting,) = report.beacons_seen
     assert sighting.label == "vm"
@@ -1374,3 +1379,37 @@ async def test_stop_frames_refuses_what_stop_refuses(backend: Backend) -> None:
     await asserter.start()
     with pytest.raises(CaptureError, match="cannot show it saw the whole window"):
         await asserter.stop_frames()
+
+
+def test_a_capture_file_is_private_whatever_the_umask(tmp_path: Path) -> None:
+    before = os.umask(0)
+    try:
+        sniffer._PcapFile(str(tmp_path / "x.pcap"), 1)._file.close()
+    finally:
+        os.umask(before)
+    assert (tmp_path / "x.pcap").stat().st_mode & 0o777 == 0o600
+
+
+def test_libpcap_is_looked_up_with_the_trusted_directories_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import builtins
+
+    seen: list[str] = []
+    real = builtins.__import__
+
+    def load(name: str, *args: Any, **kw: Any) -> Any:
+        if name == "scapy.libs.winpcapy":
+            seen.append(os.environ["PATH"])
+            raise OSError("Cannot find libpcap.so library")
+        return real(name, *args, **kw)
+
+    monkeypatch.setenv("PATH", "/evil")
+    monkeypatch.setattr(builtins, "__import__", load)
+    sniffer._load_libpcap.cache_clear()
+    with pytest.raises(ImportError, match="libpcap is not available") as raised:
+        sniffer._load_libpcap()
+    monkeypatch.undo()
+    assert sniffer._classify(raised.value) == "backend_unavailable"
+    assert len(seen) == 1
+    assert "/evil" not in seen[0]

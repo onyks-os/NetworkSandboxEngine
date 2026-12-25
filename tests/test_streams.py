@@ -911,3 +911,125 @@ def test_an_attempt_with_another_probe_id_is_refused() -> None:
     assert [a.seq for a in good.attempts] == [1]
     assert forged.attempts == ()
     assert any("is not attempt 1's" in p for p in forged.problems)
+
+
+# --------------------------------------------------------------------------- what the log leaves out
+
+
+def _tcp(seq: int, started: float, port: int | None, **kw: Any) -> StreamAttempt:
+    stimulus = kw.pop("stimulus", None) or stimuli.tcp_connect(DEST, PORT)
+    return _attempt(seq, started, "no_reply", "connect", stimulus, port)
+
+
+def _syn(port: int) -> Any:
+    return IP(src="10.9.9.1", dst=DEST) / TCP(sport=port, dport=PORT, flags="S")
+
+
+@pytest.mark.parametrize("missing_from", ["start", "end"])
+def test_attempts_that_could_not_run_at_an_edge_are_a_gap(missing_from: str) -> None:
+    ran = _even(5)
+    idle = [_attempt(s, 100.0 + 0.1 * s, "could_not_run", "socket") for s in range(6, 12)]
+    if missing_from == "start":
+        idle = [_attempt(s, 100.0 + 0.1 * s, "could_not_run", "socket") for s in range(1, 7)]
+        ran = [_attempt(s, 100.0 + 0.1 * s) for s in range(7, 12)]
+    log = _log(*sorted([*ran, *idle], key=lambda a: a.seq))
+    joined = correlate(log, [_packet(a.seq) for a in ran], capture=_capture())
+    assert not joined.conclusive
+    [gap] = joined.gaps
+    assert (gap.after_seq is None) == (missing_from == "start")
+    assert (gap.before_seq is None) == (missing_from == "end")
+    assert correlate(_log(*_even(5)), [], capture=_capture()).conclusive
+
+
+def test_a_tcp_attempt_without_a_source_port_is_unknown_on_the_wire() -> None:
+    log = _log(_tcp(1, 100.0, 41000), _tcp(2, 100.1, None))
+    joined = correlate(log, [], capture=_capture())
+    assert [f.on_wire for f in joined.fates] == [False, UNKNOWN]
+    assert not joined.conclusive
+    assert "report no source port" in " ".join(joined.problems)
+
+
+@pytest.mark.parametrize("kind", ["tcp_connect", "tcp_round_trip"])
+def test_a_cut_tcp_stream_answers_for_the_syns_it_does_not_name(kind: str) -> None:
+    stimulus = getattr(stimuli, kind)(DEST, PORT)
+    attempts = [_tcp(s, 100.0 + 0.1 * s, 41000 + s, stimulus=stimulus) for s in (1, 2, 3)]
+    cut = _log(*attempts).model_copy(update={"cut": "the machine is gone", "ended": None})
+    assert correlate(cut, [_syn(41001)], capture=_capture()).conclusive
+    later = correlate(cut, [_syn(41001), _syn(41004)], capture=_capture())
+    assert not later.conclusive
+    assert "1 SYN(s) in the capture match no logged attempt" in " ".join(later.problems)
+    excused = cut.model_copy(update={"attempts": (attempts[0], attempts[2])})
+    assert "not in the stream's log" in " ".join(
+        correlate(excused, [], capture=_capture()).problems
+    )
+
+
+def test_a_connection_that_matches_no_attempt_leaves_receipts_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nse import streams
+
+    def connection(port: int, at: float) -> Receipt:
+        return _receipt(1, None, port).model_copy(
+            update={"transport": "tcp", "kind": "connection", "monotonic": at}
+        )
+
+    log = _log(_tcp(1, 100.0, 41000), _tcp(2, 100.1, 41001))
+    stray = ReceiptLog(receipts=(connection(61000, 100.05),), complete=True)
+    joined = correlate(log, [], stray, capture=_capture())
+    assert [f.received for f in joined.fates] == [UNKNOWN, UNKNOWN]
+    assert "match no attempt" in " ".join(joined.problems)
+    # On this host the clocks compare: a connection of long before is another test's.
+    monkeypatch.setattr(streams, "_own_boot_id", lambda: "here")
+    local = log.model_copy(update={"boot_id": "here"})
+    before = ReceiptLog(receipts=(connection(61000, 50.0),), complete=True)
+    assert [f.received for f in correlate(local, [], before, capture=_capture()).fates] == [
+        False,
+        False,
+    ]
+    after = ReceiptLog(receipts=(connection(61000, 150.0),), complete=True)
+    assert correlate(local, [], after, capture=_capture()).conclusive
+
+
+def test_blank_lines_do_not_raise_what_a_log_may_claim() -> None:
+    from nse.models.stream import _MAX_LOST
+
+    claimed = _MAX_LOST + 1000
+    log = _running(b"")._parse(
+        START + _line(claimed) + b"\n" * 100_000, final=True, result=_result()
+    )
+    assert log.attempts == ()
+    assert "beyond what this log" in " ".join(log.problems)
+
+
+def test_attempts_sharing_a_source_port_make_the_log_incomplete() -> None:
+    def line(seq: int, port: int) -> bytes:
+        return _line(seq, source=["10.9.9.1", port])
+
+    end = b'{"event": "end", "attempts": 2, "reason": "count"}\n'
+    stream = StimulusStream(stimuli.tcp_connect(DEST, PORT), period=0.1)
+    for ports, complete in (((41000, 41001), True), ((41000, 41000), False)):
+        output = START + line(1, ports[0]) + line(2, ports[1]) + end
+        log = StreamLog.parse(output, PREFIX, final=True, stream=stream)
+        assert log.complete is complete, log.problems
+
+
+@pytest.mark.asyncio
+async def test_a_stream_somebody_else_stopped_is_incomplete(local_sandbox: Any) -> None:
+    import os
+    import signal
+
+    with _udp_sink() as sink:
+        stream = StimulusStream(stimuli.udp("127.0.0.1", sink.getsockname()[1]), period=0.01)
+        for finish in ("stop", "wait"):
+            running = await stream.start(local_sandbox)
+            await asyncio.sleep(0.1)
+            os.kill(running.process.pid, signal.SIGTERM)
+            for _ in range(200):
+                if running.log().ended is not None:
+                    break
+                await asyncio.sleep(0.01)
+            log = await getattr(running, finish)()
+            assert log.ended == "stopped"
+            assert not log.complete
+            assert "another process signalled it" in " ".join(log.problems)

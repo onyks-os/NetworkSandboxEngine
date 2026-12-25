@@ -26,7 +26,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      issues: write
+    outputs:
+      nse: ${{ steps.tested.outputs.nse }}
+      ttp: ${{ steps.tested.outputs.ttp }}
     steps:
     - name: Checkout NSE
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,7 +64,10 @@ jobs:
         python -m pip install --force-reinstall ./nse
 
     - name: Record what is under test
+      id: tested
       run: |
+        echo "nse=$(git -C nse rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+        echo "ttp=$(git -C ttp rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
         echo "NSE $(git -C nse rev-parse HEAD), TTP $(git -C ttp rev-parse HEAD)"
         uname -r; nft --version
         python - <<'EOF'
@@ -80,15 +85,26 @@ jobs:
         sudo -E env "PATH=$PATH" TTP_REQUIRE_NSE=1 \
           python -m pytest tests/test_nse_rules.py -m nse -v
 
+  # A job of its own: the one above runs another repository's code, as root, and
+  # must not hold a token that can write.
+  report:
+    name: Open or refresh the canary issue
+    needs: zero-leak
+    if: failure() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
     - name: Open or refresh the canary issue
-      if: failure() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
       env:
         GH_TOKEN: ${{ github.token }}
+        NSE_COMMIT: ${{ needs.zero-leak.outputs.nse || 'unknown' }}
+        TTP_COMMIT: ${{ needs.zero-leak.outputs.ttp || 'unknown' }}
         GH_REPO: ${{ github.repository }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         title="TTP canary failed on main"
-        body="TTP's zero-leak suite failed against NSE $(git -C nse rev-parse --short HEAD) (TTP $(git -C ttp rev-parse --short HEAD)): $RUN_URL"
+        body="TTP's zero-leak suite failed against NSE $NSE_COMMIT (TTP $TTP_COMMIT): $RUN_URL"
         number=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
         if [ -n "$number" ]; then
           gh issue comment "$number" --body "$body"

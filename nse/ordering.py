@@ -28,6 +28,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from nse.formats.ip import classify
 from nse.models.capture_report import Beacon, CaptureReport, partial_sample
 from nse.models.clock import ClockMap, EventMark, MappedTime
 from nse.models.stream import StreamLog
@@ -191,7 +192,12 @@ def _frames(
         else:
             frames = inside
     if keep is not None:
-        frames = [f for f in frames if keep(f)]
+        refused = [f for f in frames if not keep(f)]
+        unreadable = sum(1 for f in refused if classify(f).unparsed)
+        if unreadable:
+            reasons.append(f"keep refused {unreadable} frame(s) that could not be read")
+        gone = {id(f) for f in refused}
+        frames = [f for f in frames if id(f) not in gone]
     return frames, reasons
 
 

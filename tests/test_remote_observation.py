@@ -819,3 +819,13 @@ def test_a_packet_captured_before_the_beacon_preceding_an_attempt_is_not_it() ->
     assert [f.status for f in joined.fates] == ["on_wire"] * 4
     # Without a clock map nothing bounds the time: the stale packets match.
     assert correlate(log, stale, capture=capture).counts() == {"on_wire": 4}
+
+
+def test_a_boot_id_read_from_a_file_is_the_same_boot() -> None:
+    log = _cut(_run(end=False), boot_id_after=BOOT.upper() + "\n")
+    assert not log.complete
+    assert log.cut is None
+    assert "still on boot" in " ".join(log.problems)
+    assert _cut(_run(end=False), boot_id_after=OTHER_BOOT + "\n").cut is not None
+    with pytest.raises(ValueError):
+        _cut(_run(end=False), boot_id_after="")

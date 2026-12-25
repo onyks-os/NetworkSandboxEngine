@@ -94,11 +94,16 @@ class RuleEngine:
     def validate(self, rules: str) -> None:
         """
         Dry-run validation using ``nft --check``.
+
+        It runs in a network namespace of its own, empty and gone afterwards:
+        even a check acts on the ruleset it runs against (``reset`` does). A
+        rule naming an interface by ``iif`` or a device needs it to exist, as
+        when it is loaded.
         """
-        _refuse_include(rules)
+        _refuse_unsafe(rules)
         with _temp_rules_file(rules) as path:
             result = subprocess.run(
-                [resolve("nft"), "--check", "-f", path],
+                [resolve("unshare"), "--net", "--", resolve("nft"), "--check", "-f", path],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -129,7 +134,7 @@ class RuleEngine:
             + _TRACE_INIT_RULESET
             + (_TRACE_OUTPUT_RULESET if self.trace_output else "")
         )
-        _refuse_include(rules)
+        _refuse_unsafe(rules)
         full_ruleset = f"{trace}\n{rules}"
 
         with _temp_rules_file(full_ruleset) as path:
@@ -174,8 +179,15 @@ _OPAQUE_RE = re.compile(r'"[^"]*"|#[^\n]*|\\\n')
 _INCLUDE_RE = re.compile(r"(?<![A-Za-z_./-])include(?![\w./-])")
 
 
-def _refuse_include(rules: str) -> None:
-    """``include`` makes nft read a host file as root, and echo it in its errors."""
+def _refuse_unsafe(rules: str) -> None:
+    """Refuse ``include`` and quoted text over more than one line.
+
+    ``include`` makes nft read a host file as root, and echo it in its errors.
+    A line break in a comment is printed in the trace as it is, where it would
+    cut a rule's line before its verdict.
+    """
+    if any(m[0][0] == '"' and "\n" in m[0] for m in _OPAQUE_RE.finditer(rules)):
+        raise RuleValidationError([{"message": "quoted text may not hold a line break"}])
     statements = _OPAQUE_RE.sub(lambda m: '""' if m[0][0] == '"' else " ", rules)
     if _INCLUDE_RE.search(statements):
         raise RuleValidationError(

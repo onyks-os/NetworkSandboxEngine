@@ -416,6 +416,8 @@ class CaptureReport(BaseModel):
         does not say none were missed, which is :attr:`window_complete`'s job.
         ``ValueError`` for a packet without ``nse_index``.
         """
+        if partial_sample(self) is not None:
+            return None
         bounds = []
         for beacon in (start, end):
             token = beacon if isinstance(beacon, str) else beacon.token
@@ -489,7 +491,8 @@ class CaptureReport(BaseModel):
         ``False`` if the instrument was unhealthy, a limit truncated the window or
         the record, the file is incomplete, the kernel dropped packets, packets
         remained unread, an expected beacon was not seen, or the snaplen is below
-        the bytes the caller required; ``None`` when neither drop counters nor
+        the bytes the caller required; ``None`` when frames were cut and the caller
+        did not say how many bytes it needs (``required_bytes``), or when neither drop counters nor
         beacons are there to show completeness either way. In
         file mode the in-memory sample is not the record, so its limits do not
         count here.
@@ -517,6 +520,8 @@ class CaptureReport(BaseModel):
             return False
         if self.terminal is not None and self.terminal.problems:
             return None
+        if self.packets_truncated and self.required_bytes is None:
+            return None  # what the cut bytes held, and whether it matters, nobody said
         if self.kernel_packets is None or self.kernel_drops is None or self.source != "live":
             return True if self.beacons_expected else None  # completeness_basis "beacons"
         if self.kernel_drops:
@@ -548,23 +553,25 @@ def expected_sightings(
     """The *sightings* of *expected* beacons, and how many others there were.
 
     With nothing expected every sighting is kept, and every one is unexpected.
+    So is an expected beacon seen again, or seen with another label.
     """
-    tokens = {beacon.token for beacon in expected}
-    if not tokens:
+    labels = {beacon.token: beacon.label for beacon in expected}
+    if not labels:
         return list(sightings), len(sightings)
-    kept = [sighting for sighting in sightings if sighting.token in tokens]
-    return kept, len(sightings) - len(kept)
+    kept = [sighting for sighting in sightings if sighting.token in labels]
+    as_sent = {s.token for s in kept if s.label == labels[s.token]}
+    return kept, len(sightings) - len(as_sent)
 
 
 def record_sighting(
     sightings: list[BeaconSighting], frame: BeaconFrame, seen_at: float, index: int
-) -> bool:
+) -> Literal["recorded", "stray", "over"]:
     """Add the beacon *frame* to *sightings*, or complete the clock of the beacon it follows.
 
     A follow-up only fills the ``*_after`` clocks of the latest sighting with
-    its token among the last few, and only once and from the same boot; any
-    other follow-up is ignored, so the sending time of that beacon stays
-    unbracketed. False when *sightings* already holds :data:`MAX_SIGHTINGS`.
+    its token among the last few, and only once and from the same boot. Any
+    other is ``"stray"``: it says nothing of a beacon, and nobody judged its
+    bytes. ``"over"`` when *sightings* already holds :data:`MAX_SIGHTINGS`.
     """
     if frame.follow_up:
         for at in range(len(sightings) - 1, max(-1, len(sightings) - 1 - _FOLLOW_UP_REACH), -1):
@@ -576,10 +583,11 @@ def record_sighting(
                 sightings[at] = sightings[at].model_copy(
                     update={"clock": clock.model_copy(update=after)}
                 )
-            return True
-        return True
+                return "recorded"
+            break
+        return "stray"
     if len(sightings) >= MAX_SIGHTINGS:
-        return False
+        return "over"
     clock = None
     if frame.boot_id is not None and frame.monotonic is not None and frame.boottime is not None:
         clock = SenderClock(
@@ -597,4 +605,4 @@ def record_sighting(
             mac=frame.mac,
         )
     )
-    return True
+    return "recorded"

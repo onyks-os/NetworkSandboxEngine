@@ -388,3 +388,18 @@ def test_the_binaries_nse_actually_needs_are_resolvable() -> None:
     """A host that puts one of these elsewhere would make NSE fail at runtime."""
     for binary in ("ip", "nft"):
         assert resolve(binary).startswith("/")
+
+
+def test_the_directory_of_a_links_target_counts(tmp_path: Path) -> None:
+    trusted, elsewhere = tmp_path / "bin", tmp_path / "elsewhere"
+    trusted.mkdir(mode=0o755)
+    elsewhere.mkdir(mode=0o755)
+    _plant(elsewhere, "nft").chmod(0o755)
+    (trusted / "nft").symlink_to(elsewhere / "nft")
+    with patch("nse.core.paths.TRUSTED_DIRS", (str(trusted),)):
+        if os.getuid() == 0:
+            assert resolve("nft") == str(trusted / "nft")
+            clear_cache()
+        elsewhere.chmod(0o777)
+        with pytest.raises(UnsafeBinaryError):
+            resolve("nft")

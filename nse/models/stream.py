@@ -18,8 +18,9 @@ from __future__ import annotations
 import contextlib
 import itertools
 import json
-from collections.abc import Iterable
-from typing import Any, Literal, Protocol, get_args
+import uuid
+from collections.abc import Callable, Iterable
+from typing import Any, Literal, Protocol, TypeVar, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -49,6 +50,7 @@ TimeBase = Literal["monotonic", "capture"]
 #: A suspend shorter than this (seconds) is clock noise between two readings.
 _SUSPEND_NOISE = 1e-3
 _MAX_LOST = 10_000  # attempt lines a log may lose; a seq further on is not believed
+_STREAM_PORTS = 65536 - 1024  # what a stream takes its source ports from, one by one
 
 
 class _Stimulus(Protocol):
@@ -161,12 +163,15 @@ class StreamLog(BaseModel):
         next logged attempt started within one attempt's longest duration of
         the last one. A last line cut off by the machine is tolerated too. A
         boot ID that did not change, or a log without one, leaves the log
-        incomplete, with the reason in :attr:`problems`.
+        incomplete, with the reason in :attr:`problems`. ``ValueError`` if
+        *boot_id_after* is not a boot ID (white space around it is ignored).
         """
         if boot_id_after is not None and machine_gone:
             raise ValueError("pass boot_id_after or machine_gone, not both")
         if (boot_id_after is not None or machine_gone) and not final:
             raise ValueError("a machine's end is judged on the final log: pass final=True")
+        if boot_id_after is not None:
+            boot_id_after = str(uuid.UUID(boot_id_after.strip()))
         return parse_log(
             output,
             stream_id,
@@ -205,9 +210,8 @@ def parse_log(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         # Unfinished: only a problem once nothing more will come, unless the
         # machine went down while the line was written (judged below).
         unfinished = bool(lines.pop().strip()) and final
+    lines = [line for line in lines if line.strip()]  # their number bounds what they claim
     for line in lines:
-        if not line.strip():
-            continue
         try:
             event = json.loads(line)
             kind = event["event"]
@@ -324,7 +328,7 @@ def _machine_end(
             "the log has no boot_id: a reboot of its machine cannot be told from a killed stream"
         )
         return None
-    if boot_id_after == boot:
+    if boot_id_after == str(boot).strip().lower():
         problems.append(
             f"the stream's machine is still on boot {str(boot)[:8]}: it did not end the stream"
         )
@@ -384,6 +388,13 @@ def _order_problems(lines: list[str], attempts: dict[int, StreamAttempt]) -> lis
     starts = [attempts[seq].started_monotonic for seq in sorted(attempts)]
     if any(later < earlier for earlier, later in itertools.pairwise(starts)):
         problems.append("attempt sequence numbers do not follow their start times")
+    ports = [
+        attempt.result.source.port
+        for attempt in attempts.values()
+        if attempt.result.transport == "tcp" and attempt.result.source is not None
+    ]
+    if len(ports) <= _STREAM_PORTS and len(set(ports)) < len(ports):
+        problems.append("attempts share a source port, which the stream gives to one only")
     return problems
 
 
@@ -683,19 +694,38 @@ def gaps_between(times: list[tuple[int, float, float | None]], limit: float) -> 
     return gaps
 
 
-def covered_times(fates: Iterable[Fate]) -> list[tuple[int, float, float | None]]:
-    """``(seq, monotonic, boottime)`` of the attempts that cover time, in time order."""
+_T = TypeVar("_T")
+
+
+def edge_gaps(
+    every: list[_T], covering: list[_T], between: Callable[[list[_T]], list[Gap]]
+) -> list[Gap]:
+    """The gaps before the first and after the last *covering* attempt, out of *every* one logged."""
+    if not covering:
+        return []
+    before = between([every[0], covering[0]]) if every[0] != covering[0] else []
+    after = between([covering[-1], every[-1]]) if every[-1] != covering[-1] else []
+    return [g.model_copy(update={"after_seq": None}) for g in before] + [
+        g.model_copy(update={"before_seq": None}) for g in after
+    ]
+
+
+def covered_times(
+    fates: Iterable[Fate], *, every: bool = False
+) -> list[tuple[int, float, float | None]]:
+    """``(seq, monotonic, boottime)`` of the attempts that cover time (of all, with
+    *every*), in time order."""
     return sorted(
         (
             (fate.seq, fate.attempt.started_monotonic, fate.attempt.started_boottime)
             for fate in fates
-            if fate.attempt and fate.covers
+            if fate.attempt and (every or fate.covers)
         ),
         key=lambda triple: triple[1],
     )
 
 
-def capture_spans(fates: Iterable[Fate]) -> list[tuple[int, float, float]]:
+def capture_spans(fates: Iterable[Fate], *, every: bool = False) -> list[tuple[int, float, float]]:
     """``(seq, earliest, latest)`` on the capture clock of the placed attempts that
     cover time, in time order: each attempt's capture time widened by its uncertainty."""
     return sorted(
@@ -706,7 +736,7 @@ def capture_spans(fates: Iterable[Fate]) -> list[tuple[int, float, float]]:
                 fate.capture_time + fate.capture_uncertainty,
             )
             for fate in fates
-            if fate.covers
+            if (fate.covers or (every and fate.attempt is not None))
             and fate.capture_time is not None
             and fate.capture_uncertainty is not None
         ),

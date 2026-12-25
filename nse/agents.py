@@ -22,6 +22,7 @@ import os
 from pathlib import Path
 
 from nse import _agents
+from nse.models.artifacts import write_text_atomic
 
 __all__ = ["write_agents"]
 
@@ -44,6 +45,6 @@ def write_agents(directory: str | os.PathLike[str]) -> dict[str, Path]:
     written = {}
     for name, filename in _FILES.items():
         path = Path(directory) / filename
-        path.write_text(_agents.source(name), encoding="utf-8")
+        write_text_atomic(path, _agents.source(name))  # never through a link left there
         written[name] = path
     return written

@@ -65,7 +65,7 @@ class TestRun:
     request: TestRequest
     status: str = "pending"  # pending | running | done | error
     event_queue: asyncio.Queue[TraceEvent | None] = field(
-        default_factory=lambda: asyncio.Queue(maxsize=512)
+        default_factory=asyncio.Queue  # unbounded: nobody may be reading it
     )
 
 
@@ -406,13 +406,18 @@ class NetnsController:
                     f"subnet {network} is not a private range of at most /8 (IPv4) or /16 "
                     "(IPv6): its host route would take host traffic into the sandbox"
                 )
+            if network.version == 4 and network.is_link_local:
+                raise ValueError(
+                    f"subnet {network} is link-local: its host route would take the host's own "
+                    "link-local traffic, such as a cloud's metadata service, into the sandbox"
+                )
         for version in (4, 6):
             for route in self._resources.routes(version):
                 if not route.dst or route.dst == "default":
                     continue
                 destination = ip_network(route.dst, strict=False)
                 if destination.prefixlen == 0:
-                    continue
+                    continue  # it covers every subnet; the docs of `network` say what that means
                 for network in networks:
                     if network.version == destination.version and network.overlaps(destination):
                         raise OwnershipError(
@@ -456,15 +461,29 @@ class NetnsController:
                     [config_simple.peer_v4, config_simple.peer_v6],
                 )
 
+    def _still_ours(self, journal: Journal, entry: Resource) -> bool:
+        """Whether *entry* is a namespace this very controller made, by its inode.
+
+        Its marker is an alias inside the namespace, where a process with
+        CAP_NET_ADMIN can change it. Only recovery after a crash needs it.
+        """
+        return (
+            entry.kind == "namespace"
+            and entry.state == "created"
+            and entry.identity is not None
+            and journal.data.owner_id == self._registry.owner_id
+            and self._resources.identity(entry.name) == entry.identity
+        )
+
     def _remove_resource(self, journal: Journal, entry: Resource) -> bool:
         try:
             observation = self._resources.inspect(entry, journal.marker(entry))
-            if observation.status == "foreign":
+            if observation.status == "foreign" and not self._still_ours(journal, entry):
                 logger.warning(
                     "Preserving %s %s: ownership marker or identity differs", entry.kind, entry.name
                 )
                 return False
-            if observation.status == "owned":
+            if observation.status != "missing":
                 if entry.kind == "namespace":
                     if not self._delete_namespace(entry.name):
                         return False

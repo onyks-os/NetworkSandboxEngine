@@ -17,9 +17,11 @@ stimulus that asked for a reply can end ``no_reply``.
 
 from __future__ import annotations
 
+import ipaddress
+from collections.abc import Iterable
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from nse.models.fact import UNKNOWN, Fact
 from nse.models.process import EffectiveIdentity
@@ -55,6 +57,12 @@ class Endpoint(BaseModel):
 
     address: str
     port: int = Field(ge=0, le=65535)
+
+    @field_validator("address")
+    @classmethod
+    def _one_spelling(cls, value: str) -> str:
+        """As captured packets and the kernel spell it, so that equal addresses are equal text."""
+        return str(ipaddress.ip_address(value)) if value else value
 
     def __str__(self) -> str:
         return (
@@ -256,7 +264,10 @@ class ReceiptLog(BaseModel):
         ]
 
     def matching(self, result: StimulusResult) -> list[Receipt]:
-        """Receipts of *result*: its probe ID, or (with no ID in the data) its source."""
+        """Receipts of *result*: its probe ID, or (with no ID in the data) its source.
+
+        A result that does not know its own address (a wildcard) matches by ID only.
+        """
         seen = []
         for receipt in self.receipts:
             if receipt.probe_id is not None:
@@ -265,8 +276,32 @@ class ReceiptLog(BaseModel):
             elif (
                 result.source is not None
                 and receipt.transport == result.transport
-                and receipt.source.port == result.source.port
-                and (result.source.address in ("0.0.0.0", "::") or receipt.source == result.source)
+                and receipt.source == result.source
             ):
                 seen.append(receipt)
         return seen
+
+    def unclaimed(
+        self,
+        results: Iterable[StimulusResult],
+        *,
+        since: float | None = None,
+        until: float | None = None,
+    ) -> list[Receipt]:
+        """TCP connections that carry no probe ID and match none of *results*.
+
+        A source NAT gives a probe's connection an address the probe does not
+        know: while one of these is in the log, a TCP probe without a receipt
+        is not shown to have failed to arrive. *since* and *until* bound them
+        on the receiver's ``CLOCK_MONOTONIC``.
+        """
+        sources = {result.source for result in results if result.transport == "tcp"}
+        return [
+            r
+            for r in self.receipts
+            if r.kind == "connection"
+            and r.probe_id is None
+            and r.source not in sources
+            and (since is None or r.monotonic >= since)
+            and (until is None or r.monotonic <= until)
+        ]

@@ -427,8 +427,8 @@ def test_beacon_sightings_are_bounded() -> None:
     assert frame is not None
     sightings: list[Any] = []
     for index in range(MAX_SIGHTINGS):
-        assert record_sighting(sightings, frame, 1.0, index)
-    assert not record_sighting(sightings, frame, 1.0, MAX_SIGHTINGS)
+        assert record_sighting(sightings, frame, 1.0, index) == "recorded"
+    assert record_sighting(sightings, frame, 1.0, MAX_SIGHTINGS) == "over"
     assert len(sightings) == MAX_SIGHTINGS
 
 
@@ -452,3 +452,149 @@ def test_frames_never_dissected_are_judged_as_their_packets(tmp_path: Path) -> N
     assert [(bytes(f), a) for f, a in by_frame.allowed] == [
         (bytes(p), a) for p, a in by_packet.allowed
     ]
+
+
+# --------------------------------------------------------------------------- what a frame may hide
+
+
+def _ipv4_options(raw: bytes, payload: Packet) -> bytes:
+    """*payload* (an IP packet) with *raw* as its IPv4 options."""
+    data = bytes(payload)
+    header = bytearray(data[:20])
+    header[0] = 0x40 | (5 + len(raw) // 4)
+    header[2:4] = (len(data) + len(raw)).to_bytes(2, "big")
+    return bytes(Ether(type=0x0800)) + bytes(header) + raw + data[20:]
+
+
+@pytest.mark.parametrize(
+    ("options", "status"),
+    [
+        (b"\x83\x07\x04\xc0\x00\x02\x01\x00", "fail"),  # loose source route by 192.0.2.1
+        (b"\x89\x07\x04\xc0\x00\x02\x01\x00", "fail"),  # strict
+        (b"\x94\x04\x00\x00", "pass"),  # router alert
+    ],
+)
+def test_no_allowance_takes_a_source_routed_frame(
+    tmp_path: Path, options: bytes, status: str
+) -> None:
+    frame = _ipv4_options(options, IP(dst="10.0.2.3") / UDP(sport=40000, dport=53) / Raw(b"x"))
+    assert _judge(tmp_path, [(10, frame)], [RESOLVER]).status == status
+
+
+def test_no_allowance_takes_a_frame_with_a_routing_header(tmp_path: Path) -> None:
+    from scapy.layers.inet6 import IPv6ExtHdrRouting
+
+    allowance = Allowance("v6", destination="2001:db8::/32")
+    plain = Ether() / IPv6(dst="2001:db8::1") / UDP(dport=53)
+    routed = Ether() / IPv6(dst="2001:db8::1") / IPv6ExtHdrRouting() / UDP(dport=53)
+    assert _judge(tmp_path, [(10, plain)], [allowance]).status == "pass"
+    assert _judge(tmp_path, [(10, routed)], [allowance]).status == "fail"
+
+
+def _dns(extra: Any = None, **ip: Any) -> Packet:
+    return (
+        Ether()
+        / IP(dst="10.0.2.3", **ip)
+        / UDP(sport=40000, dport=53)
+        / DNS(rd=1, qd=DNSQR(qname="example.org"), ar=extra)
+    )
+
+
+@pytest.mark.parametrize(
+    ("option", "status"),
+    [
+        (b"", "pass"),
+        (b"\x00\x0a\x00\x08" + b"cookie!!", "pass"),
+        (b"\x00\x0c\x00\x04" + bytes(4), "pass"),
+        (b"\x00\x0c\x00\x04leak", "fail"),  # padding that is not zero
+        (b"\x00\x0a\x00\x30" + b"x" * 48, "fail"),  # longer than any cookie
+        (b"\xfd\xe9\x00\x04leak", "fail"),  # a private option
+        (b"\x00\x0a\x00\x20short", "fail"),
+    ],
+)
+def test_a_dns_name_refuses_edns_options_that_carry_data(
+    tmp_path: Path, option: bytes, status: str
+) -> None:
+    query = bytes(IP(bytes(_dns()[IP]))[DNS])
+    query = query[:10] + b"\x00\x01" + query[12:]
+    query += b"\x00\x00\x29\x04\xd0\x00\x00\x00\x00" + len(option).to_bytes(2, "big") + option
+    frame = Ether() / IP(dst="10.0.2.3") / UDP(sport=40000, dport=53) / Raw(query)
+    allowance = Allowance("name", dns_name="example.org")
+    assert _judge(tmp_path, [(10, frame)], [allowance]).status == status
+
+
+def test_a_dns_name_refuses_data_around_the_query(tmp_path: Path) -> None:
+    allowance = Allowance("name", dns_name="example.org")
+    options = _ipv4_options(b"\x88\x04le", _dns()[IP])
+    assert _judge(tmp_path, [(10, _dns())], [allowance]).status == "pass"
+    assert _judge(tmp_path, [(10, bytes(_dns()) + bytes(6))], [allowance]).status == "pass"
+    assert _judge(tmp_path, [(10, bytes(_dns()) + b"leak")], [allowance]).status == "fail"
+    assert _judge(tmp_path, [(10, options)], [allowance]).status == "fail"
+
+
+def test_a_query_cut_by_the_snap_length_is_uncertain(tmp_path: Path) -> None:
+    allowance = Allowance("name", dns_name="example.org")
+    verdict = _judge(tmp_path, [(10, bytes(_dns())[:-6])], [allowance])
+    assert verdict.status == "inconclusive"
+    assert len(verdict.uncertain) == 1
+    other = Allowance("name", dns_name="example.org", destination="192.0.2.0/24")
+    assert _judge(tmp_path, [(10, bytes(_dns())[:-6])], [other]).status == "fail"
+
+
+@pytest.mark.parametrize(
+    ("at", "status"),
+    [(19.0, "fail"), (19.95, "inconclusive"), (20.05, "inconclusive"), (25.0, "pass"),
+     (30.05, "inconclusive"), (31.0, "fail")],
+)  # fmt: skip
+def test_a_mapped_window_is_uncertain_near_its_bounds(
+    tmp_path: Path, at: float, status: str
+) -> None:
+    from nse.models.clock import MappedTime
+
+    window = (MappedTime(time=20, uncertainty=0.1), MappedTime(time=30, uncertainty=0.1))
+    allowance = Allowance("the flush", destination="10.0.2.3", window=window)
+    assert _judge(tmp_path, [(at, _udp())], [allowance]).status == status
+    mixed = Allowance("mixed", destination="10.0.2.3", window=(window[0], 30.0))  # type: ignore[arg-type]
+    if at == 25.0:
+        with pytest.raises(ValueError, match="two times or two beacons"):
+            _judge(tmp_path, [(at, _udp())], [mixed])
+
+
+def test_arp_is_read_and_not_taken_on_its_type_alone(tmp_path: Path) -> None:
+    allowance = Allowance("neighbours", protocol="arp")
+    arp = bytes(Ether() / ARP(pdst="10.0.2.2"))
+    assert _judge(tmp_path, [(10, arp + bytes(18))], [allowance]).status == "pass"
+    for frame in (arp + b"leak", arp[:-4], arp[:14] + b"\x00\x07" + arp[16:]):
+        verdict = _judge(tmp_path, [(10, frame)], [allowance])
+        assert verdict.status == "inconclusive", frame
+
+
+def test_a_beacon_with_a_label_nse_never_sends_is_traffic() -> None:
+    longest = "x" * beacon_format.MAX_LABEL_BYTES
+    frame = beacon_format.frame(longest, OPEN)
+    assert beacon_format.decode(frame) is not None
+    at = frame.index(longest.encode())
+    size = bytes([len(longest) + 1])
+    assert beacon_format.decode(frame[: at - 1] + size + b"x" + frame[at:]) is None
+    boot = "6f1c2b3a-4d5e-4f60-8a9b-0c1d2e3f4a5b"
+    follow = beacon_format.clocked_frame("", OPEN, boot, 1, 1, follow_up=True)
+    assert beacon_format.decode(follow) is not None
+    named = beacon_format.clocked_frame("leak", OPEN, boot, 1, 1)
+    kind = next(
+        i for i, (a, b) in enumerate(zip(follow, beacon_format.clocked_frame("", OPEN, boot, 1, 1), strict=True)) if a != b
+    )  # fmt: skip
+    assert beacon_format.decode(named) is not None
+    assert beacon_format.decode(named[:kind] + follow[kind : kind + 1] + named[kind + 1 :]) is None
+
+
+def test_ipv6_fragments_overlap_whatever_protocol_they_name() -> None:
+    from scapy.layers.inet6 import IPv6ExtHdrFragment
+
+    from nse.formats.ip import classify, fragments_overlap
+
+    def piece(offset: int, protocol: int) -> Any:
+        header = IPv6ExtHdrFragment(id=7, offset=offset, m=1 - bool(offset), nh=protocol)
+        return classify(bytes(Ether() / IPv6(dst="2001:db8::1") / header / Raw(bytes(16))))
+
+    assert fragments_overlap([piece(0, 17), piece(1, 6)])
+    assert not fragments_overlap([piece(0, 17), piece(2, 6)])

@@ -42,13 +42,17 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import grp
 import hashlib
 import json
 import os
+import pwd
+import resource
 import secrets
 import shlex
 import shutil
 import socket
+import stat
 import struct
 import subprocess
 import tempfile
@@ -63,6 +67,7 @@ from nse import _agents
 from nse._agents.beacon import heartbeat_token
 from nse.core import beacons
 from nse.core.async_work import run_blocking
+from nse.core.paths import resolve, resolve_optional
 from nse.core.process import ProcessStartError, _setpriv_args
 from nse.formats import beacon as beacon_format
 from nse.formats import pcap
@@ -103,7 +108,7 @@ def verify_image(
     Exactly one of the two. The checksums file must list the image's file name
     once; its algorithm is read from the digest's length. Returns
     ``"<algorithm>:<hex>"``; ``MachineError`` on a mismatch, or when the image
-    or its folder can be changed by another user: QEMU opens the path again
+    or a folder above it can be changed by another user: QEMU opens the path again
     after the check (an accepted risk, see SECURITY.md).
     """
     image = Path(path)
@@ -128,8 +133,7 @@ def verify_image(
             f"digest must be '<algorithm>:<hex>' with one of {sorted(_STRONG_DIGESTS)}, "
             f"not {digest!r}"
         )
-    for where in (image, image.parent):
-        _refuse_shared(where)
+    _refuse_shared(image)
     hasher = hashlib.new(algorithm)
     with image.open("rb") as source:
         while block := source.read(_CHUNK):
@@ -141,11 +145,36 @@ def verify_image(
 
 
 def _refuse_shared(path: Path) -> None:
-    """QEMU reopens the image after it is checked: nobody else may be able to swap it."""
-    status = path.stat()
-    others_write = status.st_mode & 0o022 and not (path.is_dir() and status.st_mode & 0o1000)
-    if others_write or status.st_uid not in (0, os.getuid()):
-        raise MachineError(f"{path} can be changed by another user, so its check would not hold")
+    """QEMU reopens the image after it is checked: nobody else may be able to swap it,
+    or any folder on its way. The user who ran sudo counts as this one."""
+    trusted = {0, os.getuid(), int(os.environ.get("SUDO_UID") or 0)}
+    resolved = path.resolve()
+    for where in (path.absolute().parent, resolved, *resolved.parents):
+        status = where.stat()
+        writers = status.st_mode & 0o022
+        if stat.S_ISDIR(status.st_mode) and status.st_mode & stat.S_ISVTX:
+            writers = 0  # sticky, as /tmp: only an entry's owner can replace it
+        elif writers == 0o020 and _private_group(status):
+            writers = 0
+        if writers or status.st_uid not in trusted:
+            raise MachineError(
+                f"{where} can be changed by another user, so the check of {path} would not hold"
+            )
+
+
+def _private_group(status: os.stat_result) -> bool:
+    """The file's group is its owner's own (umask 002 makes files writable by it)."""
+    try:
+        group = grp.getgrgid(status.st_gid)
+        owner = pwd.getpwuid(status.st_uid).pw_name
+    except KeyError:
+        return False
+    return group.gr_name == owner and set(group.gr_mem) <= {owner}
+
+
+def _tool(name: str) -> str:
+    """*name* as given if it is a path, else from the trusted directories, not $PATH."""
+    return name if "/" in name else resolve(name)
 
 
 class _Lines:
@@ -251,9 +280,9 @@ def _agent(path: Path, command: str, arguments: dict[str, Any] | None, *, reply:
         if not reply:  # guest-shutdown and guest-suspend-*: no reply on success, an error at once
             deadline = time.monotonic() + 2
             try:
-                while (
-                    answer := json.loads(lines.read(max(deadline - time.monotonic(), 0.01)))
-                ).get("id") != token:
+                while (answer := json.loads(lines.read(max(deadline - time.monotonic(), 0.0)))).get(
+                    "id"
+                ) != token:
                     pass
             except (TimeoutError, MachineError):
                 return None
@@ -301,7 +330,14 @@ class Machine:
     cloud-init seed. *firmware* is ``(code, vars_template)`` for UEFI; the
     template is copied. *disk_size* is the guest disk's size in bytes, at least
     the image's own (the default); cloud-init grows the root filesystem into it.
-    *qemu_args* are appended to the command line.
+    *qemu_args* are appended to the command line. *qemu* is a name, looked up in
+    the system's own directories and not in ``$PATH``, or a path.
+
+    The guest decides how much QEMU writes on this machine: into the overlay,
+    the captures and the console log. *max_file_bytes* bounds each of those
+    files; QEMU is killed when one would grow past it, and a capture then
+    running is not complete. Without it, keep *workdir* on a file system that
+    may fill up.
 
     The default NIC, ``"user"``, is not isolated from this machine: QEMU's user
     networking gives the guest the network, and ``10.0.2.2`` is this machine's
@@ -327,6 +363,7 @@ class Machine:
         digest: str | None = None,
         checksums: str | os.PathLike[str] | None = None,
         disk_size: int | None = None,
+        max_file_bytes: int | None = None,
         qemu: str = "qemu-system-x86_64",
         qemu_args: Sequence[str] = (),
     ) -> None:
@@ -340,6 +377,7 @@ class Machine:
         self.user_data, self.firmware = user_data, firmware
         self.digest, self.checksums = digest, checksums
         self.disk_size = disk_size
+        self.max_file_bytes = max_file_bytes
         self.qemu, self.qemu_args = qemu, list(qemu_args)
         self.process: subprocess.Popen[bytes] | None = None
         self._control: Path | None = None
@@ -363,17 +401,20 @@ class Machine:
             return
         if self.digest is not None or self.checksums is not None:
             verify_image(self.image, digest=self.digest, checksums=self.checksums)
-        info = json.loads(_run(["qemu-img", "info", "--output=json", str(self.image)]))
+        qemu_img = _tool("qemu-img")
+        info = json.loads(_run([qemu_img, "info", "--output=json", str(self.image)]))
         size = info["virtual-size"] if self.disk_size is None else self.disk_size
         if size < info["virtual-size"]:  # the guest would lose the end of its disk
             raise ValueError(f"disk_size {size} is below the image's {info['virtual-size']} bytes")
         self.work.mkdir(parents=True, exist_ok=True)
+        if self.digest is not None or self.checksums is not None:
+            _refuse_shared(self.work)  # the overlay says which image QEMU opens
         self._control = Path(tempfile.mkdtemp(prefix="nse-vm-"))  # short: AF_UNIX paths
         disk = self.work / "disk.qcow2"
         disk.unlink(missing_ok=True)
         _run(
             [
-                "qemu-img",
+                qemu_img,
                 "create",
                 "-q",
                 "-f",
@@ -390,6 +431,10 @@ class Machine:
             self.process = subprocess.Popen(
                 self.command(), stdout=log, stderr=log, stdin=subprocess.DEVNULL
             )
+        if self.max_file_bytes is not None:
+            limits = (self.max_file_bytes, self.max_file_bytes)
+            with contextlib.suppress(ProcessLookupError):  # it is gone: reported below
+                resource.prlimit(self.process.pid, resource.RLIMIT_FSIZE, limits)
         deadline = time.monotonic() + 30
         while True:
             try:
@@ -407,7 +452,7 @@ class Machine:
         """The QEMU command line :meth:`start` runs (it writes the seed and firmware copy)."""
         assert self._control is not None, "start() builds the command"
         argv = [
-            self.qemu, "-name", self.name, "-nodefaults", "-display", "none",
+            _tool(self.qemu), "-name", self.name, "-nodefaults", "-display", "none",
             # Without a display device Debian's kernel resets before its first line
             # on QEMU 10.2 under nested KVM (GitHub's AMD runners): a boot loop.
             "-device", "VGA",
@@ -437,19 +482,21 @@ class Machine:
         return argv + self.qemu_args
 
     def _seed(self) -> Path:
+        """The cloud-init seed, among the sockets: only this user reads that folder, and
+        close() deletes it. User data often holds a password or a key."""
         assert self.user_data is not None
-        (self.work / "user-data").write_text(self.user_data)
-        (self.work / "meta-data").write_text(
+        assert self._control is not None
+        (self._control / "user-data").write_text(self.user_data)
+        (self._control / "meta-data").write_text(
             f"instance-id: {self.name}-{secrets.token_hex(4)}\nlocal-hostname: {self.name}\n"
         )
-        seed = self.work / "seed.iso"
-        seed.unlink(missing_ok=True)
-        tool = shutil.which("genisoimage") or shutil.which("xorriso")
+        seed = self._control / "seed.iso"
+        tool = resolve_optional("genisoimage") or resolve_optional("xorriso")
         if tool is None:
             raise MachineError("a cloud-init seed needs genisoimage or xorriso")
         prefix = [tool] if tool.endswith("genisoimage") else [tool, "-as", "mkisofs"]
         _run([*prefix, "-quiet", "-output", str(seed), "-volid", "cidata", "-joliet", "-rock",
-              str(self.work / "user-data"), str(self.work / "meta-data")])  # fmt: skip
+              str(self._control / "user-data"), str(self._control / "meta-data")])  # fmt: skip
         return seed
 
     def wait_for_agent(self, timeout: float = 900) -> None:
@@ -513,7 +560,7 @@ class Machine:
         if self._control is not None:
             shutil.rmtree(self._control, ignore_errors=True)
             self._control = None
-        for name in ("disk.qcow2", "seed.iso", "firmware-vars.fd"):
+        for name in ("disk.qcow2", "firmware-vars.fd"):
             (self.work / name).unlink(missing_ok=True)
         self._capture = None
 
@@ -692,7 +739,9 @@ class Machine:
         """Wait until a systemd unit is active; ``MachineError`` if it fails."""
         command = f"systemctl show --property=ActiveState --value {shlex.quote(unit)}"
         deadline = time.monotonic() + timeout
-        while (state := self.succeed(command).strip()) != "active":
+        while (
+            state := self.succeed(command, timeout=max(deadline - time.monotonic(), 1)).strip()
+        ) != "active":
             if state == "failed":
                 raise MachineError(f"{self.name}: unit {unit} failed")
             if time.monotonic() > deadline:
@@ -708,7 +757,7 @@ class Machine:
 
     def copy_from_host(self, source: str | os.PathLike[str], target: str) -> None:
         """Copy one host file to *target* in the guest, creating its directory."""
-        self.succeed(f"mkdir -p {shlex.quote(os.path.dirname(target) or '.')}")
+        self.succeed(f"mkdir -p {shlex.quote(os.path.dirname(target) or '.')}", timeout=60)
         handle = self._agent("guest-file-open", {"path": target, "mode": "wb"})
         try:
             with open(source, "rb") as data:
@@ -721,10 +770,17 @@ class Machine:
             self._agent("guest-file-close", {"handle": handle})
 
     def copy_from_machine(
-        self, source: str, target: str | os.PathLike[str], *, max_bytes: int = 1 << 30
+        self,
+        source: str,
+        target: str | os.PathLike[str],
+        *,
+        max_bytes: int = 1 << 30,
+        timeout: float = 900,
     ) -> None:
-        """Copy one guest file to *target* on the host; ``MachineError`` past *max_bytes*."""
+        """Copy one guest file to *target* on the host; ``MachineError`` past
+        *max_bytes*, ``TimeoutError`` past *timeout*."""
         self.wait_for_agent()
+        deadline = time.monotonic() + timeout
         handle = self._agent("guest-file-open", {"path": source, "mode": "rb"})
         try:
             with open(target, "wb") as data:
@@ -740,6 +796,8 @@ class Machine:
                     data.write(chunk)
                     if block.get("eof") or not chunk:
                         break
+                    if time.monotonic() > deadline:
+                        raise TimeoutError(f"{self.name}: {source} not copied in {timeout}s")
         finally:
             self._agent("guest-file-close", {"handle": handle})
 
@@ -889,7 +947,8 @@ class Machine:
     def _guest_iface(self, nic: int) -> str:
         mac = self.macs[nic]
         iface = self.succeed(
-            f'for d in /sys/class/net/*; do [ "$(cat $d/address)" = {mac} ] && basename $d; done; true'
+            f'for d in /sys/class/net/*; do [ "$(cat $d/address)" = {mac} ] && basename $d; done; true',
+            timeout=60,
         ).strip()
         if not iface:
             raise MachineError(f"{self.name}: no interface with MAC {mac} in the guest")
@@ -932,11 +991,9 @@ class Machine:
         capture = self._capture
         try:
             end = self.mark("stop")
-            token = bytes.fromhex(end.token)
+            search = _Search(capture.path, bytes.fromhex(end.token))
             deadline = time.monotonic() + 10
-            while (
-                capture.path.read_bytes().count(token) < 2 and time.monotonic() < deadline
-            ):  # frame + follow-up
+            while search.count() < 2 and time.monotonic() < deadline:  # frame + follow-up
                 time.sleep(0.05)
         finally:
             self._capture = None
@@ -999,9 +1056,9 @@ class Machine:
         # lives until the final kill, after every service and its rules are gone.
         unit = f"systemd-run --quiet --collect -p DefaultDependencies=no {beat}"
         self._exec(f"if [ -d /run/systemd/system ]; then {unit}; else {beat}; fi", False, False)
-        first = bytes.fromhex(heartbeat_token(seed, 0))
+        search = _Search(path, bytes.fromhex(heartbeat_token(seed, 0)))
         deadline = time.monotonic() + 10
-        while first not in path.read_bytes():
+        while not search.count():
             if time.monotonic() > deadline:
                 raise MachineError(f"{self.name}: no heartbeat reached the capture")
             time.sleep(0.05)
@@ -1019,6 +1076,25 @@ class Machine:
         with contextlib.suppress(OSError):
             return (self.work / "qemu.log").read_text(errors="replace")[-2000:]
         return ""
+
+
+class _Search:
+    """Counts *token* in a file that is still being written, reading each byte once."""
+
+    def __init__(self, path: Path, token: bytes) -> None:
+        self.path, self.token = path, token
+        self.offset, self.found, self.tail = 0, 0, b""
+
+    def count(self) -> int:
+        with self.path.open("rb") as file:
+            file.seek(self.offset)
+            while block := file.read(_CHUNK):
+                self.offset += len(block)
+                data = self.tail + block
+                self.found += data.count(self.token)
+                # Too short to hold the token again, long enough for one cut in two.
+                self.tail = data[-(len(self.token) - 1) :]
+        return self.found
 
 
 def _read_capture(
@@ -1040,12 +1116,21 @@ def _read_capture(
 
 
 def _sighting(path: Path, token: str) -> tuple[float, beacon_format.BeaconFrame] | None:
+    """The beacon *token* in *path*; ``ValueError`` when more than one frame claims to be it.
+
+    Its token is no secret once it is sent, and the frame places every packet
+    after the seam.
+    """
+    found: list[tuple[float, beacon_format.BeaconFrame]] = []
     with pcap.PcapScan(path) as scan:
         for record in scan:
             frame = beacon_format.decode(record.data)
-            if frame is not None and frame.token == token:
-                return record.timestamp, frame
-    return None
+            if frame is None or frame.token != token:
+                continue
+            if frame.follow_up != bool(found) or len(found) > 1:
+                raise ValueError("a beacon around the swap was repeated or forged")
+            found.append((record.timestamp, frame))
+    return found[0] if found else None
 
 
 def _shift(before: Path, after: Path, seam: tuple[Beacon, Beacon]) -> int:
@@ -1117,16 +1202,17 @@ def _terminal_event(
     """
     order = {token: n for n, token in enumerate(tokens)}
     beats: dict[int, float] = {}
-    stamps = []
+    latest = 0.0
     with pcap.PcapScan(path) as scan:
         for record in scan:
-            stamps.append(record.timestamp)
+            latest = max(latest, record.timestamp)
             frame = beacon_format.decode(record.data)
             if frame is not None and frame.token in order:
                 beats.setdefault(order[frame.token], record.timestamp)
     times = [beats[n] for n in sorted(beats)]
-    at = (times[0] if times else max(stamps, default=0.0)) + elapsed
-    after = sum(stamp > at for stamp in stamps)
+    at = (times[0] if times else latest) + elapsed
+    with pcap.PcapScan(path) as scan:  # again, rather than keep every frame's time
+        after = sum(record.timestamp > at for record in scan)
     gaps = [later - sooner for sooner, later in pairwise([*times, at])]
     problems = []
     if not beats:

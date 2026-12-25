@@ -34,12 +34,13 @@ class FakeStdout:
     def __init__(self, lines: list[bytes], hang_after: bool = False) -> None:
         self._lines = list(lines)
         self._hang_after = hang_after
+        self.ended = asyncio.Event()
 
     async def readline(self) -> bytes:
         if self._lines:
             return self._lines.pop(0)
         if self._hang_after:
-            await asyncio.sleep(3600)
+            await self.ended.wait()
         return b""  # EOF
 
 
@@ -51,6 +52,8 @@ class FakeProc:
 
     def terminate(self) -> None:
         self.terminated = True
+        if isinstance(self.stdout, FakeStdout):
+            self.stdout.ended.set()  # a program that ended has closed its output
         self.returncode = -15
 
 
@@ -316,7 +319,8 @@ async def test_aclose_cancels_a_read_loop_that_will_not_finish() -> None:
         await harvester.start(netns_name="nse_x", queue=queue, timeout=60.0)
         await harvester.wait_ready(timeout=1.0)
         state = await harvester.aclose(timeout=0.2)
-    assert state is HarvestState.STOPPED
+    assert state is HarvestState.TIMEOUT  # what it still had to say was not read
+    assert any("not read to the end" in p for p in harvester.health_errors())
 
 
 async def test_aclose_is_idempotent() -> None:
@@ -348,3 +352,49 @@ async def test_unparsed_samples_are_capped() -> None:
     await drain(queue)
     assert harvester.unparsed_trace_lines == 12
     assert len(harvester.unparsed_samples) == 5
+
+
+async def test_a_rule_line_cut_by_its_comment_is_a_blind_spot() -> None:
+    cut = [
+        b'trace id aaaa ip filter input rule tcp dport 80 comment "a\n',
+        b'b" drop (verdict drop)\n',
+    ]
+    harvester, queue, _ = await start_with([*ACCEPT_STREAM, *cut])
+    await drain(queue)
+    assert any("not trace lines" in p for p in harvester.health_errors())
+    before, queue, _ = await start_with([b"some banner\n", *ACCEPT_STREAM])
+    await drain(queue)
+    assert not any("not trace lines" in p for p in before.health_errors())
+
+
+async def test_a_full_queue_nobody_reads_does_not_hold_the_run() -> None:
+    from nse.core import trace_harvester
+
+    queue: asyncio.Queue[TraceEvent | None] = asyncio.Queue(maxsize=1)
+    event = TraceEvent(type="error")
+    with patch.object(trace_harvester, "_QUEUE_PATIENCE", 0.01):
+        await trace_harvester.put_event(queue, event)
+        await trace_harvester.put_event(queue, event)
+        assert queue.qsize() == 1
+        await trace_harvester.put_event(queue, None)
+    assert queue.get_nowait() is None  # whoever reads later sees the end
+
+
+def test_a_verdict_of_two_words_is_not_lost() -> None:
+    from nse.core.trace_harvester import _parse_line
+    from nse.core.verdicts import reduce_verdicts
+
+    def rule(text: str) -> TraceEvent | None:
+        return _parse_line(f"trace id aaaa ip filter input rule {text}")
+
+    queued = rule("tcp dport 80 queue to 5 (verdict queue to 5)")
+    assert queued is not None
+    assert queued.verdict == "QUEUE"
+    jumped = rule("jump other (verdict jump other)")
+    assert jumped is not None
+    assert jumped.verdict is None
+    assert rule("something new (verdict teleport away)") is None
+    accept = _parse_line("trace id aaaa ip nat pre verdict accept")
+    assert accept is not None
+    assert reduce_verdicts([accept]) == ["ACCEPT"]
+    assert reduce_verdicts([queued, accept]) == []  # a program decided, not the rules

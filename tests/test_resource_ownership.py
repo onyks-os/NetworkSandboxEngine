@@ -539,3 +539,21 @@ def test_live_rollback_removes_a_namespace_that_cannot_be_entered(
     assert "nse_unenterable" not in kernel.namespaces
     assert not controller._registry.data.resources
     controller._registry.close()
+
+
+def test_a_namespace_whose_marker_was_changed_inside_is_still_removed(kernel: Kernel) -> None:
+    controller = NetnsController(use_nsenter=False)
+    for name, replaced in (("changed", False), ("replaced", True)):
+        controller.create_netns(name)
+        kernel.devices[name, "lo"].ifalias = "something else"  # CAP_NET_ADMIN inside is enough
+        if replaced:
+            kernel.namespaces[name] = (1, 999)
+        controller.destroy_netns(name)
+        assert (name in kernel.namespaces) is replaced
+
+
+def test_a_link_local_ipv4_subnet_is_refused(kernel: Kernel) -> None:
+    controller = NetnsController(use_nsenter=False)
+    controller._preflight(["a"], ["10.77.0.1/24", "fd00:77::1/64"])
+    with pytest.raises(ValueError, match="metadata service"):
+        controller._preflight(["a"], ["169.254.169.1/24"])

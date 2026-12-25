@@ -415,6 +415,8 @@ def _capture(tmp_path: Path, *, healthy: bool = True) -> CaptureReport:
         started_at=1,
         stop_requested_at=2,
         stopped_at=3,
+        kernel_packets=0,
+        kernel_drops=0,
         packets_observed=0,
         bytes_observed=0,
         packets_stored=0,
@@ -474,3 +476,25 @@ async def test_reports_are_readable_by_the_collector(tmp_path: Path) -> None:
     assert (tmp_path / "report.json").stat().st_mode & 0o777 == 0o644
     write_text_atomic(tmp_path / "private.json", "{}", mode=0o600)
     assert (tmp_path / "private.json").stat().st_mode & 0o777 == 0o600
+
+
+async def test_a_capture_whose_window_is_unknown_makes_no_valid_measurement(tmp_path: Path) -> None:
+    report = await _report(ScriptedKernel({}))
+    assert report.attach(captures=[_capture(tmp_path)]).measurement_valid
+    unknown = _capture(tmp_path).model_copy(update={"kernel_packets": None, "kernel_drops": None})
+    assert unknown.window_complete is None
+    assert not report.attach(captures=[unknown]).measurement_valid
+
+
+async def test_the_entry_of_a_written_file_is_of_what_was_written(tmp_path: Path) -> None:
+    target = tmp_path / "r.json"
+    real = os.replace
+
+    def swapped(source: str, destination: str) -> None:
+        real(source, destination)
+        Path(destination).write_text("forged")
+
+    with patch.object(os, "replace", swapped):
+        entry = write_text_atomic(target, "real\n")
+    target.write_text("real\n")
+    assert entry == artifact_entry(target)
