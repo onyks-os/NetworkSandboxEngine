@@ -156,7 +156,7 @@ def test_a_guest_end_to_end(tmp_path: Path) -> None:
         m.start_capture(maxlen=128)
         m.swap_network(0, "user,net=10.0.9.0/24")
         m.wait_until_succeeds("ip -4 addr | grep -q 'inet 10.0.9.'", 120)
-        report, packets = m.stop_capture()
+        report, packets = m.stop_capture(required_bytes=38)  # up to the UDP ports, read below
         assert report.window_complete is True, report.errors
         assert report.snaplen == 128
         labels = [b.label for b in report.beacons_seen]

@@ -913,7 +913,8 @@ class Machine:
 
         Returns that beacon. Only one capture runs at a time. *maxlen* keeps
         that many bytes of each frame (whole frames by default); the report
-        has it as ``snaplen``. It is at least ``MIN_MAXLEN``, or the beacons
+        has it as ``snaplen``, and needs *required_bytes* of :meth:`stop_capture`
+        to call a window with cut frames complete. It is at least ``MIN_MAXLEN``, or the beacons
         would be cut too; a :meth:`mark` label must fit in what is left.
         """
         self._nic_indexes(nic)
