@@ -6,7 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
-## [Unreleased]
+## [3.3.0] - 2026-12-26
+
+Mostly fixes for ways in which NSE could report a pass or an absence without
+enough evidence. No public name was removed, but checks that relied on such
+results now fail or are inconclusive:
+
+- Pass `required_bytes` to `PCAPAsserter` or `CaptureReport.from_pcap()` when
+  frames may be cut: `window_complete` is `None` without it.
+- Pass `nat=True` when a NAT rewrites a probe's destination: `on_wire` is
+  `UNKNOWN`, not `False`, without it.
+- `PCAPAsserter.stop()` raises on beacon frames this process did not send:
+  `expect()` those you send by other means.
+- Name the tags of VLAN frames in `Allowance(vlan_ids=)`.
+- `requests_in()` raises `ValueError` for a `tcp_connect` probe that never had a
+  source.
+- With `nse.vm`, call `wait_for_agent()` after a reboot that a command started.
 
 ### Security
 
@@ -225,6 +240,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   new `CaptureReport.completeness_basis` says what a complete window rests on:
   `"counters"`, or `"beacons"`, which shows the capture was open across the
   window but not that nothing in it was dropped (#138).
+- The new checks cost time: `classify()`, `exposure()` and `request_packets()`
+  take about 20 to 40% longer than in 3.2.0 on the same capture.
 
 ### Fixed
 
