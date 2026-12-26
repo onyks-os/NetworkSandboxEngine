@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
-## [3.4.0] - 2026-12-26
+## [3.4.0] - 2026-12-27
 
 For tests of a transparent proxy, and of machines with several ways out.
 
@@ -44,6 +44,10 @@ For tests of a transparent proxy, and of machines with several ways out.
   `nat=True`, and in `correlate()` without it, which was then inconclusive at
   random. It hid no leak. In logs of older
   agents a wildcard now matches packets of its own IP family only.
+- Consecutive TCP streams no longer start from almost the same source port. The
+  ports of answered connections stay busy for a minute, so a stream could send
+  nothing for a while, with its attempts `could_not_run`. Each stream now starts
+  far from the others, and a busy port is followed by one further on.
 - `CaptureReport.from_pcap(keep=)` takes little memory on Python 3.14 too: 3.14.3
   collected the refused packets late, which took about 18 MB more, whatever the
   size of the file.

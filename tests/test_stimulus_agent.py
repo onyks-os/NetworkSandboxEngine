@@ -566,3 +566,55 @@ def test_a_failed_connection_reads_its_source_after_connecting(
 
     report = _run(monkeypatch, _plan(transport="tcp"), Bound({"connect": error}))
     assert (report["outcome"], report["source"]) == (outcome, ["192.0.2.7", 40000])
+
+
+def test_a_stream_steps_over_a_block_of_busy_ports_and_reuses_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nse import stimuli
+
+    tried: list[int] = []
+
+    class Block(Failing):
+        def bind(self, address: Any) -> None:
+            tried.append(address[1])
+            if 30000 <= address[1] < 30300:
+                raise OSError(errno.EADDRINUSE, "in use")
+
+    monkeypatch.setattr(agent.socket, "socket", lambda *args: Block({}))
+    plan = _stream_plan(stimuli.tcp_connect("127.0.0.1", 9))
+    plan["source_port"] = 30000
+    stream = agent.Stream(plan)
+    assert stream.probe(stream.probe_id(1))["outcome"] == "answered"
+    assert tried == [30000, 30101, 30202, 30303]
+    assert stream.claim_port() == 30304
+    stream.next_port = 30303
+    assert stream.claim_port() == 30305  # given to an attempt already
+
+
+def test_a_stream_starts_over_once_it_has_used_every_port() -> None:
+    from nse import stimuli
+
+    plan = _stream_plan(stimuli.tcp_connect("127.0.0.1", 9))
+    stream = agent.Stream(plan)
+    ports = [stream.claim_port() for _ in range(65536 - 1024)]
+    assert len(set(ports)) == len(ports)
+    assert stream.claim_port() == ports[0]
+
+
+def test_a_single_probe_steps_over_a_block_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nse import stimuli
+
+    class Block(Failing):
+        def bind(self, address: Any) -> None:
+            tried.append(address[1])
+            if address[1] < 30300:
+                raise OSError(errno.EADDRINUSE, "in use")
+
+    tried: list[int] = []
+    plan = stimuli.tcp_connect("127.0.0.1", 9).plan(TEMPLATE) | {"source_port": 30000}
+    assert _run(monkeypatch, plan, Block({}))["outcome"] == "answered"
+    assert tried == [30000, 30101, 30202, 30303]
+    stimuli._check_source_port({"source": ["127.0.0.1", 30303]}, plan)
+    with pytest.raises(ValueError, match="was not planned"):
+        stimuli._check_source_port({"source": ["127.0.0.1", 30304]}, plan)

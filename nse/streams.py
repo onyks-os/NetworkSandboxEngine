@@ -72,7 +72,7 @@ from nse.models.stream import (
     gaps_between,
     parse_log,
 )
-from nse.stimuli import Stimulus, check_local, default_python
+from nse.stimuli import Stimulus, check_local, default_python, next_stream_port
 
 __all__ = [
     "RunningStream",
@@ -131,6 +131,8 @@ class StimulusStream:
         """What the agent is told to do: the stimulus's plan plus the schedule."""
         template = stream_id + "0" * 8
         plan = self.stimulus.plan(template)
+        if self.stimulus.transport == "tcp" and self.stimulus.source_port is None:
+            plan["source_port"] = next_stream_port()
         plan["stream"] = {
             "prefix": stream_id,
             "template_id": template,
