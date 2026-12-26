@@ -15,7 +15,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   as a transparent proxy does. An answer the capture did not see is then no
   contradiction, and the result says that it was declared. Off by default.
 - `CaptureReport.uncaptured`: the NICs of an `nse.vm.Machine` that a capture did
-  not cover. With any, a declared absence is unknown.
+  not cover for its whole window. With any, a declared absence is unknown.
+- `nse.vm`: captures on several NICs at once. `start_captures()`, `mark_all()`,
+  `stop_captures()` and `power_off_captures()` act on all of them;
+  `start_capture()`, `mark()` and `stop_capture()` take the NIC, which may be
+  left out while one capture runs.
+- `nse.vm`: `plug()` and `unplug()` add and remove a NIC of a running guest.
+  `plug(capture=True)` records it from its first frame. `guest_interface()` is
+  the name the guest gave a NIC.
 
 ### Fixed
 

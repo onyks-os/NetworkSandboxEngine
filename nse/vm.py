@@ -58,7 +58,7 @@ import struct
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
@@ -330,7 +330,8 @@ class _Capture:
     expected: list[Beacon] = field(default_factory=list)
     seams: list[tuple[Beacon, Beacon]] = field(default_factory=list)  # around each swap
     problems: list[str] = field(default_factory=list)
-    uncaptured: list[str] = field(default_factory=list)  # the machine's other NICs
+    #: The machine's other NICs that no capture covered for all of this one's window.
+    uncaptured: set[int] = field(default_factory=set)
 
     @property
     def path(self) -> Path:
@@ -398,8 +399,10 @@ class Machine:
         self.image = Path(image).resolve()
         self.work = Path(workdir) / name
         self.nics = list(nics)
+        self._unplugged: set[int] = set()  # their indexes are not used again
         unique = secrets.token_bytes(2).hex()
-        self.macs = [f"52:54:00:{unique[:2]}:{unique[2:]}:{i:02x}" for i in range(len(nics))]
+        self._mac_prefix = f"52:54:00:{unique[:2]}:{unique[2:]}"
+        self.macs = [f"{self._mac_prefix}:{i:02x}" for i in range(len(nics))]
         self.memory, self.cpus = memory, cpus
         self.user_data, self.firmware = user_data, firmware
         self.digest, self.checksums = digest, checksums
@@ -410,7 +413,7 @@ class Machine:
         self._control: Path | None = None
         self._qmp: _QMP | None = None
         self._netdevs = [f"net{i}" for i in range(len(nics))]
-        self._capture: _Capture | None = None
+        self._running: dict[int, _Capture] = {}  # by NIC
         self._captures = 0
         self._answered = False  # the guest agent has, since the guest last booted
 
@@ -607,7 +610,7 @@ class Machine:
             self._control = None
         for name in ("disk.qcow2", "firmware-vars.fd"):
             (self.work / name).unlink(missing_ok=True)
-        self._capture = None
+        self._running.clear()
 
     def __enter__(self) -> Machine:
         return self
@@ -904,43 +907,119 @@ class Machine:
         link from before the new NIC is plugged, and beacons (``unplug``,
         ``swap``) close the old link and open the new one, each within
         *timeout*. If any step fails, that capture's window is not complete.
+        Captures on other NICs are not touched.
         """
         self._nic_indexes(nic)
-        capture = self._capture if self._capture and self._capture.nic == nic else None
+        capture = self._running.get(nic)
         if capture is None:
             self._swap(nic, backend, timeout, None)
             return
         capture.problems.append(
             f"nic{nic} was swapped under the capture, and not all of it was seen"
         )
-        unplugged = self._mark("unplug", timeout)
+        unplugged = self._mark(capture, "unplug", timeout)
         self._swap(nic, backend, timeout, capture)
-        capture.seams.append((unplugged, self._mark_when_up("swap", timeout)))
+        capture.seams.append((unplugged, self._mark_when_up(capture, "swap", timeout)))
         capture.problems.pop()
 
-    def _mark_when_up(self, label: str, timeout: float) -> Beacon:
+    def plug(
+        self, backend: str, *, capture: bool = False, maxlen: int | None = None, timeout: float = 30
+    ) -> int:
+        """Plug one more NIC, into *backend*, while the guest runs; its index.
+
+        Returns once the guest has the interface (:meth:`guest_interface`),
+        within *timeout*. Nothing here brings it up or gives it an address: the
+        guest does, or the test. The index works wherever one is asked for, and
+        ``macs[index]`` is its MAC.
+
+        With *capture* a capture starts on it before the guest sees it (*maxlen*
+        as in :meth:`start_capture`), so its first frames are recorded. No
+        beacon is sent, since an interface that is down sends nothing: call
+        :meth:`mark` once it is up. The capture needs it up to be stopped too.
+
+        Without *capture*, the captures running on other NICs name this one in
+        :attr:`CaptureReport.uncaptured`. If a step fails the NIC is removed.
+        """
+        nic = len(self.nics)
+        if nic > 0xFF:
+            raise MachineError(f"{self.name}: no NIC index is left")
+        self._check_maxlen(maxlen)
+        self._hmp(f"netdev_add {backend},id=net{nic}")
+        self.nics.append(backend)
+        self.macs.append(f"{self._mac_prefix}:{nic:02x}")
+        self._netdevs.append(f"net{nic}")
+        added = False
+        try:
+            if capture:
+                self._arm([nic], maxlen)
+            self._hmp(f"device_add virtio-net-pci,netdev=net{nic},id=nic{nic},mac={self.macs[nic]}")
+            added = True
+            self._wait_for_interface(nic, timeout)
+        except BaseException:
+            with contextlib.suppress(MachineError, OSError, TimeoutError):
+                self._disarm([nic])
+            self._running.pop(nic, None)
+            self._unplugged.add(nic)
+            with contextlib.suppress(MachineError, OSError, TimeoutError):
+                self._remove(nic, timeout, device=added)
+            raise
+        if not capture:
+            for other in self._running.values():
+                other.uncaptured.add(nic)
+        return nic
+
+    def _wait_for_interface(self, nic: int, timeout: float) -> None:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                self.guest_interface(nic, max(deadline - time.monotonic(), 1))
+                return
+            except MachineError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.2)
+
+    def unplug(self, nic: int, timeout: float = 30) -> None:
+        """Remove NIC *nic*; return once the guest has let it go.
+
+        Its index is not used again. ``MachineError`` while it is captured: the
+        window could not be closed. Stop its capture first; what the NIC sends
+        between the two is not recorded.
+        """
+        self._nic_indexes(nic)
+        if nic in self._running:
+            raise MachineError(f"{self.name}: nic{nic} is being captured: stop its capture first")
+        self._remove(nic, timeout)
+        self._unplugged.add(nic)
+
+    def _remove(self, nic: int, timeout: float, *, device: bool = True) -> None:
+        """Take NIC *nic*'s device, then its backend, from the machine."""
+        if device:
+            self.qmp("device_del", {"id": f"nic{nic}"})
+            self.wait_for_qmp_event(
+                lambda e: (
+                    e.get("event") == "DEVICE_DELETED"
+                    and e.get("data", {}).get("device") == f"nic{nic}"
+                ),
+                timeout,
+            )
+        if nic in self._running:
+            self._disarm([nic])
+        self.qmp("netdev_del", {"id": self._netdevs[nic]})
+
+    def _mark_when_up(self, capture: _Capture, label: str, timeout: float) -> Beacon:
         """:meth:`mark`, retried until the guest has brought the new link up."""
         deadline = time.monotonic() + timeout
         while True:
             try:
-                return self._mark(label, max(deadline - time.monotonic(), 1))
+                return self._mark(capture, label, max(deadline - time.monotonic(), 1))
             except MachineError:
                 if time.monotonic() > deadline:
                     raise
                 time.sleep(0.2)
 
     def _swap(self, nic: int, backend: str, timeout: float, capture: _Capture | None) -> None:
-        self.qmp("device_del", {"id": f"nic{nic}"})
-        self.wait_for_qmp_event(
-            lambda e: (
-                e.get("event") == "DEVICE_DELETED"
-                and e.get("data", {}).get("device") == f"nic{nic}"
-            ),
-            timeout,
-        )
-        if capture is not None:
-            self.qmp("object-del", {"id": "nse-capture"})
-        self.qmp("netdev_del", {"id": self._netdevs[nic]})
+        self._remove(nic, timeout)
         self._netdevs[nic] = f"net{nic}x{secrets.token_hex(2)}"
         self.nics[nic] = backend
         self._hmp(f"netdev_add {backend},id={self._netdevs[nic]}")
@@ -958,46 +1037,85 @@ class Machine:
         if output:  # HMP reports errors as text, with a successful QMP reply
             raise MachineError(f"{self.name}: {command}: {output}")
 
-    def _nic_indexes(self, nic: int | None) -> range:
+    def _nic_indexes(self, nic: int | None) -> list[int]:
         if nic is None:
-            return range(len(self.nics))
-        if not 0 <= nic < len(self.nics):
+            return [i for i in range(len(self.nics)) if i not in self._unplugged]
+        if not 0 <= nic < len(self.nics) or nic in self._unplugged:
             raise ValueError(f"{self.name} has no nic{nic}")
-        return range(nic, nic + 1)
+        return [nic]
 
     # ------------------------------------------------------------------ capture
 
     def start_capture(self, nic: int = 0, *, maxlen: int | None = None) -> Beacon:
         """Start QEMU's ``filter-dump`` on NIC *nic*, then send a beacon from the guest.
 
-        Returns that beacon. Only one capture runs at a time. *maxlen* keeps
-        that many bytes of each frame (whole frames by default); the report
-        has it as ``snaplen``, and needs *required_bytes* of :meth:`stop_capture`
-        to call a window with cut frames complete. It is at least ``MIN_MAXLEN``, or the beacons
-        would be cut too; a :meth:`mark` label must fit in what is left.
+        Returns that beacon. Each NIC has a capture of its own, and several may
+        run; to watch all of a machine's ways out use :meth:`start_captures`.
+        *maxlen* keeps that many bytes of each frame (whole frames by default);
+        the report has it as ``snaplen``, and needs *required_bytes* of
+        :meth:`stop_capture` to call a window with cut frames complete. It is at
+        least ``MIN_MAXLEN``, or the beacons would be cut too; a :meth:`mark`
+        label must fit in what is left.
         """
-        self._nic_indexes(nic)
-        if maxlen is not None and maxlen < MIN_MAXLEN:
-            raise ValueError(f"maxlen {maxlen} would cut the beacons: at least {MIN_MAXLEN}")
-        if self._capture is not None:
-            raise MachineError(f"{self.name}: a capture is already running")
-        self._captures += 1
-        path = self.work / f"capture-{self._captures}.pcap"
-        self._dump(nic, path, maxlen)
-        others = [f"nic{i}" for i in range(len(self.nics)) if i != nic]
-        self._capture = _Capture(nic, maxlen, [path], uncaptured=others)
+        return self.start_captures([nic], maxlen=maxlen)[nic]
+
+    def start_captures(
+        self, nics: Iterable[int] | None = None, *, maxlen: int | None = None
+    ) -> dict[int, Beacon]:
+        """Start a capture on each of *nics* (every NIC if None), and only then send the
+        ``start`` beacon on each; the beacons, by NIC.
+
+        Every window opens with all the captures running. Captures started one
+        by one do not: the first one's window is older than the second's, and
+        its report names the second NIC in :attr:`CaptureReport.uncaptured`.
+        """
+        chosen = self._nic_indexes(None) if nics is None else list(dict.fromkeys(nics))
+        if not chosen:
+            raise ValueError("no NIC to capture")
+        for nic in chosen:
+            self._nic_indexes(nic)
+            if nic in self._running:
+                raise MachineError(f"{self.name}: a capture is already running on nic{nic}")
+        self._check_maxlen(maxlen)
+        captures = self._arm(chosen, maxlen)
         try:
-            return self.mark("start")
+            return {capture.nic: self._mark(capture, "start", 60) for capture in captures}
         except BaseException:
             with contextlib.suppress(MachineError, OSError, TimeoutError):
-                self.qmp("object-del", {"id": "nse-capture"})
-            self._capture = None
+                self._disarm(chosen)
+            for nic in chosen:
+                self._running.pop(nic, None)
             raise
+
+    def _check_maxlen(self, maxlen: int | None) -> None:
+        if maxlen is not None and maxlen < MIN_MAXLEN:
+            raise ValueError(f"maxlen {maxlen} would cut the beacons: at least {MIN_MAXLEN}")
+
+    def _arm(self, nics: list[int], maxlen: int | None) -> list[_Capture]:
+        """Have QEMU record *nics*; all of them, or none and ``MachineError``."""
+        others = set(self._nic_indexes(None)) - set(self._running) - set(nics)
+        captures = []
+        try:
+            for nic in nics:
+                self._captures += 1
+                path = self.work / f"capture-{self._captures}.pcap"
+                self._dump(nic, path, maxlen)
+                captures.append(_Capture(nic, maxlen, [path], uncaptured=set(others)))
+        except BaseException:
+            with contextlib.suppress(MachineError, OSError, TimeoutError):
+                self._disarm([capture.nic for capture in captures])
+            raise
+        self._running.update({capture.nic: capture for capture in captures})
+        return captures
+
+    def _disarm(self, nics: Iterable[int]) -> None:
+        for nic in nics:
+            self.qmp("object-del", {"id": f"nse-capture-{nic}"})
 
     def _dump(self, nic: int, path: Path, maxlen: int | None) -> None:
         options: dict[str, Any] = {
             "qom-type": "filter-dump",
-            "id": "nse-capture",
+            "id": f"nse-capture-{nic}",
             "netdev": self._netdevs[nic],
             "file": str(path),
         }
@@ -1005,7 +1123,9 @@ class Machine:
             options["maxlen"] = maxlen
         self.qmp("object-add", options)
 
-    def _guest_iface(self, nic: int, timeout: float = 60) -> str:
+    def guest_interface(self, nic: int = 0, timeout: float = 60) -> str:
+        """The name NIC *nic* has in the guest, found by its MAC; ``MachineError`` if none has it."""
+        self._nic_indexes(nic)
         mac = self.macs[nic]
         iface = self.succeed(
             f'for d in /sys/class/net/*; do [ "$(cat $d/address)" = {mac} ] && basename $d; done; true',
@@ -1015,18 +1135,40 @@ class Machine:
             raise MachineError(f"{self.name}: no interface with MAC {mac} in the guest")
         return iface
 
-    def mark(self, label: str) -> Beacon:
-        """Send a beacon from the guest on the captured NIC; the capture must see it."""
-        return self._mark(label, 60)
+    def mark(self, label: str, nic: int | None = None) -> Beacon:
+        """Send a beacon from the guest on captured NIC *nic*; its capture must see it.
 
-    def _mark(self, label: str, timeout: float) -> Beacon:
-        if self._capture is None:
+        *nic* may be left out while one capture runs. With several,
+        :meth:`mark_all` sends one on each.
+        """
+        return self._mark(self._captured(nic), label, 60)
+
+    def mark_all(self, label: str) -> dict[int, Beacon]:
+        """:meth:`mark` on every captured NIC, in turn: the beacons, by NIC.
+
+        They bound the same phase in each capture. Each has a token of its own,
+        since two NICs on one network see each other's beacons.
+        """
+        if not self._running:
             raise MachineError(f"{self.name}: no capture is running")
-        capture = self._capture
+        return {nic: self._mark(c, label, 60) for nic, c in sorted(self._running.items())}
+
+    def _captured(self, nic: int | None) -> _Capture:
+        """The capture running on *nic*, or the only one running."""
+        if nic is None and len(self._running) > 1:
+            names = ", ".join(f"nic{i}" for i in sorted(self._running))
+            raise MachineError(f"{self.name}: {names} are being captured: say which one, or all")
+        found = next(iter(self._running.values()), None) if nic is None else self._running.get(nic)
+        if found is None:
+            where = "" if nic is None else f" on nic{nic}"
+            raise MachineError(f"{self.name}: no capture is running{where}")
+        return found
+
+    def _mark(self, capture: _Capture, label: str, timeout: float) -> Beacon:
         if capture.maxlen is not None and _BEACON_BYTES + len(label.encode()) > capture.maxlen:
             raise ValueError(f"beacon {label!r} does not fit in maxlen {capture.maxlen}")
         deadline = time.monotonic() + timeout
-        iface = self._guest_iface(capture.nic, timeout)
+        iface = self.guest_interface(capture.nic, timeout)
         argv, token = beacons.agent_command(iface, label)
         status, out, err = self._exec(shlex.join(argv), timeout=max(deadline - time.monotonic(), 1))
         try:
@@ -1042,30 +1184,60 @@ class Machine:
         return beacon
 
     def stop_capture(
-        self, *, required_bytes: int | None = None, keep: Callable[[Any], bool] | None = None
+        self,
+        nic: int | None = None,
+        *,
+        required_bytes: int | None = None,
+        keep: Callable[[Any], bool] | None = None,
     ) -> tuple[CaptureReport, list[Any]]:
-        """Send the closing beacon, stop the capture, and read it with
+        """Send the closing beacon, stop the capture on *nic*, and read it with
         :meth:`CaptureReport.from_pcap` (same *required_bytes* and *keep*).
+
+        *nic* may be left out while one capture runs. Captures on other NICs go
+        on, and name this one in :attr:`CaptureReport.uncaptured`; to end them
+        together use :meth:`stop_captures`.
 
         QEMU writes frames as it forwards them; the closing beacon is awaited
         in the file for up to 10 s before the filter is removed. If it is
         still missing, the report says so and the window is not complete.
         """
-        if self._capture is None:
-            raise MachineError(f"{self.name}: no capture is running")
-        capture = self._capture
-        try:
-            end = self.mark("stop")
-            search = _Search(capture.path, bytes.fromhex(end.token))
-            deadline = time.monotonic() + 10
-            while search.count() < 2 and time.monotonic() < deadline:  # frame + follow-up
-                time.sleep(0.05)
-        finally:
-            self._capture = None
-            # A swap that failed half-way may have left no filter to remove.
-            with contextlib.suppress(*([MachineError] if capture.problems else [])):
-                self.qmp("object-del", {"id": "nse-capture"})
+        capture = self._captured(nic)
+        self._close([capture])
         return _read_capture(capture, required_bytes=required_bytes, keep=keep)
+
+    def stop_captures(
+        self, *, required_bytes: int | None = None, keep: Callable[[Any], bool] | None = None
+    ) -> dict[int, tuple[CaptureReport, list[Any]]]:
+        """:meth:`stop_capture` for every running capture; each result, by NIC.
+
+        No capture stops before the ``stop`` beacon was sent on every NIC.
+        """
+        if not self._running:
+            raise MachineError(f"{self.name}: no capture is running")
+        captures = [capture for _, capture in sorted(self._running.items())]
+        self._close(captures)
+        return {c.nic: _read_capture(c, required_bytes=required_bytes, keep=keep) for c in captures}
+
+    def _close(self, captures: list[_Capture]) -> None:
+        """End *captures*, each with a beacon awaited in its file; they stop even if one fails."""
+        try:
+            searches = []
+            for capture in captures:
+                end = self._mark(capture, "stop", 60)
+                searches.append(_Search(capture.path, bytes.fromhex(end.token)))
+            deadline = time.monotonic() + 10
+            for search in searches:
+                while search.count() < 2 and time.monotonic() < deadline:  # frame + follow-up
+                    time.sleep(0.05)
+        finally:
+            for capture in captures:
+                del self._running[capture.nic]
+            for other in self._running.values():
+                other.uncaptured.update(capture.nic for capture in captures)
+            for capture in captures:
+                # A swap that failed half-way may have left no filter to remove.
+                with contextlib.suppress(*([MachineError] if capture.problems else [])):
+                    self._disarm([capture.nic])
 
     def power_off(
         self,
@@ -1076,7 +1248,9 @@ class Machine:
         required_bytes: int | None = None,
         keep: Callable[[Any], bool] | None = None,
     ) -> tuple[CaptureReport, list[Any]]:
-        """Power the guest off under the running capture, and read the capture up to its death.
+        """Power the guest off under the one running capture, and read it up to its death.
+
+        With several captures use :meth:`power_off_captures`.
 
         A guest that powers off cannot send a closing beacon. It sends a
         heartbeat every *heartbeat* seconds instead, until it dies, and QEMU's
@@ -1088,31 +1262,57 @@ class Machine:
         The guest needs systemd for the heartbeats to outlive its services;
         elsewhere they may stop early, and the gap then says so.
         """
-        if self._capture is None:
+        nic = self._captured(None).nic
+        return self.power_off_captures(
+            heartbeat=heartbeat,
+            max_gap=max_gap,
+            timeout=timeout,
+            required_bytes=required_bytes,
+            keep=keep,
+        )[nic]
+
+    def power_off_captures(
+        self,
+        *,
+        heartbeat: float = 0.2,
+        max_gap: float = 1.0,
+        timeout: float = 900,
+        required_bytes: int | None = None,
+        keep: Callable[[Any], bool] | None = None,
+    ) -> dict[int, tuple[CaptureReport, list[Any]]]:
+        """:meth:`power_off` under every running capture; each result, by NIC.
+
+        The guest sends heartbeats on each captured NIC, and the one
+        ``SHUTDOWN`` event ends every window. Each report judges its own.
+        """
+        if not self._running:
             raise MachineError(f"{self.name}: no capture is running")
         if not 0 < heartbeat < max_gap:
             raise ValueError("a heartbeat is shorter than max_gap, and longer than 0")
-        capture = self._capture
-        seed, iface = secrets.token_hex(16), self._guest_iface(capture.nic)
-        began, launched = time.monotonic(), time.time()
-        self._start_heartbeats(iface, seed, heartbeat, capture.path)
-        clock_error = time.time() - launched
+        beating = []
+        for nic, capture in sorted(self._running.items()):
+            seed, iface = secrets.token_hex(16), self.guest_interface(nic)
+            began, launched = time.monotonic(), time.time()
+            self._start_heartbeats(iface, seed, heartbeat, capture.path)
+            beating.append((capture, seed, began, launched, time.time() - launched))
         self._agent("guest-shutdown", {"mode": "powerdown"}, reply=False)
         event = self.wait_for_qmp_event("SHUTDOWN", timeout)
-        self.wait_for_shutdown(timeout)  # QEMU closes the capture file as it exits
-        self._capture = None
-        count = int((time.monotonic() - began) / heartbeat) + 2
-        report, packets = _read_capture(capture, required_bytes=required_bytes, keep=keep)
-        stamp = event["timestamp"]
-        terminal = _terminal_event(
-            Path(report.iface),
-            [heartbeat_token(seed, n) for n in range(count)],
-            elapsed=stamp["seconds"] + stamp["microseconds"] / 1e6 - launched,
-            clock_error=clock_error,
-            interval=heartbeat,
-            max_gap=max_gap,
-        )
-        return report.model_copy(update={"terminal": terminal}), packets
+        self.wait_for_shutdown(timeout)  # QEMU closes the capture files as it exits
+        self._running.clear()
+        ended, stamp = time.monotonic(), event["timestamp"]
+        results = {}
+        for capture, seed, began, launched, clock_error in beating:
+            report, packets = _read_capture(capture, required_bytes=required_bytes, keep=keep)
+            terminal = _terminal_event(
+                Path(report.iface),
+                [heartbeat_token(seed, n) for n in range(int((ended - began) / heartbeat) + 2)],
+                elapsed=stamp["seconds"] + stamp["microseconds"] / 1e6 - launched,
+                clock_error=clock_error,
+                interval=heartbeat,
+                max_gap=max_gap,
+            )
+            results[capture.nic] = report.model_copy(update={"terminal": terminal}), packets
+        return results
 
     def _start_heartbeats(self, iface: str, seed: str, interval: float, path: Path) -> None:
         plan = {"iface": iface, "label": "heartbeat", "seed": seed, "interval": interval}
@@ -1173,7 +1373,9 @@ def _read_capture(
     report, packets = CaptureReport.from_pcap(
         path, required_bytes=required_bytes, expected_beacons=capture.expected, keep=keep
     )
-    report = report.model_copy(update={"uncaptured": list(capture.uncaptured)})
+    report = report.model_copy(
+        update={"uncaptured": [f"nic{i}" for i in sorted(capture.uncaptured)]}
+    )
     if errors:
         report = report.model_copy(
             update={"errors": [*report.errors, *errors], "artifact_complete": False}

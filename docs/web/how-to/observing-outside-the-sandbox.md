@@ -212,6 +212,43 @@ and `stop_capture()` returns one report over both links. For a long run,
 tell `stop_capture(required_bytes=...)` how many your check reads: without it,
 `window_complete` is `None` as soon as one frame was cut.
 
+**When the machine has several NICs.** Each has a capture of its own.
+`start_captures()` starts all of them before the first beacon, `mark_all()`
+sends one beacon on each, so a phase has bounds in every capture, and
+`stop_captures()` returns the results by NIC:
+
+```python
+machine.start_captures()
+begin = machine.mark_all("rules loaded")
+...
+for nic, (report, packets) in machine.stop_captures().items():
+    assert report.window_complete, f"nic{nic}: {report.errors}"
+    assert not report.uncaptured
+    after = report.between(packets, begin[nic], report.beacons_expected[-1])
+```
+
+`report.uncaptured` names the NICs of the machine that no capture covered for
+the whole of this window. `start_capture(nic)` and `stop_capture(nic)` work on
+one, and captures started or stopped apart name each other there. While several
+run, `mark()` and `stop_capture()` need the NIC. A swap touches only its own
+NIC's capture.
+
+**When a NIC comes or goes.** `plug(backend)` adds one to the running guest and
+returns its index; `unplug(nic)` removes it. With `capture=True` the capture
+starts before the guest sees the NIC, so its first frames are recorded:
+
+```python
+tap = machine.plug("user,net=10.0.8.0/24", capture=True)
+name = machine.guest_interface(tap)  # what the guest calls it
+machine.succeed(f"ip link set {name} up")
+machine.mark("plugged", tap)
+```
+
+Many guests leave a new interface down until something configures it, and a
+beacon needs it up: `plug()` sends none, so mark the capture yourself. A NIC
+plugged without a capture is in `uncaptured` of the others. Stop a NIC's capture
+before you unplug it: a window needs its closing beacon.
+
 **When the machine powers off.** It cannot send a closing beacon. For a guest
 run by `nse.vm`, `power_off()` ends the window at QEMU's `SHUTDOWN` event, and
 the guest sends heartbeats until it dies:
@@ -227,6 +264,8 @@ print(f"blind for the last {report.terminal.blind_interval:.3f} s")
 when a heartbeat is missing, a gap exceeds `max_gap` (the last gap runs up to
 the event), or a frame follows the event. Even a complete window claims only
 "nothing left, apart from at most `blind_interval` seconds before power-off".
+With several captures, `power_off_captures()` ends them all and returns the
+results by NIC.
 
 **Which packets lie between two beacons.** Every packet `from_pcap` or a live
 capture returns carries `nse_index`, its frame's place in the capture (from
