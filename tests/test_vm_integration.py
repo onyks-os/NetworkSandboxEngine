@@ -169,13 +169,45 @@ def test_a_guest_end_to_end(tmp_path: Path) -> None:
         m.wait_for_agent(300)
         assert m.succeed("cat /proc/sys/kernel/random/boot_id") != boot
 
-        # Power off under capture: heartbeats until the guest dies, then SHUTDOWN.
-        m.start_capture()
-        report, _packets = m.power_off(timeout=120)
-        print(report.terminal)
-        assert report.terminal is not None
-        assert report.terminal.problems == [], report.terminal
-        assert report.window_complete is True, report.errors
+        # A NIC plugged into the running guest, captured from before the guest sees it,
+        # next to one that is captured already (#161, #162).
+        m.start_captures()
+        nic = m.plug("user,net=10.0.8.0/24", capture=True)
+        plugged = m.guest_interface(nic)
+        assert plugged != m.guest_interface(0)
+        m.succeed(f"ip link set {plugged} up")
+        m.wait_until_succeeds(f"ip link show {plugged} | grep -q LOWER_UP", 30)
+        m.succeed(f"ip addr add 10.0.8.15/24 dev {plugged}; ping -c1 -W5 10.0.8.2")
+        begin = m.mark_all("phase")
+        m.succeed(SEND_UDP)  # by the first NIC, which has the route
+        end = m.mark_all("phase end")
+        results = m.stop_captures()
+        for report, _packets in results.values():
+            assert report.window_complete is True, report.errors
+            assert report.uncaptured == []
+        # ARP, from before any beacon on it.
+        assert any(bytes(p)[12:14] == b"\x08\x06" for p in results[nic][1])
+        for i, (report, packets) in results.items():
+            phase = report.between(packets, begin[i], end[i])
+            assert phase is not None
+            assert _udp_to_gateway(phase) == (1 if i == 0 else 0)
+        m.unplug(nic)
+        m.wait_until_succeeds(f"! grep -q {m.macs[nic]} /sys/class/net/*/address", 30)
+
+        # Power off under two captures: heartbeats until the guest dies, then SHUTDOWN.
+        second = m.plug("user,net=10.0.7.0/24", capture=True)
+        other = m.guest_interface(second)
+        m.succeed(f"ip link set {other} up")
+        m.wait_until_succeeds(f"ip link show {other} | grep -q LOWER_UP", 30)
+        m.mark("plugged", second)  # with no beacon the window would vouch for nothing
+        m.start_capture(0)
+        ended = m.power_off_captures(timeout=120)
+        assert sorted(ended) == [0, second]
+        for report, _packets in ended.values():
+            print(report.terminal)
+            assert report.terminal is not None
+            assert report.terminal.problems == [], report.terminal
+            assert report.window_complete is True, report.errors
         assert m.process is not None
         assert m.process.returncode == 0
     assert not (tmp_path / "guest" / "disk.qcow2").exists()

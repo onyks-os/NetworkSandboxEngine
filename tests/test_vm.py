@@ -98,7 +98,10 @@ class FakeGuest:
         self.files: dict[int, Any] = {}
         self.hmp: list[str] = []
         self.links: dict[str, bool] = {}
-        self.pcap: Path | None = None
+        self.pcap: Path | None = None  # what _write() writes to
+        self.pcaps: dict[int, Path] = {}  # by NIC, while its capture runs
+        self.ahead: dict[Path, float] = {}  # each filter-dump counts from its own second
+        self.removed: list[str] = []
         self.stale = True  # the first agent connection finds an old reply first
         self.beacon_frames = 2
         self.suspend_error = False
@@ -106,7 +109,7 @@ class FakeGuest:
         self.refuse_dump = False
         self.boot = BOOT
         self.beats: list[tuple[int, float]] = [(0, -0.4), (1, -0.2), (2, -0.1)]
-        self.seed = ""
+        self.seeds: dict[int, str] = {}  # of the heartbeats, by NIC
         self.last_words: list[tuple[bytes, float]] = []  # frames around the power-off
         self.process = subprocess.Popen(["sleep", "60"])
         self.qmp = Server(control / "qmp", self._qmp, b'{"QMP": {"version": {}}}\n')
@@ -128,7 +131,17 @@ class FakeGuest:
                 return
             self.dumps.append(args)
             self.pcap = Path(args["file"])
+            self.pcaps[int(args["id"].removeprefix("nse-capture-"))] = self.pcap
+            self.ahead[self.pcap] = 7 * len(self.dumps)
             self.pcap.write_bytes(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+        elif name == "object-del":
+            if self.pcaps.pop(int(args["id"].removeprefix("nse-capture-")), None) is None:
+                gone = {"class": "GenericError", "desc": "no such object"}
+                conn.sendall(json.dumps({"error": gone, "id": request["id"]}).encode() + b"\n")
+                return
+            self.removed.append(args["id"])
+        elif name == "netdev_del":
+            self.removed.append(args["id"])
         elif name == "query-status":
             reply["return"] = {"status": "running"}
         elif name == "set_link":
@@ -141,6 +154,7 @@ class FakeGuest:
             self.qmp.emit({"event": "WAKEUP"})
             return
         elif name == "device_del":
+            self.removed.append(args["id"])
             conn.sendall(json.dumps(reply).encode() + b"\n")
             self.qmp.emit({"event": "DEVICE_DELETED", "data": {"device": args["id"]}})
             return
@@ -182,13 +196,15 @@ class FakeGuest:
             argv = [args["path"], *args.get("arg", [])]
             if argv[:2] == ["/bin/sh", "-c"] and "systemd-run" in argv[2]:
                 plan = argv[2][argv[2].rindex('{"iface"') : argv[2].rindex("}") + 1]
-                self.seed = json.loads(plan)["seed"]
-                self._beat(0, time.time())
+                self.seeds[_nic(json.loads(plan)["iface"])] = json.loads(plan)["seed"]
+                self._beat(_nic(json.loads(plan)["iface"]), 0, time.time())
                 argv = ["/bin/true"]
             elif argv[:2] == ["/bin/sh", "-c"] and "python3 -I -S -c" in argv[2]:
                 argv = ["/bin/sh", "-c", f"echo '{json.dumps(self._beacon(argv[2]))}'"]
             elif argv[:2] == ["/bin/sh", "-c"] and "/sys/class/net/" in argv[2]:
-                argv = ["/bin/sh", "-c", "echo eth0"]
+                mac = re.search(r"= ([0-9a-f:]{17}) ", argv[2])
+                assert mac is not None
+                argv = ["/bin/sh", "-c", f"echo eth{int(mac[1][-2:], 16)}"]
             process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.processes[process.pid] = process
             return {"pid": process.pid}
@@ -238,17 +254,18 @@ class FakeGuest:
     def _write(self, frame: bytes, at: float) -> None:
         if self.pcap is not None:
             with self.pcap.open("ab") as pcap:
-                # Each filter-dump counts from the second it was created in.
-                pcap.write(_pcap_record(frame, at + 7 * len(self.dumps)))
+                pcap.write(_pcap_record(frame, at + self.ahead[self.pcap]))
 
-    def _beat(self, n: int, at: float) -> None:
-        self._write(clocked_frame("heartbeat", heartbeat_token(self.seed, n), BOOT, 1, 1), at)
+    def _beat(self, nic: int, n: int, at: float) -> None:
+        self.pcap = self.pcaps[nic]
+        self._write(clocked_frame("heartbeat", heartbeat_token(self.seeds[nic], n), BOOT, 1, 1), at)
 
     def _die(self) -> None:
         """Beat until the power-off, which comes 0.4 s after the first heartbeat."""
         at = time.time() + 0.4
-        for n, offset in self.beats[1:] if self.seed else ():
-            self._beat(n, at + offset)
+        for nic in self.seeds:
+            for n, offset in self.beats[1:]:
+                self._beat(nic, n, at + offset)
         for frame, offset in self.last_words:
             self._write(frame, at + offset)
         stamp = {"seconds": int(at), "microseconds": int(at % 1 * 1e6)}
@@ -277,6 +294,7 @@ class FakeGuest:
                 source_mac=mac,
             ),
         ]
+        self.pcap = self.pcaps.get(_nic(plan["iface"]))
         for frame in frames[: self.beacon_frames]:
             self._write(frame, time.time())
         return {
@@ -297,6 +315,10 @@ class FakeGuest:
 
 
 _NO_REPLY = object()
+
+
+def _nic(iface: str) -> int:
+    return int(iface.removeprefix("eth"))
 
 
 @pytest.fixture
@@ -656,7 +678,7 @@ def test_a_capture_bracketed_by_beacons(machine: tuple[vm.Machine, FakeGuest]) -
     assert report.window_complete is True
     assert len(packets) == 1
     assert middle.token in {s.token for s in report.beacons_seen}
-    assert m._capture is None
+    assert not m._running
 
 
 def test_a_missing_closing_beacon_makes_the_window_incomplete(
@@ -715,13 +737,13 @@ def test_a_new_link_that_never_comes_up_fails_the_swap(
     m, _guest = machine
     calls: list[str] = []
 
-    def mark(label: str, timeout: float) -> None:
+    def mark(capture: Any, label: str, timeout: float) -> None:
         calls.append(label)
         raise vm.MachineError("Network is down")
 
     monkeypatch.setattr(m, "_mark", mark)
     with pytest.raises(vm.MachineError, match="Network is down"):
-        m._mark_when_up("swap", 0.3)
+        m._mark_when_up(vm._Capture(0, None, []), "swap", 0.3)
     assert len(calls) > 1
 
 
@@ -745,11 +767,11 @@ def test_links_whose_clocks_cannot_be_joined_are_an_error(
     m.start_capture()
     mark_when_up = m._mark_when_up
 
-    def change(label: str, timeout: float) -> Any:
+    def change(capture: Any, label: str, timeout: float) -> Any:
         guest.beacon_frames, guest.boot = beacon_frames, boot
         write = guest._write
         monkeypatch.setattr(guest, "_write", lambda frame, at: write(frame, at + ahead))
-        beacon = mark_when_up(label, timeout)
+        beacon = mark_when_up(capture, label, timeout)
         guest.beacon_frames = 2
         return beacon
 
@@ -862,7 +884,7 @@ def test_power_off_needs_a_capture_a_sane_interval_and_heartbeats(
     with monkeypatch.context() as patch:
         patch.setattr(vm.time, "monotonic", lambda: float(next(clock)))
         with pytest.raises(vm.MachineError, match="no heartbeat reached the capture"):
-            m._start_heartbeats("eth0", "0" * 32, 0.1, m._capture.path)  # type: ignore[union-attr]
+            m._start_heartbeats("eth0", "0" * 32, 0.1, m._running[0].path)
     assert guest.process.poll() is None  # not powered off: nothing would have watched it
 
 
@@ -875,7 +897,7 @@ def test_a_beacon_that_cannot_be_sent_stops_the_capture(
     )
     with pytest.raises(vm.MachineError, match="beacon 'start' not sent"):
         m.start_capture()
-    assert m._capture is None
+    assert not m._running
     with pytest.raises(vm.MachineError, match="no capture"):
         m.mark("x")
 
@@ -1078,9 +1100,9 @@ def test_a_repeated_beacon_at_a_swap_joins_nothing(
 
     mark_when_up = m._mark_when_up
 
-    def change(label: str, timeout: float) -> Any:
+    def change(capture: Any, label: str, timeout: float) -> Any:
         monkeypatch.setattr(guest, "_write", twice)
-        beacon = mark_when_up(label, timeout)
+        beacon = mark_when_up(capture, label, timeout)
         monkeypatch.setattr(guest, "_write", write)
         return beacon
 
@@ -1266,3 +1288,198 @@ def test_a_report_names_the_nics_that_were_not_captured(
     report, _packets = m.stop_capture()
     assert report.uncaptured == [f"nic{i}" for i in range(len(m.nics)) if i != 1]
     assert report.uncaptured
+
+
+# --------------------------------------------------------------------------- several NICs
+
+
+_FRAME = b"\xff" * 12 + b"\x08\x00"
+
+
+def _send(guest: FakeGuest, nic: int, text: bytes) -> None:
+    guest.pcap = guest.pcaps[nic]
+    guest._write(_FRAME + text + bytes(46 - len(text)), time.time())
+
+
+def test_captures_on_every_nic_open_and_close_together(
+    machine: tuple[vm.Machine, FakeGuest],
+) -> None:
+    m, guest = machine
+    starts = m.start_captures()
+    assert sorted(starts) == [0, 1]
+    _send(guest, 0, b"zero")
+    _send(guest, 1, b"one")
+    marks = m.mark_all("middle")
+    assert marks[0].token != marks[1].token
+    assert (marks[0].iface, marks[1].iface) == ("eth0", "eth1")
+    results = m.stop_captures()
+    assert sorted(results) == [0, 1]
+    for nic, text in ((0, b"zero"), (1, b"one!")):
+        report, packets = results[nic]
+        assert report.window_complete is True, report.errors
+        assert [b.label for b in report.beacons_seen] == ["start", "middle", "stop"]
+        assert report.uncaptured == []
+        assert len(packets) == 1
+        assert bytes(packets[0])[14:17] == text[:3]
+        assert report.between(packets, starts[nic], marks[nic]) == packets
+    assert not m._running
+    assert guest.pcaps == {}
+
+
+def test_captures_started_or_stopped_apart_name_each_other(
+    machine: tuple[vm.Machine, FakeGuest],
+) -> None:
+    m, _guest = machine
+    m.start_capture(0)
+    m.start_capture(1)  # nic0's window is older, so nic1 was not covered for all of it
+    first, _ = m.stop_capture(0)
+    assert first.uncaptured == ["nic1"]
+    last, _ = m.stop_capture()  # the only one left: no need to say which
+    assert last.uncaptured == ["nic0"]
+
+
+def test_with_several_captures_the_nic_must_be_named(
+    machine: tuple[vm.Machine, FakeGuest],
+) -> None:
+    m, _guest = machine
+    for call in (m.mark_all, lambda _: m.stop_captures(), lambda _: m.power_off_captures()):
+        with pytest.raises(vm.MachineError, match="no capture is running"):
+            call("x")
+    m.start_captures([1, 0])
+    for ambiguous in (lambda: m.mark("x"), m.stop_capture, m.power_off):
+        with pytest.raises(vm.MachineError, match="nic0, nic1 are being captured"):
+            ambiguous()
+    assert m.mark("x", 1).iface == "eth1"
+    m.stop_capture(1)
+    with pytest.raises(vm.MachineError, match="no capture is running on nic1"):
+        m.mark("x", 1)
+    assert m.mark("x").iface == "eth0"
+
+
+def test_start_captures_refuses_what_it_cannot_do(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, guest = machine
+    with pytest.raises(ValueError, match="no NIC"):
+        m.start_captures([])
+    with pytest.raises(ValueError, match="has no nic7"):
+        m.start_captures([0, 7])
+    m.start_capture(1)
+    with pytest.raises(vm.MachineError, match="already running on nic1"):
+        m.start_captures()
+    assert sorted(guest.pcaps) == [1]  # nic0 was not left recording
+
+
+def test_a_capture_that_cannot_start_leaves_none_behind(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, guest = machine
+    dump = m._dump
+
+    def second_fails(nic: int, path: Path, maxlen: int | None) -> None:
+        if nic == 1:
+            raise vm.MachineError("no filter")
+        dump(nic, path, maxlen)
+
+    monkeypatch.setattr(m, "_dump", second_fails)
+    with pytest.raises(vm.MachineError, match="no filter"):
+        m.start_captures()
+    assert not m._running
+    assert guest.pcaps == {}
+
+
+def test_a_swap_leaves_the_other_capture_alone(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, _guest = machine
+    m.start_captures()
+    m.swap_network(1, "user,net=10.0.9.0/24")
+    results = m.stop_captures()
+    assert [b.label for b in results[0][0].beacons_seen] == ["start", "stop"]
+    assert [b.label for b in results[1][0].beacons_seen] == ["start", "unplug", "swap", "stop"]
+    assert all(report.window_complete is True for report, _ in results.values())
+
+
+def test_power_off_ends_every_capture(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, _guest = machine
+    m.start_captures()
+    results = m.power_off_captures()
+    assert sorted(results) == [0, 1]
+    for report, _packets in results.values():
+        assert report.terminal is not None
+        assert report.window_complete is True, report.terminal
+        assert report.uncaptured == []
+
+
+def test_a_nic_is_plugged_and_unplugged(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, guest = machine
+    assert m.plug("user,net=10.0.7.0/24") == 2
+    assert m.macs[2].endswith(":02")
+    assert guest.hmp == [
+        "netdev_add user,net=10.0.7.0/24,id=net2",
+        f"device_add virtio-net-pci,netdev=net2,id=nic2,mac={m.macs[2]}",
+    ]
+    assert m.guest_interface(2) == "eth2"
+    m.block(2)
+    assert guest.links == {"nic2": False}
+    m.start_capture(2)
+    with pytest.raises(vm.MachineError, match="nic2 is being captured"):
+        m.unplug(2)
+    m.stop_capture()
+    m.unplug(2)
+    assert guest.removed[-2:] == ["nic2", "net2"]
+    for gone in (m.block, m.unplug, m.start_capture, m.guest_interface):
+        with pytest.raises(ValueError, match="has no nic2"):
+            gone(2)
+    guest.links.clear()
+    m.block()
+    assert sorted(guest.links) == ["nic0", "nic1"]
+    assert sorted(m.start_captures()) == [0, 1]
+    assert m.stop_captures()[0][0].uncaptured == []
+    assert m.plug("user") == 3  # an index means one NIC for good
+
+
+def test_a_plugged_nic_can_be_captured_before_the_guest_sees_it(
+    machine: tuple[vm.Machine, FakeGuest],
+) -> None:
+    m, guest = machine
+    m.start_captures()
+    nic = m.plug("user", capture=True, maxlen=128)
+    assert guest.dumps[-1]["netdev"] == "net2"
+    assert guest.dumps[-1]["maxlen"] == 128
+    m.mark("plugged", nic)
+    results = m.stop_captures(required_bytes=64)
+    assert [report.uncaptured for report, _ in results.values()] == [[], [], []]
+    assert [b.label for b in results[nic][0].beacons_seen] == ["plugged", "stop"]
+    assert results[nic][0].window_complete is True
+
+
+def test_a_nic_plugged_without_a_capture_is_named_by_the_others(
+    machine: tuple[vm.Machine, FakeGuest],
+) -> None:
+    m, _guest = machine
+    m.start_captures()
+    nic = m.plug("user")
+    m.unplug(nic)  # it was there for a while, and nobody watched it
+    results = m.stop_captures()
+    assert [report.uncaptured for report, _ in results.values()] == [["nic2"], ["nic2"]]
+
+
+def test_a_plug_that_fails_leaves_no_nic(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, guest = machine
+    with pytest.raises(vm.MachineError, match="refused"):
+        m.plug("bad thing")
+    assert len(m.nics) == 2
+    with pytest.raises(ValueError, match="maxlen"):
+        m.plug("user", capture=True, maxlen=1)
+
+    def unseen(*_args: Any) -> Any:
+        raise vm.MachineError("no interface")
+
+    monkeypatch.setattr(m, "guest_interface", unseen)
+    with pytest.raises(vm.MachineError, match="no interface"):
+        m.plug("user", capture=True, timeout=0.1)
+    assert guest.pcaps == {}
+    assert "net2" in guest.removed
+    assert "nic2" in guest.removed
+    assert not m._running
+    with pytest.raises(ValueError, match="has no nic2"):
+        m.block(2)

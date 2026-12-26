@@ -15,6 +15,7 @@ them, not with the file, and the report still counts every record.
 
 from __future__ import annotations
 
+import gc
 import os
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -57,6 +58,7 @@ def _mtime(path: str) -> float:
         return 0.0
 
 
+_COLLECT_EVERY = 256
 _DECODE_ERRORS = 10  # listed one by one; the rest are counted
 
 
@@ -77,6 +79,9 @@ def report_from_pcap(
     packets: list[Any] = []
     sightings: list[BeaconSighting] = []
     beacons_over = beacons_stray = refused = refused_unread = undecodable = 0
+    refused_other_mac = 0
+    other_mac = getattr(keep, "other_mac", None)
+    early = getattr(keep, "nse_frames", False)  # it reads frames: no need to dissect first
     first = last = None
     observed = stored_bytes = observed_bytes = truncated = short = 0
     with scan:
@@ -93,10 +98,16 @@ def report_from_pcap(
                 beacons_over += outcome == "over"
                 beacons_stray += outcome == "stray"
                 continue
+            packet: Any = Frame(
+                record.data, time=record.timestamp, index=position, link_type=contents.link_type
+            )
+            if early and keep is not None and not keep(packet):
+                refused += 1
+                refused_other_mac += other_mac is not None and other_mac(packet)
+                refused_unread += classify(packet).unparsed
+                continue
             if not dissect:
-                packet: Any = Frame(
-                    record.data, time=record.timestamp, index=position, link_type=contents.link_type
-                )
+                pass
             elif decode is None:
                 continue
             else:
@@ -111,9 +122,13 @@ def report_from_pcap(
                     continue
                 packet.time = record.timestamp
                 packet.nse_index = position
-            if keep is not None and not keep(packet):
+            if not early and keep is not None and not keep(packet):
                 refused += 1
                 refused_unread += classify(record.data, link_type=contents.link_type).unparsed
+                if dissect and refused % _COLLECT_EVERY == 0:
+                    # A Scapy packet is a cycle, and Python 3.14 may collect them late.
+                    del packet
+                    gc.collect(0)
                 continue
             packets.append(packet)
             stored_bytes += len(record.data)
@@ -173,6 +188,7 @@ def report_from_pcap(
         beacons_seen=seen,
         keep_filter=str(getattr(keep, "nse_name", "caller")) if refused else None,
         keep_refused_unread=refused_unread,
+        keep_refused_other_mac=refused_other_mac,
         beacons_unexpected=unexpected + beacons_over + beacons_stray,
     )
     return report, packets

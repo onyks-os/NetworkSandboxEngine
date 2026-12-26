@@ -133,7 +133,7 @@ def clock_skew(m: vm.Machine, received: Callable[[], bool]) -> Row:
 def dead_filter(m: vm.Machine, received: Callable[[], bool]) -> Row:
     row = Row(DEAD)
     m.start_capture()
-    m.qmp("qom-set", {"path": "/objects/nse-capture", "property": "status", "value": "off"})
+    m.qmp("qom-set", {"path": "/objects/nse-capture-0", "property": "status", "value": "off"})
     m.succeed(SEND)
     report, packets = m.stop_capture(keep=_is_leak)
     row.leaked = received()

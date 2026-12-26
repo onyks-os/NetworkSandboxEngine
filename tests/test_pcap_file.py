@@ -599,3 +599,28 @@ def test_a_frame_cut_below_what_the_header_promises_is_not_enough(tmp_path: Path
     assert (report.packets_truncated, report.packets_short) == (1, 1)
     assert report.snaplen_sufficient is False
     assert report.window_complete is False
+
+
+def test_a_keep_of_nses_own_spares_the_dissection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What it refuses never becomes a Scapy packet, which is slow and takes memory."""
+    from nse.models import _pcap_report
+
+    decoded = []
+    decoder = _pcap_report._decoder
+
+    def counting(link_type: int | None) -> Any:
+        decode = decoder(link_type)
+        assert decode is not None
+        return lambda data: decoded.append(data) or decode(data)
+
+    monkeypatch.setattr(_pcap_report, "_decoder", counting)
+    path = tmp_path / "x.pcap"
+    mine = bytes(Ether() / IP(dst="10.9.9.9") / UDP(dport=9))
+    pcap.write(path, [(1.0, _udp(b"x")), (2.0, mine), (3.0, _udp(b"y"))])
+    keep = StimulusStream(stimuli.udp("10.9.9.9", 9), period=1).keep_filter()
+    report, packets = CaptureReport.from_pcap(path, keep=keep)
+    assert decoded == [mine]
+    assert [(bytes(p), float(p.time), p.nse_index) for p in packets] == [(mine, 2.0, 1)]
+    assert report.packets_observed == 3

@@ -165,10 +165,29 @@ their way to its destination, and any frame that cannot be read. With
 carries its ID in another form and a bare SYN carries none, so such a filter
 drops the very packets it is meant to keep.
 
+One reading serves several streams. `correlate()` accepts the result for each of
+them:
+
+```python
+from nse import streams
+
+report, packets = CaptureReport.from_pcap(
+    path, expected_beacons=[start, end], keep=streams.keep_filter([dns, udp, tcp])
+)
+```
+
+`source_mac=start.mac` keeps only the frames that one machine sent, and those
+whose address cannot be read. Use it when others send to the same destination.
+It narrows what an absence says: a leak sent from another address is refused.
+Such frames are counted in `report.keep_refused_other_mac`, and the result of
+`correlate()` names the address (`source_mac`) and the count.
+
 A `keep` of your own is recorded in `report.keep_filter` as `"caller"` once it
 refuses a frame, and `correlate()` then makes no claim that rests on an
 absence: it cannot tell whether an attempt was among what was refused. To
 narrow further, read with `keep_filter()` and select from the list it returns.
+What NSE's own filter refuses is never dissected by Scapy, so it is also the
+faster one.
 
 The report is still computed over every record: its counts, times, beacons
 and errors, including a record that cannot be decoded. Only `packets_stored`
@@ -212,6 +231,43 @@ and `stop_capture()` returns one report over both links. For a long run,
 tell `stop_capture(required_bytes=...)` how many your check reads: without it,
 `window_complete` is `None` as soon as one frame was cut.
 
+**When the machine has several NICs.** Each has a capture of its own.
+`start_captures()` starts all of them before the first beacon, `mark_all()`
+sends one beacon on each, so a phase has bounds in every capture, and
+`stop_captures()` returns the results by NIC:
+
+```python
+machine.start_captures()
+begin = machine.mark_all("rules loaded")
+...
+for nic, (report, packets) in machine.stop_captures().items():
+    assert report.window_complete, f"nic{nic}: {report.errors}"
+    assert not report.uncaptured
+    after = report.between(packets, begin[nic], report.beacons_expected[-1])
+```
+
+`report.uncaptured` names the NICs of the machine that no capture covered for
+the whole of this window. `start_capture(nic)` and `stop_capture(nic)` work on
+one, and captures started or stopped apart name each other there. While several
+run, `mark()` and `stop_capture()` need the NIC. A swap touches only its own
+NIC's capture.
+
+**When a NIC comes or goes.** `plug(backend)` adds one to the running guest and
+returns its index; `unplug(nic)` removes it. With `capture=True` the capture
+starts before the guest sees the NIC, so its first frames are recorded:
+
+```python
+tap = machine.plug("user,net=10.0.8.0/24", capture=True)
+name = machine.guest_interface(tap)  # what the guest calls it
+machine.succeed(f"ip link set {name} up")
+machine.mark("plugged", tap)
+```
+
+Many guests leave a new interface down until something configures it, and a
+beacon needs it up: `plug()` sends none, so mark the capture yourself. A NIC
+plugged without a capture is in `uncaptured` of the others. Stop a NIC's capture
+before you unplug it: a window needs its closing beacon.
+
 **When the machine powers off.** It cannot send a closing beacon. For a guest
 run by `nse.vm`, `power_off()` ends the window at QEMU's `SHUTDOWN` event, and
 the guest sends heartbeats until it dies:
@@ -227,6 +283,8 @@ print(f"blind for the last {report.terminal.blind_interval:.3f} s")
 when a heartbeat is missing, a gap exceeds `max_gap` (the last gap runs up to
 the event), or a frame follows the event. Even a complete window claims only
 "nothing left, apart from at most `blind_interval` seconds before power-off".
+With several captures, `power_off_captures()` ends them all and returns the
+results by NIC.
 
 **Which packets lie between two beacons.** Every packet `from_pcap` or a live
 capture returns carries `nse_index`, its frame's place in the capture (from

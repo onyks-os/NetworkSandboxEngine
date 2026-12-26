@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -51,6 +52,7 @@ from nse import _agents
 from nse.core import probe_packets
 from nse.core.paths import BinaryNotFoundError
 from nse.core.process import ManagedProcess, ProcessExitedError, ProcessStartError
+from nse.formats import ip as ip_format
 from nse.models.capture_report import CaptureReport, partial_sample
 from nse.models.clock import ClockMap
 from nse.models.fact import UNKNOWN, Fact
@@ -78,11 +80,13 @@ __all__ = [
     "StreamKeep",
     "StreamStartError",
     "correlate",
+    "keep_filter",
 ]
 
 _STARTED = b'"event": "started"'
 _OUTPUT_LIMIT = 64 * 1024 * 1024
 _DEFAULT_MAX_GAP_PERIODS = 3.0
+_MAC = re.compile(r"[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}")
 
 
 class StreamStartError(RuntimeError):
@@ -148,7 +152,7 @@ class StimulusStream:
         plan, stream_id = self.agent_plan()
         return [python, "-I", "-S", "-c", _agents.source("stimulus"), plan], stream_id
 
-    def keep_filter(self, *, nat: bool = False) -> StreamKeep:
+    def keep_filter(self, *, nat: bool = False, source_mac: str | None = None) -> StreamKeep:
         """A ``keep`` for ``CaptureReport.from_pcap`` that loses no attempt of this stream.
 
         It keeps every frame of the stimulus's transport on its way to the
@@ -156,8 +160,15 @@ class StimulusStream:
         a DNS or STUN probe and a bare SYN carry no text marker to filter by.
         :func:`correlate` accepts packets narrowed by it, and by no other
         ``keep``, as grounds for an absence; pass both the same *nat*.
+
+        With *source_mac* it keeps only frames sent from that address (a
+        beacon's ``mac``), and those whose address cannot be read. An absence
+        then holds for that address alone: a leak sent from another one is
+        refused, and counted in :attr:`CaptureReport.keep_refused_other_mac`.
+
+        For several streams in one capture, see :func:`keep_filter`.
         """
-        return StreamKeep(self.stimulus, nat=nat)
+        return StreamKeep(self.stimulus, nat=nat, source_mac=source_mac)
 
     def agent_plan(self) -> tuple[str, str]:
         """The agent's plan (its one argument, JSON) for a new stream, and that stream's ID.
@@ -449,6 +460,8 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         contradictions=tuple(contradictions),
         cut=stream.cut,
         answered_locally=answered_locally,
+        source_mac=_kept(capture.keep_filter)[1] if capture and capture.keep_filter else None,
+        other_mac_frames=capture.keep_refused_other_mac if capture is not None else 0,
     )
 
 
@@ -505,7 +518,7 @@ def _capture_doubts(
             doubts.append(partial)
         # A filter for any destination also keeps what goes to this one.
         safe = {_keep_name(template.transport, template.destination, nat=n) for n in (nat, True)}
-        if capture.keep_filter is not None and capture.keep_filter not in safe:
+        if capture.keep_filter is not None and not safe & _kept(capture.keep_filter)[0]:
             doubts.append(
                 "from_pcap(keep=) refused frames, and nothing says none was an attempt's: "
                 "use the stream's keep_filter()"
@@ -708,16 +721,69 @@ def _keep_name(transport: str, destination: Endpoint, *, nat: bool) -> str:
     return f"nse: {transport} to {where}"
 
 
-class StreamKeep:
-    """The ``keep`` of :meth:`StimulusStream.keep_filter`: every frame that may be an attempt's."""
+_KEEP_ANY = " or "
+_KEEP_FROM = ", from "
 
-    def __init__(self, stimulus: Stimulus, *, nat: bool = False) -> None:
-        self._template = stimulus._failed("0" * 24, "launch", "")
+
+def _kept(name: str) -> tuple[set[str], str | None]:
+    """What the filter that calls itself *name* keeps, and the one MAC it keeps it from."""
+    kept, _, source_mac = name.partition(_KEEP_FROM)
+    return set(kept.split(_KEEP_ANY)), source_mac or None
+
+
+def keep_filter(
+    streams: Iterable[StimulusStream], *, nat: bool = False, source_mac: str | None = None
+) -> StreamKeep:
+    """One ``keep`` for ``CaptureReport.from_pcap`` that serves every one of *streams*.
+
+    It keeps what :meth:`StimulusStream.keep_filter` would for any of them, so
+    one reading of a capture is enough: :func:`correlate` accepts it for each.
+    *nat* and *source_mac* are those of that method.
+    """
+    stimuli = [stream.stimulus for stream in streams]
+    if not stimuli:
+        raise ValueError("keep_filter needs at least one stream")
+    return StreamKeep(*stimuli, nat=nat, source_mac=source_mac)
+
+
+class StreamKeep:
+    """The ``keep`` of :func:`keep_filter`: every frame that may be an attempt's."""
+
+    #: from_pcap() may ask before Scapy dissects the frame.
+    nse_frames = True
+
+    def __init__(
+        self, *stimuli: Stimulus, nat: bool = False, source_mac: str | None = None
+    ) -> None:
+        if source_mac is not None and not _MAC.fullmatch(source_mac):
+            raise ValueError(f"not a MAC address: {source_mac!r}")
+        templates = [stimulus._failed("0" * 24, "launch", "") for stimulus in stimuli]
+        named = {_keep_name(t.transport, t.destination, nat=nat): t for t in templates}
+        self._templates = list(named.values())
         self._nat = nat
-        self.nse_name = _keep_name(stimulus.transport, self._template.destination, nat=nat)
+        self._source_mac = None if source_mac is None else source_mac.lower()
+        self.nse_name = _KEEP_ANY.join(named)
+        if self._source_mac is not None:
+            self.nse_name += _KEEP_FROM + self._source_mac
 
     def __call__(self, packet: Any) -> bool:
-        return probe_packets.may_be_request(self._template, packet, nat=self._nat)
+        return not self._from_another(packet) and self._matches(packet)
+
+    def other_mac(self, packet: Any) -> bool:
+        """*packet* was refused for its source address alone."""
+        return self._from_another(packet) and self._matches(packet)
+
+    def _matches(self, packet: Any) -> bool:
+        return any(
+            probe_packets.may_be_request(template, packet, nat=self._nat)
+            for template in self._templates
+        )
+
+    def _from_another(self, packet: Any) -> bool:
+        if self._source_mac is None:
+            return False
+        source = ip_format.source_mac(packet)
+        return source is not None and source != self._source_mac
 
 
 def _stream_seq(stream_id: str, probe_id: str) -> int | None:

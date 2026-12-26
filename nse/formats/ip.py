@@ -207,6 +207,20 @@ def classify(packet: Any, *, link_type: int | None = None) -> PacketClass:
     return _classify_bytes(data, link_type)
 
 
+def source_mac(packet: Any) -> str | None:
+    """The Ethernet source address of *packet*, as ``aa:bb:...``; None when it has none to read."""
+    link_type = getattr(packet, "link_type", None) or _link_type_of(packet)
+    if isinstance(packet, (bytes, bytearray, memoryview)) and not isinstance(packet, Frame):
+        link_type = LINKTYPE_ETHERNET
+    if link_type != LINKTYPE_ETHERNET:
+        return None
+    try:
+        data = bytes(packet)[:14]
+    except Exception:
+        return None
+    return data[6:12].hex(":") if len(data) == 14 else None
+
+
 def _link_type_of(packet: Any) -> int | None:
     return {
         "Ether": LINKTYPE_ETHERNET,
