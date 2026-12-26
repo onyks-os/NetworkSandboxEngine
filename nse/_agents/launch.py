@@ -11,8 +11,10 @@ in between.
 
 It speaks the protocol of the probe in :mod:`nse.core.process` on descriptor 0:
 the identity as the kernel reports it, then a wait for ``go``. The agent's source
-is compiled and run only after that. Arguments: the identity (JSON), the agent's
-source, and the agent's own.
+is compiled and run only after that. Arguments: the identity (JSON) and the agent's
+source. The agent's own arguments follow ``go`` on its line, as a JSON list: every
+process can read a command line, and they hold the probe ID that makes a packet
+count as the probe's.
 """
 
 import ctypes
@@ -77,13 +79,19 @@ def main(argv: "list[str]") -> int:
         return 126
     with open("/proc/self/status", "rb") as status:
         os.write(0, status.read() + b"nse-identity-end\n")
-    if os.read(0, 16) != b"go\n":
+    line = b""
+    while not line.endswith(b"\n"):
+        block = os.read(0, 65536)
+        if not block:
+            break
+        line += block
+    if line[:3] != b"go " or line[-1:] != b"\n":
         return 125
     null = os.open("/dev/null", os.O_RDONLY)
     os.dup2(null, 0)
     os.close(null)
     source = argv[2]
-    sys.argv = ["-c", *argv[3:]]
+    sys.argv = ["-c", *json.loads(line[3:])]
     exec(compile(source, "<string>", "exec"), {"__name__": "__main__"})
     return 0
 

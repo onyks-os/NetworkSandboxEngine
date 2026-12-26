@@ -563,7 +563,10 @@ class TraceHarvester:
                     await self._task
                 self.state = HarvestState.TIMEOUT  # lines may be left unread
             except asyncio.CancelledError:
-                self.state = HarvestState.STOPPED
+                self.state = HarvestState.TIMEOUT  # as above: lines may be left unread
+                if not self._task.done():  # it is this call that was cancelled
+                    self._task.cancel()
+                    raise
         if self.state is HarvestState.RUNNING:
             self.state = HarvestState.STOPPED
         return self.state

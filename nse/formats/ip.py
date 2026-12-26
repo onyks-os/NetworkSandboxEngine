@@ -13,7 +13,7 @@ from __future__ import annotations
 import ipaddress
 import itertools
 import struct
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -87,8 +87,9 @@ class PacketClass:
     gre_protocol: int | None = None
     vlan_ids: tuple[int, ...] = ()
     #: IPv4 option numbers in the header (3 for loose source routing), without padding.
+    #: A last 0 says that the option bytes hold something else too, or are malformed.
     ip_options: tuple[int, ...] = ()
-    #: TCP option numbers in the header, without padding.
+    #: TCP option numbers in the header, the same way.
     tcp_options: tuple[int, ...] = ()
     #: The capture holds fewer bytes than the datagram's own lengths say it has.
     cut: bool = False
@@ -289,20 +290,32 @@ def _arp(arp: bytes, vlans: tuple[int, ...]) -> PacketClass:
     return PacketClass("arp", vlan_ids=vlans)
 
 
-def _options(raw: bytes) -> tuple[int, ...]:
-    """The option numbers in an IPv4 or TCP header's option bytes, padding left out."""
-    found, at = [], 0
+#: The sizes a TCP option can have: MSS, window scale, SACK permitted, SACK, timestamps.
+_TCP_SIZES = {2: (4,), 3: (3,), 4: (2,), 5: (10, 18, 26, 34), 8: (10,)}
+
+
+def _options(raw: bytes, sizes: Mapping[int, tuple[int, ...]] | None = None) -> tuple[int, ...]:
+    """The option numbers in an IPv4 or TCP header's option bytes, padding left out.
+
+    A 0 at the end says that the bytes hold more than those options: data after
+    the end of the list, or an option whose length is not one its number (in
+    *sizes*) can have, that runs past the header, or that comes twice.
+    """
+    found: list[int] = []
+    at, odd = 0, False
     while at < len(raw) and raw[at] != 0:  # 0 ends the list
         if raw[at] == 1:  # no-operation, one byte
             at += 1
             continue
-        found.append(raw[at])
-        length = raw[at + 1] if at + 1 < len(raw) else 0
-        if length < 2:  # malformed: what follows cannot be told apart
-            break
+        kind, length = raw[at], raw[at + 1] if at + 1 < len(raw) else 0
+        if sizes is not None:
+            odd = odd or kind in found or length not in sizes.get(kind, (length,))
+        found.append(kind)
+        if length < 2 or at + length > len(raw):  # what follows cannot be told apart
+            return (*found, 0)
         at += length
-    if raw[at + 1 :].strip(b"\x00") and at < len(raw) and raw[at] == 0:
-        found.append(0)  # bytes after the end of the list are data
+    if odd or raw[at + 1 :].strip(b"\x00"):
+        found.append(0)
     return tuple(found)
 
 
@@ -422,7 +435,7 @@ def _upper(protocol: int, payload: bytes, base: dict[str, Any]) -> PacketClass:
     if protocol == 6:
         bits = payload[13]
         base["tcp_flags"] = "".join(c for i, c in enumerate(FLAG_LETTERS) if bits & (1 << i))
-        base["tcp_options"] = _options(payload[20 : (payload[12] >> 4) * 4])
+        base["tcp_options"] = _options(payload[20 : (payload[12] >> 4) * 4], _TCP_SIZES)
     elif protocol in (1, 58):
         base["icmp_type"] = payload[0]
     elif protocol == 47:

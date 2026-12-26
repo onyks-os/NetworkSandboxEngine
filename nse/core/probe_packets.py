@@ -65,20 +65,21 @@ def family_of(address: str) -> int:
 
 
 def extract_probe_id(data: bytes) -> str | None:
-    """The probe ID carried by *data*, wherever this module puts one."""
-    found = _MARKER_RE.search(data)
-    if found:
-        return found.group(1).decode("ascii")
+    """The probe ID carried by *data*, wherever this module puts one; the first of several."""
+    return next(iter(probe_ids(data)), None)
+
+
+def probe_ids(data: bytes) -> tuple[str, ...]:
+    """Every probe ID carried by *data*: a relay may put several payloads into one packet."""
+    found = [match.group(1).decode("ascii") for match in _MARKER_RE.finditer(data)]
     if (
         len(data) >= 20
         and int.from_bytes(data[0:2], "big") in (0x0001, 0x0101)
         and int.from_bytes(data[4:8], "big") == STUN_COOKIE
     ):
-        return data[8:20].hex()
-    found = _DNS_LABEL_RE.search(data)
-    if found:
-        return found.group(1).decode("ascii").lower()
-    return None
+        found.append(data[8:20].hex())
+    found += [match.group(1).decode("ascii").lower() for match in _DNS_LABEL_RE.finditer(data)]
+    return tuple(dict.fromkeys(found))
 
 
 def probe_ids_anywhere(packets: Iterable[Any]) -> dict[str, list[Any]]:
@@ -272,15 +273,48 @@ def unreadable(packets: Iterable[Any]) -> int:
     return sum(1 for packet in packets if ip_format.classify(packet).unparsed)
 
 
+def may_hide(result: StimulusResult, packets: Iterable[Any], *, prefix: str | None = None) -> int:
+    """How many of *packets* may be *result*'s without showing it.
+
+    Besides those nobody can read: a later fragment, which has no transport
+    header; a transport header that does not say where its data starts; and a
+    frame the capture cut before the place of the probe ID. One that carries
+    another probe's ID is that probe's. *prefix*, a stream's ID, stands for the
+    IDs of all its attempts.
+    """
+    reach = _reach(result.payload)
+    count = 0
+    for packet in packets:
+        shape = ip_format.classify(packet)
+        if shape.unparsed:
+            count += 1
+        elif not _transport_matches(result, shape):
+            continue
+        elif shape.carried is None:
+            ids = probe_ids(bytes(packet)) if reach else ()
+            count += not ids or any(i.startswith(prefix or result.probe_id) for i in ids)
+        elif shape.cut and len(shape.carried) < reach:
+            count += not _carried_ids(shape)
+    return count
+
+
+def _reach(payload: bytes) -> int:
+    """How many bytes of *payload* it takes to read its probe ID; 0 when it has none."""
+    found = _MARKER_RE.search(payload) or _DNS_LABEL_RE.search(payload)
+    if found:
+        return found.end()
+    return 20 if probe_ids(payload) else 0  # STUN: the transaction ID
+
+
 def _transport_matches(result: StimulusResult, shape: ip_format.PacketClass) -> bool:
     if result.transport in ("udp", "tcp"):
         return shape.kind == result.transport
     return shape.kind == ("icmp" if result.family == 4 else "icmpv6")
 
 
-def _carried_probe(shape: ip_format.PacketClass) -> str | None:
+def _carried_ids(shape: ip_format.PacketClass) -> tuple[str, ...]:
     # For ICMP the whole message is searched (the type is checked by the caller).
-    return None if shape.carried is None else extract_probe_id(shape.carried)
+    return () if shape.carried is None else probe_ids(shape.carried)
 
 
 def _is_probes(result: StimulusResult, shape: ip_format.PacketClass, port: int | None) -> bool:
@@ -291,9 +325,9 @@ def _is_probes(result: StimulusResult, shape: ip_format.PacketClass, port: int |
     ephemeral port is reused, by a later probe or by an earlier stream in the
     same capture.
     """
-    carried = _carried_probe(shape)
-    if carried is not None:
-        return carried == result.probe_id
+    carried = _carried_ids(shape)
+    if carried:
+        return result.probe_id in carried
     return result.source is not None and port == result.source.port
 
 
@@ -332,7 +366,7 @@ def request_packets(
         if not nat and shape.destination != unscoped(result.destination.address):
             continue
         if result.transport == "icmp":
-            if shape.icmp_type in (8, 128) and _carried_probe(shape) == result.probe_id:
+            if shape.icmp_type in (8, 128) and result.probe_id in _carried_ids(shape):
                 found.append(packet)
             continue
         if nat:
@@ -357,7 +391,9 @@ def may_be_request(result: StimulusResult, packet: Any, *, nat: bool = False) ->
         return True
     if shape.destination != unscoped(result.destination.address):
         return False
-    return result.transport == "icmp" or shape.destination_port == result.destination.port
+    if result.transport == "icmp" or shape.fragment == "non_first":  # it has no ports
+        return True
+    return shape.destination_port == result.destination.port
 
 
 def shape_packets(result: StimulusResult, packets: Iterable[Any]) -> list[Any]:
@@ -441,7 +477,7 @@ def _toward_source(result: StimulusResult, packet: Any) -> bool:
 
 def _nat_request(result: StimulusResult, shape: ip_format.PacketClass) -> bool:
     """*shape* may be *result*'s request, its destination and source rewritten or not."""
-    if _carried_probe(shape) is None:
+    if not _carried_ids(shape):
         return result.source is None or _from_endpoint(
             shape.source, shape.source_port, result.source
         )
@@ -483,8 +519,7 @@ class RequestIndex:
                 continue
             if not _transport_matches(template, shape):
                 continue
-            probe_id = _carried_probe(shape)
-            if probe_id is not None:
+            for probe_id in _carried_ids(shape):
                 self.by_probe.setdefault(probe_id, []).append(packet)
             if template.transport != "icmp" and shape.source_port is not None:
                 self.by_port.setdefault(shape.source_port, []).append(packet)
@@ -526,7 +561,7 @@ def reply_packets(
         if not nat and shape.source != unscoped(result.destination.address):
             continue
         if result.transport == "icmp":
-            if shape.icmp_type in (0, 129) and _carried_probe(shape) == result.probe_id:
+            if shape.icmp_type in (0, 129) and result.probe_id in _carried_ids(shape):
                 found.append(packet)
             continue
         if nat:

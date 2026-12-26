@@ -334,6 +334,15 @@ def run(plan: dict[str, Any]) -> dict[str, Any]:
     }
     try:
         target = sockaddr(family, host, plan.get("port") or 9)
+    except socket.gaierror as exc:  # its scope is no interface here: nothing was tried
+        return {
+            **report,
+            "outcome": "could_not_run",
+            "stage": "connect",
+            "errno": exc.errno,
+            "error": str(exc),
+        }
+    try:
         source = source_address(family, target)
     except HelperError as exc:
         return {

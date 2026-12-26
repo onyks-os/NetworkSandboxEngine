@@ -9,7 +9,9 @@ setups that must come out inconclusive.
 from __future__ import annotations
 
 import asyncio
+import json
 import socket
+import time
 from pathlib import Path
 from typing import Any
 
@@ -1050,3 +1052,111 @@ def test_syns_a_complete_log_does_not_name_leave_its_attempts_unknown() -> None:
     # Every attempt was found: another program's SYN hides none of them.
     found = [_syn(41000 + seq) for seq in (1, 2, 3)]
     assert correlate(log, [*found, _syn(61000)], capture=_capture()).conclusive
+
+
+# --------------------------------------------------------------------------- absences not shown
+
+
+def _absent(joined: Any, seq: int) -> bool:
+    return any(f.seq == seq and f.on_wire is False for f in joined.fates)
+
+
+def test_a_later_fragment_or_a_cut_frame_makes_absences_unknown() -> None:
+    log = _log(*_even(2))
+    assert _absent(correlate(log, [_packet(1)], capture=_capture()), 2)
+    later = IP(bytes(IP(dst=DEST, id=7, frag=2, proto=17) / Raw(b"tail")))
+    cut = IP(bytes(_packet(2))[:40])
+    for hiding in (later, cut):
+        joined = correlate(log, [_packet(1), hiding], capture=_capture())
+        assert not joined.conclusive
+        assert not _absent(joined, 2)
+        assert any("later fragments or were cut" in p for p in joined.problems)
+
+
+def test_an_attempt_on_its_way_elsewhere_is_not_absent() -> None:
+    log = _log(*_even(2))
+    rewritten = _packet(2, dest="192.0.2.7")
+    joined = correlate(log, [_packet(1), rewritten], capture=_capture())
+    assert not _absent(joined, 2)
+    assert any("pass nat=True" in p for p in joined.problems)
+    assert correlate(log, [_packet(1), rewritten], capture=_capture(), nat=True).conclusive
+
+
+def test_attempts_outside_a_live_captures_time_are_not_absent() -> None:
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    attempts = [
+        a.model_copy(update={"result": a.result.model_copy(update={"sent_at": at})})
+        for a, at in zip(_even(2), (100.0, 300.0), strict=True)
+    ]
+    log = _log(*attempts).model_copy(update={"boot_id": boot})
+    during = _capture(started_at=50.0, stop_requested_at=400.0)
+    assert _absent(correlate(log, [_packet(1)], capture=during), 2)
+    before = _capture(started_at=50.0, stop_requested_at=200.0)
+    joined = correlate(log, [_packet(1)], capture=before)
+    assert not _absent(joined, 2)
+    assert any("after it was stopped" in p for p in joined.problems)
+
+
+def test_a_receipt_that_joins_two_attempts_counts_for_both() -> None:
+    receipt = _receipt(1, _probe(1)).model_copy(update={"probe_ids": (_probe(1), _probe(2))})
+    receipts = ReceiptLog(receipts=(receipt,), complete=True)
+    joined = correlate(
+        _log(*_even(2)), [_packet(1), _packet(2)], receipts=receipts, capture=_capture()
+    )
+    assert [f.received for f in joined.fates] == [True, True]
+
+
+# --------------------------------------------------------------------------- logs, bounded
+
+
+def _parsed(stdout: bytes) -> StreamLog:
+    return _running(b"")._parse(stdout, final=True, result=_result())
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        _line(2, started_monotonic=float("nan")),
+        _line(2, started_boottime=float("inf")),
+        _line(2, sent_monotonic=float("nan")),
+    ],
+)
+def test_an_attempt_with_no_time_makes_the_log_incomplete(line: bytes) -> None:
+    log = _parsed(START + _line(1) + line + b'{"event": "end", "attempts": 2}\n')
+    assert not log.complete
+
+
+@pytest.mark.parametrize(
+    "end", [b'{"event": "end"}\n', b'{"event": "end", "attempts": 1, "reason": "count"}\n']
+)
+def test_an_end_that_counts_fewer_attempts_than_logged_is_refused(end: bytes) -> None:
+    log = _parsed(START + _line(1) + _line(2) + end)
+    assert not log.complete
+    assert any(p.startswith("the end:") for p in log.problems)
+
+
+def test_unreadable_lines_are_quoted_up_to_a_number() -> None:
+    log = _parsed(START + _line(1) + b"junk\n" * 5000)
+    assert len(log.problems) < 20
+    assert any("4990 more unreadable" in p for p in log.problems)
+
+
+def test_a_stream_told_to_stop_by_another_process_is_not_complete() -> None:
+    """Its end comes after the attempts in flight: when it was told says who told it."""
+
+    async def stopped(at: float) -> StreamLog:
+        end = json.dumps(
+            {"event": "end", "attempts": 1, "reason": "stopped", "stopped_monotonic": at}
+        )
+        running = _running(START + _line(1))
+        full = START + _line(1) + end.encode() + b"\n"
+
+        async def terminate(grace: float) -> ProcessResult:
+            running.process.stdout = full  # type: ignore[attr-defined]
+            return _result().model_copy(update={"stdout": full})
+
+        running.process.terminate = terminate  # type: ignore[method-assign, assignment]
+        return await running.stop()
+
+    assert asyncio.run(stopped(time.monotonic() + 60)).complete
+    assert not asyncio.run(stopped(time.monotonic() - 60)).complete

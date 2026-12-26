@@ -445,7 +445,8 @@ async def test_nat_recognises_a_probe_whose_destination_was_rewritten(
     capture.packets = [DNAT_REQUEST, DNAT_REPLY]
     stimulus = FakeStimulus(_result())
     strict = await stimuli.observe(SANDBOX, stimulus, settle=0)  # type: ignore[arg-type]
-    assert strict.on_wire is False  # 2.4.0 behaviour: the destination must match
+    assert strict.requests == ()  # the destination must match
+    assert strict.on_wire is UNKNOWN  # but its ID is on the wire: no absence is shown
     rewritten = await stimuli.observe(SANDBOX, stimulus, settle=0, nat=True)  # type: ignore[arg-type]
     assert rewritten.requests == (DNAT_REQUEST,)
     assert rewritten.replies == (DNAT_REPLY,)
@@ -635,3 +636,40 @@ async def test_another_syn_hides_nothing_of_a_probe_that_was_found(
     capture.packets = [_tcp("S"), _tcp("S", sport=61000)]
     seen = await stimuli.observe(SANDBOX, FakeStimulus(lost_reply), settle=0)  # type: ignore[arg-type]
     assert (seen.on_wire, seen.reply_on_wire) == (True, False)
+
+
+# --------------------------------------------------------------------------- the probe, hidden
+
+
+@pytest.mark.asyncio
+async def test_a_later_fragment_or_a_cut_frame_shows_no_absence(capture: SimpleNamespace) -> None:
+    later = IP(src="10.0.1.2", dst="10.0.1.1", id=7, frag=2, proto=17) / Raw(b"tail")
+    for packet in (Ether(bytes(Ether() / later)), Ether(bytes(REQUEST)[:50])):
+        capture.packets = [packet]
+        silent = FakeStimulus(_result(outcome="no_reply", source=None))
+        seen = await stimuli.observe(SANDBOX, silent, settle=0)  # type: ignore[arg-type]
+        assert seen.on_wire is UNKNOWN
+
+
+@pytest.mark.asyncio
+async def test_a_reply_without_its_probe_is_a_contradiction(capture: SimpleNamespace) -> None:
+    capture.packets = [REPLY]
+    seen = await stimuli.observe(SANDBOX, FakeStimulus(_result()), settle=0)  # type: ignore[arg-type]
+    assert (seen.on_wire, seen.reply_on_wire) == (False, True)
+    assert any("saw a reply to the probe but not the probe" in c for c in seen.contradictions())
+
+
+@pytest.mark.asyncio
+async def test_a_window_with_an_undecided_probe_is_not_conclusive(capture: SimpleNamespace) -> None:
+    capture.packets = [DNAT_REQUEST]  # the probe, on its way to another destination
+    silent = FakeStimulus(_result(outcome="no_reply", reply=None, reply_source=None))
+    window = await stimuli.observe_window(SANDBOX, [silent], settle=0)  # type: ignore[arg-type, list-item]
+    assert window.observations[0].on_wire is UNKNOWN
+    assert not window.conclusive
+
+
+@pytest.mark.parametrize("name", ["sent_at", "sent_monotonic", "ended_monotonic"])
+def test_a_probe_report_with_no_time_is_refused(name: str) -> None:
+    report = {"outcome": "sent", "stage": None, name: float("nan")}
+    with pytest.raises(ValueError, match="is not a time"):
+        stimuli.udp("10.0.1.1", 9)._from_report(PROBE, report, None)

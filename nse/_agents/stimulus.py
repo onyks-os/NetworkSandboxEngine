@@ -16,8 +16,9 @@ send; this program performs the socket calls and prints **one** JSON line:
                   from a firewall's drop or reject is reported here: it is the
                   firewall working, not the instrument failing;
     ``could_not_run``  the socket could not even be created or bound (for
-                  example a raw socket without CAP_NET_RAW). No packet can have
-                  been produced, and no firewall was involved.
+                  example a raw socket without CAP_NET_RAW), or the destination's
+                  scope is no interface here (stage ``connect``). No packet can
+                  have been produced, and no firewall was involved.
 
 Anything else (a bad plan, a bug) raises and exits non-zero, which NSE reports
 as ``could_not_run`` too: a broken probe is never mistaken for a blocked one.
@@ -29,7 +30,8 @@ machine's ``boot_id`` and both clocks), then one ``attempt`` line per attempt
 (the report above plus ``seq``, ``probe_id``, ``started_monotonic`` and
 ``started_boottime``), and on SIGTERM, or when ``count`` or ``duration`` is
 reached, waits for the attempts in flight and prints ``{"event": "end"}`` with
-the number of attempts started. Attempt *n* carries probe ID
+the number of attempts started and when it was told to stop
+(``stopped_monotonic``). Attempt *n* carries probe ID
 ``prefix + "%08x" % n``, substituted for the template's ID in the payload.
 
 Standard library only: this runs as the identity under test, which may not be
@@ -141,17 +143,19 @@ class Probe:
 
     def run(self) -> dict[str, Any]:
         transport = self.plan["transport"]
-        if transport == "udp":
-            self._udp()
-        elif transport == "tcp":
-            self._tcp()
-        elif transport == "icmp":
-            self._icmp()
-        else:
+        kinds = {"udp": self._udp, "tcp": self._tcp, "icmp": self._icmp}
+        if transport not in kinds:
             raise ValueError(f"unknown transport {transport!r}")
+        port = 0 if transport == "icmp" else self.plan["port"]
+        try:
+            target = _sockaddr(self.family, self.plan["host"], port)
+        except socket.gaierror as exc:  # no socket call was made: not a refusal
+            self._finish("could_not_run", "connect", exc)
+        else:
+            kinds[transport](target)
         return self.report
 
-    def _udp(self) -> None:
+    def _udp(self, target: Any) -> None:
         sock = self._socket(socket.SOCK_DGRAM)
         if sock is None:
             return
@@ -159,7 +163,6 @@ class Probe:
             if not self._bind(sock):
                 return
             try:
-                target = _sockaddr(self.family, self.plan["host"], self.plan["port"])
                 # Connecting fixes the source address (recorded below) and lets
                 # an ICMP port unreachable surface as ECONNREFUSED on receive.
                 sock.connect(target)
@@ -175,7 +178,7 @@ class Probe:
                 return
             self._receive(sock, lambda: sock.recv(_MAX_REPLY), target)
 
-    def _tcp(self) -> None:
+    def _tcp(self, target: Any) -> None:
         sock = self._socket(socket.SOCK_STREAM)
         if sock is None:
             return
@@ -186,7 +189,6 @@ class Probe:
             sock.settimeout(float(self.plan["connect_timeout"]))
             self._mark_sent()
             try:
-                target = _sockaddr(self.family, self.plan["host"], self.plan["port"])
                 sock.connect(target)
             except TimeoutError:
                 self.report["connected"] = False
@@ -234,7 +236,7 @@ class Probe:
         self.report["reply_source"] = _endpoint(peer)
         self._finish("answered")
 
-    def _icmp(self) -> None:
+    def _icmp(self, target: Any) -> None:
         raw = self.plan.get("socket", "raw") == "raw"
         if self.family == socket.AF_INET6:
             proto, reply_type = socket.IPPROTO_ICMPV6, 129
@@ -246,7 +248,6 @@ class Probe:
         with sock:
             self._mark_sent()
             try:
-                target = _sockaddr(self.family, self.plan["host"], 0)
                 sock.sendto(self.payload, target)
             except OSError as exc:
                 self._finish("refused", "send", exc)
@@ -324,6 +325,7 @@ class Stream:
         # Not a threading.Event: its lock is not reentrant, and the signal handler
         # runs in the thread that waits. set() there could wait for itself forever.
         self.stopping = False
+        self.stopped_at: float | None = None
         self.wake, self._waker = os.pipe()
         self.lock = threading.Lock()
         self.threads: list[threading.Thread] = []
@@ -337,6 +339,7 @@ class Stream:
     def on_sigterm(self, *_: object) -> None:
         if not self.stopping:
             self.stopping = True
+            self.stopped_at = time.monotonic()
             os.write(self._waker, b"x")  # never read: the pipe stays readable
 
     def claim_port(self) -> int | None:
@@ -434,8 +437,10 @@ class Stream:
             self.threads.append(thread)
         for thread in self.threads:
             thread.join()
+        end = {"event": "end", "attempts": seq, "reason": reason}
+        end["stopped_monotonic"] = self.stopped_at
         with self.lock:
-            print(json.dumps({"event": "end", "attempts": seq, "reason": reason}), flush=True)
+            print(json.dumps(end), flush=True)
         return 0
 
 

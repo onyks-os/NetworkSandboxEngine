@@ -80,3 +80,15 @@ def test_cli_uses_explicit_network_for_default_packet_addresses() -> None:
     assert request.packets[0].dst_ip == "198.18.11.2"
     with pytest.raises(SuiteConfigError, match="invalid network"):
         build_case({"rules": "table ip f {}", "network": {"host_v4": "invalid"}}, 0)
+
+
+def test_a_request_starts_a_bounded_number_of_listeners() -> None:
+    from nse.models.test_request import MAX_LISTENERS
+
+    def request(ports: int) -> TestRequest:
+        packets = [{"protocol": "udp", "dst_port": 1 + n} for n in range(ports)]
+        return TestRequest.model_validate({"rules": "table ip t {}", "packets": packets})
+
+    assert len(request(MAX_LISTENERS).packets) == MAX_LISTENERS
+    with pytest.raises(ValueError, match="different destination ports"):
+        request(MAX_LISTENERS + 1)

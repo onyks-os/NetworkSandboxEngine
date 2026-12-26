@@ -497,3 +497,32 @@ def test_nat_a_foreign_packet_does_not_turn_the_probe_into_its_reply() -> None:
     crafted = IP(src="203.0.113.9", dst="198.51.100.7") / UDP(sport=53, dport=61000) / Raw(foreign)
     assert probe_packets.request_packets(result, [leak], nat=True) == [leak]  # the control
     assert probe_packets.request_packets(result, [crafted, leak], nat=True) == [leak]
+
+
+# --------------------------------------------------------------------------- what may hide a probe
+
+
+def test_every_probe_id_of_a_packet_is_found() -> None:
+    other = "f" * 24
+    joined = probe_packets.marker(other) + probe_packets.marker(PROBE)  # as a relay may send
+    assert probe_packets.probe_ids(joined) == (other, PROBE)
+    packet = IP(src="10.0.1.2", dst="192.0.2.1") / UDP(sport=1, dport=53) / Raw(joined)
+    assert probe_packets.request_packets(_result(), [packet]) == [packet]
+    index = probe_packets.RequestIndex(_result(), [packet])
+    assert index.requests(_result()) == [packet]
+
+
+def test_a_later_fragment_or_a_cut_frame_may_hide_the_probe() -> None:
+    result = _result(payload=probe_packets.marker(PROBE))
+    base = IP(src="10.0.1.2", dst="192.0.2.1", id=7)
+    later = IP(bytes(base.copy() / Raw(b"tail")))
+    later.frag, later.proto, later.chksum = 2, 17, None
+    datagram = bytes(base / UDP(sport=40000, dport=53) / Raw(probe_packets.marker(PROBE)))
+    cut = IP(datagram[:40])
+    other = bytes(base / UDP(sport=40000, dport=53) / Raw(probe_packets.marker("f" * 24)))
+    whole = bytes(base / UDP(sport=40000, dport=53) / Raw(b"short"))
+    assert probe_packets.may_hide(result, [IP(bytes(later))]) == 1
+    assert probe_packets.may_hide(result, [cut]) == 1
+    assert probe_packets.may_hide(result, [IP(other), IP(whole)]) == 0
+    assert probe_packets.may_hide(_result(transport="tcp"), [cut]) == 0  # another protocol
+    assert probe_packets.may_be_request(result, IP(bytes(later)))

@@ -320,7 +320,9 @@ systemd-run --wait --pipe --unit=nse-beacon \
     python3 -I -S /usr/local/lib/nse/beacon-agent.py '{"iface": "eth0", "label": "phase-1"}'
 ```
 
-Hand the line it prints to `beacons.agent_report()`.
+Hand the line it prints to `beacons.agent_report()`. Give a `token` where you
+can, and pass it there too: without it, the machine under test chooses the
+beacon.
 
 `ClockMap.from_beacons(report.beacons_seen)` works one boot at a time. Each
 bracketed beacon gives the offset from the sender's `CLOCK_BOOTTIME` to the
@@ -355,12 +357,13 @@ phase began and ended. An attempt is inside only if its whole uncertainty is.
 either side, and makes the slice inconclusive.** Gaps are computed with every
 attempt's uncertainty added, so an uncertainty never hides a gap.
 
-**A packet captured before the beacon that precedes an attempt is not that
-attempt's.** The attempt started after that beacon was sent, so none of its
-packets can have been captured earlier. `ClockMap.not_before(boot_id,
-boottime)` gives that capture time, and `correlate()` does not match an
-earlier packet to the attempt, whatever it carries. An attempt missing from
-the log started after the logged one before it, and gets that one's bound.
+**A packet captured before the beacon that precedes an attempt is not matched
+to it by its source port.** The attempt started after that beacon was sent, so
+an earlier packet from the same port is another probe's.
+`ClockMap.not_before(boot_id, boottime)` gives that capture time. A packet that
+carries the attempt's own probe ID is the attempt's all the same: it was on the
+wire, and `correlate()` reports a contradiction, since the log's times or the
+clock map must be wrong.
 
 The window is inconclusive when:
 

@@ -1,8 +1,10 @@
 """Keep test ownership journals isolated from the machine's real NSE state."""
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from hypothesis import settings
@@ -52,6 +54,17 @@ def resource_kernel(monkeypatch: pytest.MonkeyPatch) -> None:
         return Inspection("owned", resource.name, resource.netns)
 
     monkeypatch.setattr(NetworkResources, "inspect", inspect)
+
+
+def finished(stdout: bytes = b"", stderr: bytes = b"", returncode: int | None = 0) -> MagicMock:
+    """A process of asyncio's that wrote this and ended."""
+    proc = MagicMock(returncode=returncode, wait=AsyncMock(return_value=returncode))
+    for name, data in (("stdout", stdout), ("stderr", stderr)):
+        pipe = asyncio.StreamReader()
+        pipe.feed_data(data)
+        pipe.feed_eof()
+        setattr(proc, name, pipe)
+    return proc
 
 
 def fake_python(directory: Path, body: str) -> str:

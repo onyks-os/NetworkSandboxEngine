@@ -806,17 +806,19 @@ def _at(packet: Any, time: float) -> Any:
     return packet
 
 
-def test_a_packet_captured_before_the_beacon_preceding_an_attempt_is_not_it() -> None:
-    """Attempts start after the beacon at boottime 150; a packet captured before it is older."""
+def test_a_packet_captured_before_the_beacon_preceding_its_attempt_is_a_contradiction() -> None:
+    """Attempts start after the beacon at boottime 150; yet the ID says whose the packet is."""
     log = _cut(_attempts_at({s: 100.0 + 0.1 * s for s in range(1, 4)}), machine_gone=True)
     capture = _complete_capture()
     stale = [_at(_packet(s), 1149.9) for s in (1, 2, 3, 4)]
     joined = correlate(log, stale, capture=capture, clock=_two_beacon_map())
-    assert [f.status for f in joined.fates] == ["sent_not_seen"] * 3
-    assert joined.orphans == []
+    assert [f.status for f in joined.fates] == ["on_wire"] * 4
+    assert len([c for c in joined.contradictions if "before the beacon" in c]) == 3
+    assert not joined.conclusive
     fresh = [_at(_packet(s), 1150.2) for s in (1, 2, 3, 4)]
     joined = correlate(log, fresh, capture=capture, clock=_two_beacon_map())
     assert [f.status for f in joined.fates] == ["on_wire"] * 4
+    assert joined.contradictions == ()
     # Without a clock map nothing bounds the time: the stale packets match.
     assert correlate(log, stale, capture=capture).counts() == {"on_wire": 4}
 

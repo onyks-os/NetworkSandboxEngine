@@ -58,7 +58,8 @@ class NetworkResources:
         result = subprocess.run(
             [*self.prefix(netns), resolve("ip"), "-j", "link", "show"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",  # code in the sandbox names its own links
             check=True,
             timeout=5.0,
         )

@@ -16,8 +16,9 @@ from typing import Any
 import pytest
 
 from conftest import fake_python
-from nse import receivers, stimuli
+from nse import StimulusStream, receivers, stimuli
 from nse._agents import receiver as agent
+from nse.core import probe_packets
 from nse.models.stimulus import Endpoint, ReceiptLog
 from nse.receivers import ReceiverStartError, _parse
 
@@ -506,6 +507,7 @@ def test_a_reply_that_cannot_be_sent_closes_the_connection() -> None:
     broken = Broken()
     closed = []
     state = {"source": ("127.0.0.1", 2), "buffer": b"", "last": 0.0, "unsent": b""}
+    state["local"] = broken.getsockname()
     server.connections[broken] = state  # type: ignore[index]
     server._close = closed.append  # type: ignore[method-assign]
     server._stream(broken)  # type: ignore[arg-type]
@@ -730,3 +732,68 @@ def test_agents_are_not_written_through_a_link(tmp_path: Path) -> None:
     assert victim.read_text() == "mine"
     assert not written["shape"].is_symlink()
     assert "HelperError" in written["shape"].read_text()
+
+
+# --------------------------------------------------------------------------- what may be missing
+
+
+def test_a_receiver_stopped_before_nse_asked_is_not_complete() -> None:
+    assert _parse(_line(1) + _END, [], final=True, since=2.9).complete
+    for end in (_END, _END.replace(b"3.0", b"NaN")):
+        log = _parse(_line(1) + end, [], final=True, since=3.1)
+        assert not log.complete
+
+
+@pytest.mark.asyncio
+async def test_a_receiver_another_process_stopped_says_so(local_sandbox: Any) -> None:
+    receiver = await receivers.udp_echo("127.0.0.1").start(local_sandbox)
+    os.kill(receiver.process.pid, signal.SIGTERM)
+    await asyncio.sleep(0.05)
+    assert not (await receiver.stop()).complete
+
+
+def test_a_receipt_names_every_probe_in_it() -> None:
+    first, second = "a" * 24, "b" * 24
+    data = probe_packets.marker(first) + probe_packets.marker(second)
+    log = _parse(_line(1, data=data.hex(), size=len(data)) + _END, [], final=True)
+    assert log.receipts[0].probe_ids == (first, second)
+    assert len(log.for_probe(first)) == len(log.for_probe(second)) == 1
+
+
+def test_what_a_closed_connection_still_held_is_logged(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent, "_MAX_CONNECTIONS", 1)
+    server, port = _serving("tcp_echo", transports=["tcp"])
+    [listener] = [key.fileobj for key in server.selector.get_map().values()]
+    with socket.create_connection(("127.0.0.1", port), timeout=2) as first:
+        server.serve(rounds=1)
+        first.sendall(b"late")
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            server._accept(listener)  # one too many: the first is closed
+    receipts = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert b"late".hex() in [r.get("data") for r in receipts]
+
+
+def test_a_queue_of_connections_that_overflowed_makes_the_log_incomplete(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert agent._listen_overflows() >= 0
+    server, _port = _serving("tcp_echo", transports=["tcp"])
+    monkeypatch.setattr(agent, "_listen_overflows", lambda: server.overflows + 1)
+    server.drain("sync")
+    log = _parse(capsys.readouterr().out.encode(), [], final=False)
+    assert any("overflowed" in p for p in log.problems)
+
+
+@pytest.mark.asyncio
+async def test_no_command_line_shows_what_makes_a_packet_count(local_sandbox: Any) -> None:
+    """Every user reads /proc/<pid>/cmdline: a probe ID there could be sent by another."""
+    stream = StimulusStream(stimuli.udp("127.0.0.1", 9), period=0.05)
+    running = await stream.start(local_sandbox)
+    try:
+        command = Path(f"/proc/{running.process.pid}/cmdline").read_bytes()
+    finally:
+        log = await running.stop()
+    assert running.stream_id.encode() not in command
+    assert log.attempts

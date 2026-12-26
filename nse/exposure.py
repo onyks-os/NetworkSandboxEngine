@@ -27,6 +27,7 @@ was sent: pair it with a positive control.
 from __future__ import annotations
 
 import ipaddress
+import itertools
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -42,8 +43,11 @@ ExposureStatus = Literal["pass", "fail", "inconclusive"]
 _Window = tuple[Beacon | str, Beacon | str] | tuple[float, float] | tuple[MappedTime, MappedTime]
 
 _SOURCE_ROUTES = frozenset({131, 137})  # IPv4 loose and strict source routing
-#: MSS, window scale, SACK permitted, SACK, timestamps: what every kernel sends.
-_USUAL_TCP_OPTIONS = frozenset({2, 3, 4, 5, 8})
+#: MSS, window scale, SACK permitted, timestamps: what every kernel sends with a query.
+#: Not SACK: up to 32 bytes that the sender chooses.
+_USUAL_TCP_OPTIONS = frozenset({2, 3, 4, 8})
+#: Seconds after which no kernel still waits for the rest of a datagram (RFC 8200, 4.5).
+_REASSEMBLY = 60.0
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,9 @@ class Allowance:
       trailing dot ignored): the UDP or TCP payload of the frame itself, one
       question of a usual type in class IN, no answer or authority records, and
       at most an EDNS record with one cookie and zero padding;
+    * *vlan_ids*: the 802.1Q tags of the frame, outermost first. Without it the
+      allowance takes no tagged frame (VLAN 0, a priority, is no tag): the same
+      address on another VLAN is another host;
     * *window*: two :class:`~nse.models.clock.MappedTime` (a frame within the
       uncertainty of a bound is uncertain), read between two beacons (or their
       tokens), or with a capture
@@ -80,6 +87,7 @@ class Allowance:
     dns_name: str | None = None
     window: _Window | None = None
     endpoints: Collection[tuple[str, int]] | None = None
+    vlan_ids: tuple[int, ...] = ()
     _network: Any = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -160,7 +168,8 @@ def exposure(
     that only ever matches frames an earlier one took is reported unused,
     because nothing needs it. A fragment after the first carries no ports, so
     it goes where the first fragment of its datagram went, when that one was
-    captured.
+    captured. It is uncertain when the fragments do not make up one datagram:
+    a piece is missing, or two overlap.
     """
     frames, reasons = _frames(report, packets, None, window)
     every = {id(f) for f in frames}  # shared by the allowances without a window
@@ -173,12 +182,11 @@ def exposure(
     edges = [_edge(a, frames) for a in allowances]
     shapes = [(f, classify(f)) for f in frames]
     matches: dict[int, Allowance | str | None] = {}
-    first_fragments: dict[tuple[Any, ...], Allowance | str | None] = {}
     for frame, shape in shapes:
         if not shape.unparsed and shape.fragment != "non_first":
             matches[id(frame)] = _match(frame, shape, allowances, placed, edges)
-            if shape.fragment == "first":
-                first_fragments[_datagram(shape)] = matches[id(frame)]
+    for pieces in _datagrams(shapes):
+        _follow_first(pieces, matches, allowances, placed, edges)
     escaped: list[Any] = []
     allowed: list[tuple[Any, Allowance]] = []
     uncertain: list[Any] = []
@@ -190,11 +198,6 @@ def exposure(
             continue
         if id(frame) in matches:
             match = matches[id(frame)]
-        elif _datagram(shape) in first_fragments:
-            match = first_fragments[_datagram(shape)]
-            if isinstance(match, Allowance):  # the later fragment must be in its window too
-                at = next(i for i, a in enumerate(allowances) if a is match)
-                match = _in_window(frame, match, placed[at], edges[at])
         else:
             match = _match(frame, shape, allowances, placed, edges)
         if isinstance(match, Allowance):
@@ -236,13 +239,73 @@ def _uncertainty(unreadable: int, undecided: int) -> list[str]:
     if undecided:
         reasons.append(
             f"{undecided} frame(s) meet an allowance as far as can be told: they are near the "
-            "bounds of its window, which cannot be placed exactly, or were cut"
+            "bounds of its window, which cannot be placed exactly, were cut, or are fragments "
+            "that do not make up one datagram"
         )
     return reasons
 
 
-def _datagram(shape: PacketClass) -> tuple[Any, ...]:
-    return (shape.family, shape.source, shape.destination, shape.protocol, shape.fragment_id)
+_Shaped = tuple[Any, PacketClass]
+
+
+def _datagrams(shapes: Iterable[_Shaped]) -> Iterable[list[_Shaped]]:
+    """The fragments among *shapes*, by the datagram their headers name. An ID that
+    comes back after the time to put a datagram together is another one's."""
+    groups: dict[tuple[Any, ...], list[list[_Shaped]]] = {}
+    for frame, shape in shapes:
+        if shape.unparsed or shape.fragment is None:
+            continue
+        key = shape.family, shape.source, shape.destination, shape.protocol, shape.fragment_id
+        runs = groups.setdefault((*key, shape.vlan_ids), [])
+        if not runs or abs(_captured(frame) - _captured(runs[-1][-1][0])) > _REASSEMBLY:
+            runs.append([])
+        runs[-1].append((frame, shape))
+    return itertools.chain.from_iterable(groups.values())
+
+
+def _captured(frame: Any) -> float:
+    return float(getattr(frame, "time", 0.0))
+
+
+def _whole(pieces: list[_Shaped]) -> bool:
+    """*pieces* make up one datagram: they follow each other, and only the last is a last one."""
+    spans = sorted(
+        (shape.fragment_offset or 0, shape.fragment_length or 0, bool(shape.more_fragments))
+        for _, shape in pieces
+    )
+    end = 0
+    for offset, length, _ in spans:
+        if offset != end:
+            return False
+        end += length
+    return [more for *_, more in spans] == [True] * (len(spans) - 1) + [False]
+
+
+def _follow_first(
+    pieces: list[_Shaped],
+    matches: dict[int, Allowance | str | None],
+    allowances: Sequence[Allowance],
+    placed: list[set[int] | None],
+    edges: list[set[int]],
+) -> None:
+    """Add to *matches* what the later fragments among *pieces* get from the first one."""
+    first = [matches[id(frame)] for frame, shape in pieces if shape.fragment == "first"]
+    if not first:
+        return
+    whole = _whole(pieces)
+    for frame, shape in pieces:
+        if shape.fragment != "non_first":
+            continue
+        match = first[0]
+        if _source_routed(shape):
+            match = None
+        elif isinstance(match, Allowance):  # it must be in the allowance's window too
+            at = next(i for i, a in enumerate(allowances) if a is match)
+            match = _in_window(frame, match, placed[at], edges[at])
+            if match is not None and not whole:
+                own = _match(frame, shape, allowances, placed, edges)
+                match = own if isinstance(own, Allowance) else "uncertain"
+        matches[id(frame)] = match
 
 
 def _place(
@@ -302,12 +365,20 @@ def _match(
     return "uncertain" if could else None
 
 
+def _source_routed(shape: PacketClass) -> bool:
+    return bool(_SOURCE_ROUTES.intersection(shape.ip_options)) or (
+        "routing" in shape.extension_headers
+    )
+
+
 def _meets(frame: Any, shape: PacketClass, allowance: Allowance) -> bool:
     """Whether *frame* meets every field of *allowance* but its window.
 
     A source route names further destinations, so no allowance takes one.
     """
-    if _SOURCE_ROUTES.intersection(shape.ip_options) or "routing" in shape.extension_headers:
+    if _source_routed(shape):
+        return False
+    if tuple(vlan for vlan in shape.vlan_ids if vlan) != tuple(allowance.vlan_ids):
         return False
     if allowance.protocol is not None and shape.kind != allowance.protocol:
         return False

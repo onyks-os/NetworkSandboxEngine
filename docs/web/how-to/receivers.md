@@ -90,7 +90,8 @@ bare SYN, which carries no data.
 
 - a sequence number is missing or a line cannot be read;
 - the receiver's output exceeded the limit and was cut;
-- the receiver exited on its own instead of being stopped;
+- the receiver exited on its own, or another process stopped it before NSE did;
+- a queue of new connections overflowed in its network namespace;
 - the final line was cut off;
 - the receiver did not confirm that it had logged every arrival.
 
@@ -99,6 +100,9 @@ bare SYN, which carries no data.
 does not answer within two seconds, or arrivals kept coming for a second, the
 log is not complete. Answers that a peer does not read wait for that peer
 only (up to 1 MiB, then it gets no more): they do not delay other arrivals.
+
+`receipt.probe_ids` lists every probe ID in the data: a proxy on the way may join
+several payloads into one, and each of those probes was received.
 
 A receipt found in an incomplete log still counts. An absence in an incomplete
 log is not a finding: [`observe()`](observing-a-stimulus.md) reports it as

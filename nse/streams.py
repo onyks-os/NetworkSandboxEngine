@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import functools
 import json
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,6 +61,7 @@ from nse.models.stream import (
     Fate,
     FateStatus,
     Gap,
+    StreamAttempt,
     StreamLog,
     capture_gaps_between,
     capture_spans,
@@ -231,8 +233,11 @@ class RunningStream:
         if self._final is None:
             early = self.log().ended == "stopped"
             budget = self.stream.stimulus._budget()
+            asked = time.monotonic()
             result = await self.process.terminate(grace=budget)
             log = self._parse(self.process.output("stdout"), final=True, result=result)
+            # The end is logged only after the attempts in flight: its own time says more.
+            early = early or (log.stopped_monotonic is not None and log.stopped_monotonic < asked)
             self._final = _stopped_early(log) if early else log
         return self._final
 
@@ -316,9 +321,10 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
     window and :meth:`Correlation.between` are then on the capture's clock, and
     an attempt the map cannot place makes the window inconclusive. A packet
     captured before the beacon that precedes an attempt
-    (:meth:`~nse.models.clock.ClockMap.not_before`) cannot be that attempt's,
-    and is not matched to it; for an attempt missing from the log, the beacon
-    that precedes the logged attempt before it.
+    (:meth:`~nse.models.clock.ClockMap.not_before`) is not matched to it by its
+    source port, which another may have used before. One that carries the
+    attempt's own probe ID is its packet whenever it was captured: the attempt
+    was on the wire, and the times that disagree are a contradiction.
 
     The window is inconclusive (:attr:`Correlation.conclusive` is ``False``)
     when the stream's log is incomplete, when no attempt started for longer
@@ -337,7 +343,8 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         else None
     )
     floors = _floors(stream, clock)
-    hidden = _unnamed_syns(stream, packets, index, floors, nat)
+    logged = {attempt.seq: attempt for attempt in stream.attempts}
+    hidden = _hidden(stream, packets, index, floors, nat, capture)
     capture_doubts = _capture_doubts(stream, packets, capture, nat) + hidden
     problems += capture_doubts + _unrecognisable(stream, packets)
     capture_conclusive = (
@@ -361,25 +368,26 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
     unmarked = ReceiptLog(complete=True)
     if receipts is not None:
         for receipt in receipts.receipts:
-            if receipt.probe_id is not None:
-                by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 0) + 1
+            if receipt.probe_id is None:
+                continue
+            for probe_id in {receipt.probe_id, *receipt.probe_ids}:
+                by_probe[probe_id] = by_probe.get(probe_id, 0) + 1
         unmarked = ReceiptLog(
             receipts=tuple(r for r in receipts.receipts if r.probe_id is None), complete=True
         )
     strays = _stray_connections(stream, unmarked, problems, nat)
 
     fates: list[Fate] = []
-    contradictions: list[str] = []
-    seen = _unlogged_packets(stream, packets, index, problems, floors)
+    contradictions = _too_early(stream, index, floors)
+    seen = _unlogged_packets(stream, packets, index, problems)
     receipted = {
         seq
         for probe_id in by_probe
-        if (seq := _stream_seq(stream.stream_id, probe_id)) is not None
-        and stream.attempt(seq) is None
+        if (seq := _stream_seq(stream.stream_id, probe_id)) is not None and seq not in logged
     }
-    last_logged = max((attempt.seq for attempt in stream.attempts), default=0)
+    last_logged = max(logged, default=0)
     for seq in sorted(set(range(1, last_logged + 1)) | set(seen) | receipted):
-        attempt = stream.attempt(seq)
+        attempt = logged.get(seq)
         if attempt is None:
             fates.append(
                 _unlogged(stream, seq, seen.get(seq), by_probe, capture_conclusive, contradictions)
@@ -388,7 +396,7 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         result = attempt.result
         if index is None:
             on_wire: Fact = UNKNOWN
-        elif _after(index.requests(result), floors.get(seq)):
+        elif _found(index, attempt, floors):
             on_wire = True
         else:
             on_wire = False if capture_conclusive and _recognisable(result) else UNKNOWN
@@ -509,23 +517,102 @@ def _unrecognisable(stream: StreamLog, packets: Iterable[Any] | None) -> list[st
     return problems
 
 
-def _unnamed_syns(
+def _found(
+    index: probe_packets.RequestIndex, attempt: StreamAttempt, floors: dict[int, float]
+) -> bool:
+    """*attempt* is in the capture. Its probe ID is its own; a port was another's before."""
+    return bool(
+        index.by_probe.get(attempt.result.probe_id) and index.requests(attempt.result)
+    ) or bool(_after(index.requests(attempt.result), floors.get(attempt.seq)))
+
+
+def _too_early(
+    stream: StreamLog, index: probe_packets.RequestIndex | None, floors: dict[int, float]
+) -> list[str]:
+    """Contradictions of attempts whose own packet was captured before the log says they began."""
+    if index is None:
+        return []
+    return [
+        f"seq {attempt.seq}: a packet with its probe ID was captured before the beacon that "
+        "precedes it: the log's times, or the clock map, are wrong"
+        for attempt in stream.attempts
+        if (carrying := index.by_probe.get(attempt.result.probe_id))
+        and len(_after(carrying, floors.get(attempt.seq))) < len(carrying)
+    ]
+
+
+def _hidden(
     stream: StreamLog,
-    packets: Iterable[Any] | None,
+    packets: list[Any] | None,
     index: probe_packets.RequestIndex | None,
     floors: dict[int, float],
     nat: bool,
+    capture: CaptureReport | None,
+) -> list[str]:
+    """Why attempts that were not found may have been on the wire all the same."""
+    if packets is None or index is None:
+        return []
+    missing = [
+        attempt.result
+        for attempt in stream.attempts
+        if attempt.result.outcome != "could_not_run" and not _found(index, attempt, floors)
+    ]
+    doubts = _unnamed_syns(stream, packets, floors, nat, bool(missing))
+    if not missing:
+        return doubts
+    template = stream.attempts[0].result
+    unread = probe_packets.unreadable(packets)  # counted by _capture_doubts()
+    unread = probe_packets.may_hide(template, packets, prefix=stream.stream_id) - unread
+    if unread:
+        doubts.append(
+            f"{unread} captured frame(s) are later fragments or were cut before the place of a "
+            "probe ID: any of them may be an attempt's"
+        )
+    if not nat:
+        anywhere = probe_packets.RequestIndex(template, packets, nat=True)
+        elsewhere = sum(bool(anywhere.requests(result)) for result in missing)
+        if elsewhere:
+            doubts.append(
+                f"{elsewhere} attempt(s) are in the capture on their way to another "
+                "destination: pass nat=True if a NAT rewrites it"
+            )
+    outside = _outside(stream, missing, capture)
+    if outside:
+        doubts.append(
+            f"{outside} attempt(s) were sent before the capture started or after it was stopped"
+        )
+    return doubts
+
+
+def _outside(
+    stream: StreamLog, results: list[StimulusResult], capture: CaptureReport | None
+) -> int:
+    """How many of *results* this host sent while its live capture was not running."""
+    if capture is None or capture.source != "live" or capture.started_at is None:
+        return 0
+    if stream.boot_id is None or stream.boot_id != _own_boot_id():
+        return 0  # another machine's clock
+    start, stop = capture.started_at, capture.stop_requested_at
+    sent = [result.sent_at for result in results if result.sent_at is not None]
+    return sum(at < start or (stop is not None and at > stop) for at in sent)
+
+
+def _unnamed_syns(
+    stream: StreamLog,
+    packets: list[Any],
+    floors: dict[int, float],
+    nat: bool,
+    missing: bool,
 ) -> list[str]:
     """Doubts about SYNs from a source port the log does not name: whose are they?
 
     A bare SYN is known only by the port the log gives, and a NAT or a false log
-    makes that wrong. When every attempt was found they are somebody else's,
+    makes that wrong. When no attempt is *missing* they are somebody else's,
     unless the log was cut and the stream went on.
     """
-    if packets is None or index is None or stream.attempts[0].result.transport != "tcp":
+    if stream.attempts[0].result.transport != "tcp":
         return []
     results = [attempt.result for attempt in stream.attempts]
-    missing = any(r.outcome != "could_not_run" and not index.requests(r) for r in results)
     if stream.cut is None and not missing:
         return []
     syns = _after(
@@ -641,26 +728,20 @@ def _unlogged_packets(
     packets: Iterable[Any] | None,
     index: probe_packets.RequestIndex | None,
     problems: list[str],
-    floors: dict[int, float],
 ) -> dict[int, list[Any]]:
-    """The captured packets of attempts the log lacks, per sequence number.
-
-    An unlogged attempt started after the logged one before it, so it cannot
-    have been captured before that one's floor.
-    """
+    """The captured packets of attempts the log lacks, per sequence number."""
     if packets is None:
         return {}
     found: dict[int, list[Any]] = {}
     if index is not None:
         template = stream.attempts[0].result
+        logged = {attempt.seq for attempt in stream.attempts}
         for probe_id in index.probe_ids(stream.stream_id):
             seq = _stream_seq(stream.stream_id, probe_id)
-            if seq is None or stream.attempt(seq) is not None:
+            if seq is None or seq in logged:
                 continue
-            below = [floor for logged, floor in floors.items() if logged < seq]
-            requests = _after(
-                index.requests(template.model_copy(update={"probe_id": probe_id, "source": None})),
-                max(below, default=None),
+            requests = index.requests(
+                template.model_copy(update={"probe_id": probe_id, "source": None})
             )
             if requests:
                 found[seq] = requests

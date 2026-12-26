@@ -465,7 +465,13 @@ def _launch_command(args: Sequence[str], identity: ProcessIdentity) -> list[str]
     python = args[0] if "/" in args[0] else resolve(args[0])
     if not os.access(python, os.X_OK):
         raise ProcessStartError(f"program {python!r} not found", "program_not_found")
-    return [python, *args[1:4], _agents.source("launch"), json.dumps(plan), *args[4:]]
+    return [python, *args[1:4], _agents.source("launch"), json.dumps(plan), args[4]]
+
+
+def _go(args: Sequence[str]) -> bytes:
+    """What lets the chain of :func:`_launch_command` run *args*: an agent's arguments
+    come with it, because its command line is no secret."""
+    return b"go " + json.dumps(args[5:]).encode() + b"\n" if _agents.is_agent(args) else b"go\n"
 
 
 def _cap_last_cap() -> int:
@@ -906,7 +912,7 @@ async def spawn_process(  # noqa: C901 - #68: may not grow; refactor only where 
 
     started_at = time.time()
     try:
-        await asyncio.get_running_loop().sock_sendall(handshake, b"go\n")
+        await asyncio.get_running_loop().sock_sendall(handshake, _go(args))
     finally:
         handshake.close()
     logger.info("Started %s (pid %d) as uid %d", args, proc.pid, observed.uids[1])

@@ -25,6 +25,7 @@ from unittest.mock import patch
 
 import pytest
 
+from nse.core import paths
 from nse.core.paths import (
     TRUSTED_DIRS,
     BinaryNotFoundError,
@@ -403,3 +404,53 @@ def test_the_directory_of_a_links_target_counts(tmp_path: Path) -> None:
         elsewhere.chmod(0o777)
         with pytest.raises(UnsafeBinaryError):
             resolve("nft")
+
+
+# ---------------------------------------------------------------------------
+# Everything on the way to a path
+# ---------------------------------------------------------------------------
+
+
+def test_the_way_to_a_path_names_every_folder_and_link(tmp_path: Path) -> None:
+    real = tmp_path / "real" / "bin"
+    real.mkdir(parents=True)
+    _plant(real, "nft")
+    (tmp_path / "middle").symlink_to("real")
+    (tmp_path / "link").symlink_to(tmp_path / "middle" / "bin")
+    hops = paths.way(tmp_path / "link" / ".." / "bin" / "nft")
+    for hop in (Path("/"), tmp_path, tmp_path / "link", tmp_path / "middle", real / "nft"):
+        assert hop in hops
+    (tmp_path / "loop").symlink_to("loop")
+    with pytest.raises(OSError, match="loop"):
+        paths.way(tmp_path / "loop")
+
+
+def test_a_binary_below_a_folder_another_user_can_change_is_not_safe(tmp_path: Path) -> None:
+    """Its own folder is root's, and one above is not: that one can be put aside."""
+    program = Path(resolve("nft"))
+    assert paths._is_safely_owned(program)
+    (tmp_path / "bin").symlink_to(program.parent)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o777)
+    (shared / "bin").symlink_to(program.parent)
+    assert not paths._is_safely_owned(shared / "bin" / program.name)
+
+
+def test_what_another_user_planted_in_a_shared_folder_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("SUDO_UID", raising=False)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o1777)
+    (shared / "out").symlink_to(tmp_path)
+    monkeypatch.setattr(paths, "way", lambda path: [path.parent, path, path / "new"])
+    assert paths.planted(shared / "out") is None
+    owner = os.getuid()
+    if owner:  # root's own are trusted by everyone
+        monkeypatch.setattr(paths.os, "getuid", lambda: owner + 1)
+        assert paths.planted(shared / "out") == shared / "out"
+        assert paths.planted(shared) is None  # another's folder, where nobody else can write
+        monkeypatch.setenv("SUDO_UID", str(owner))
+        assert paths.planted(shared / "out") is None

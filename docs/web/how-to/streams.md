@@ -119,8 +119,8 @@ whenever an instrument cannot vouch for the window:
   packet, so it covers no time. A stream of them is one long gap, and a stream
   with no attempt that could run tested nothing.
 - **The stream's log is incomplete.** Sequence numbers are missing, a line was
-  cut or unreadable, the output limit was hit, or the stream did not report its
-  end. A log read while the stream is still running is not final either. A
+  cut or unreadable, the output limit was hit, the stream did not report its
+  end, or another process stopped it. A log read while the stream is still running is not final either. A
   stream its machine ended (rebooted, or powered off) can still be judged up
   to its last attempt: see
   [Observing Outside the Sandbox](observing-outside-the-sandbox.md#a-stream-its-machine-ended).
@@ -131,6 +131,10 @@ whenever an instrument cannot vouch for the window:
   `keep` other than the stream's own
   ([`keep_filter()`](observing-outside-the-sandbox.md#2-a-pcap-file-nse-did-not-capture)),
   or frames that cannot be read. Packets that *were* seen still count.
+- **A missing attempt may be in the capture unseen.** A later fragment, or a
+  frame cut before the place of the probe ID, may be its packet; the attempt may
+  be in the capture on its way to another destination (pass `nat=True`); or it
+  was sent before this machine's live capture started or after it was stopped.
 - **Bare SYNs are missing from the log.** A `tcp_connect` probe carries no
   probe ID, so the capture cannot say whether an attempt the log lost left.
 - **The receiver's log is incomplete.**

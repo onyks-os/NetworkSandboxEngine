@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import errno
+import hashlib
 import json
 import os
 import sys
@@ -37,9 +39,10 @@ except ImportError:
 from pydantic import ValidationError
 
 from nse.core.netns_controller import NetnsController
+from nse.core.paths import planted
 from nse.core.pipeline import run_test_pipeline_report
 from nse.core.verdicts import collect_oracle_errors, reduce_verdicts, trace_verdicts
-from nse.models.artifacts import ArtifactEntry, artifact_entry, write_text_atomic
+from nse.models.artifacts import ArtifactEntry, write_text_atomic
 from nse.models.experiment_report import ExperimentReport
 from nse.models.network_config import GatewayNetwork, SimpleNetwork
 from nse.models.test_request import PacketSpec, TestRequest, TopologyType
@@ -334,8 +337,22 @@ def _suite_loader() -> Any:
 
 def load_suite(path: str) -> list[dict[str, Any]]:
     """Read a suite file and return its test-case list."""
-    with open(path) as handle:
-        data = json.load(handle) if path.endswith(".json") else yaml.load(handle, _suite_loader())
+    return read_suite(path)[0]
+
+
+def read_suite(path: str) -> tuple[list[dict[str, Any]], ArtifactEntry]:
+    """A suite file's test cases, and the entry of the very bytes they were read from."""
+    raw = Path(path).read_bytes()
+    text = raw.decode("utf-8")
+    entry = ArtifactEntry(
+        path=os.path.abspath(path), sha256=hashlib.sha256(raw).hexdigest(), size=len(raw)
+    )
+    return _suite_cases(
+        json.loads(text) if path.endswith(".json") else yaml.load(text, _suite_loader())
+    ), entry
+
+
+def _suite_cases(data: Any) -> list[dict[str, Any]]:
 
     if not isinstance(data, dict):
         raise SuiteConfigError("suite file must contain a mapping with a 'tests' key")
@@ -473,17 +490,11 @@ def _case_record(
     }
 
 
-def _suite_entry(path: str) -> dict[str, Any] | None:
-    try:
-        return artifact_entry(path).model_dump(mode="json")
-    except OSError:
-        return None
-
-
 def write_reports(
     directory: str | os.PathLike[str],
     *,
     suite_path: str,
+    suite: ArtifactEntry | None,
     records: list[dict[str, Any]],
     outcome: SuiteOutcome | None,
     error: str | None = None,
@@ -491,10 +502,15 @@ def write_reports(
     """Write ``report.json`` then ``manifest.json`` into *directory*, atomically.
 
     Called on every exit, including an unreadable suite or an interruption, so a
-    failed run still leaves its evidence. The manifest lists the report and every
-    artifact the experiments recorded, each with its SHA-256.
+    failed run still leaves its evidence. *suite* is the entry :func:`read_suite`
+    gave; None when the file could not be read. The manifest lists the report and every
+    artifact the experiments recorded, each with its SHA-256. ``PermissionError`` when
+    another user put *directory*, or a link on the way to it, where it is.
     """
     target = Path(directory)
+    _refuse_planted(target)
+    target.mkdir(parents=True, exist_ok=True)
+    _refuse_planted(target)
     summary = (
         None
         if outcome is None
@@ -509,7 +525,10 @@ def write_reports(
     report = {
         "schema": SUITE_SCHEMA,
         "schema_version": REPORT_SCHEMA_VERSION,
-        "suite": {"path": os.path.abspath(suite_path), "file": _suite_entry(suite_path)},
+        "suite": {
+            "path": os.path.abspath(suite_path),
+            "file": None if suite is None else suite.model_dump(mode="json"),
+        },
         "summary": summary,
         "error": error,
         "cases": records,
@@ -530,6 +549,14 @@ def write_reports(
         json.dumps(manifest, sort_keys=True, indent=2, ensure_ascii=False) + "\n",
     )
     return entries
+
+
+def _refuse_planted(directory: Path) -> None:
+    where = planted(directory)
+    if where is not None:
+        raise PermissionError(
+            errno.EPERM, "another user put this on the way to the report", str(where)
+        )
 
 
 def _report(outcome: CaseOutcome) -> None:
@@ -579,6 +606,7 @@ def main() -> None:
         force=True,
     )
     records: list[dict[str, Any]] = []
+    suite: ArtifactEntry | None = None
 
     def save(outcome: SuiteOutcome | None, error: str | None = None) -> None:
         if args.report_dir is None:
@@ -587,6 +615,7 @@ def main() -> None:
             write_reports(
                 args.report_dir,
                 suite_path=args.file,
+                suite=suite,
                 records=records,
                 outcome=outcome,
                 error=error,
@@ -598,7 +627,7 @@ def main() -> None:
 
     print(f"[NSE] Loading test suite from: {args.file}")
     try:
-        cases = load_suite(args.file)
+        cases, suite = read_suite(args.file)
     except (SuiteConfigError, OSError, ValueError) as exc:
         print(f"Error reading test suite file: {exc}", file=sys.stderr)
         save(None, f"cannot read the suite: {exc}")

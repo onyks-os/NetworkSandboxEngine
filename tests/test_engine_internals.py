@@ -24,6 +24,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from conftest import finished
 from nse import PacketSpec, RuleEngine, RuleValidationError, mac_address
 from nse.core.mock_listener import run_tcp_server, run_udp_server
 from nse.core.naming import (
@@ -544,9 +545,7 @@ def test_udp_mock_listener_exits_when_the_port_is_taken() -> None:
 async def test_sandbox_exec_returns_output() -> None:
     from nse.core.netns_controller import NamespaceSandbox
 
-    proc = MagicMock()
-    proc.communicate = _async_return((b"hello", b""))
-    proc.returncode = 0
+    proc = finished(b"hello", b"", 0)
 
     with patch("asyncio.create_subprocess_exec", _async_return(proc)):
         sandbox = NamespaceSandbox(
@@ -560,9 +559,7 @@ async def test_sandbox_exec_returns_output() -> None:
 async def test_sandbox_exec_raises_on_failure() -> None:
     from nse.core.netns_controller import NamespaceSandbox
 
-    proc = MagicMock()
-    proc.communicate = _async_return((b"", b"boom"))
-    proc.returncode = 2
+    proc = finished(b"", b"boom", 2)
 
     sandbox = NamespaceSandbox(
         MagicMock(exec_prefix=lambda n: [resolve("ip"), "netns", "exec", n]), "nse_x"
@@ -578,9 +575,7 @@ async def test_sandbox_exec_raises_on_failure() -> None:
 async def test_sandbox_exec_treats_a_missing_returncode_as_failure() -> None:
     from nse.core.netns_controller import NamespaceSandbox
 
-    proc = MagicMock()
-    proc.communicate = _async_return((b"", b""))
-    proc.returncode = None
+    proc = finished(b"", b"", None)
 
     sandbox = NamespaceSandbox(
         MagicMock(exec_prefix=lambda n: [resolve("ip"), "netns", "exec", n]), "nse_x"
@@ -632,7 +627,7 @@ async def test_sandbox_inject_packet_propagates_the_controller_nsenter_choice(
     with patch("nse.core.scapy_injector.ScapyInjector", factory):
         sandbox = NamespaceSandbox(MagicMock(use_nsenter=use_nsenter), "nse_x")
         await sandbox.inject_packet("udp", 53, "10.0.1.2")
-    assert built == [{"use_nsenter": use_nsenter}]
+    assert built == [{"use_nsenter": use_nsenter, "inside": ()}]  # always from the host's end
 
 
 def _async_return(value: object):  # type: ignore[no-untyped-def]

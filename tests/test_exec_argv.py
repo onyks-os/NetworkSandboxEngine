@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from conftest import finished
 from nse import NetnsController
 from nse.core.netns_controller import NamespaceSandbox
 from nse.core.utils import is_in_container
@@ -95,13 +96,7 @@ async def test_the_namespace_prefix_is_prepended_unchanged() -> None:
 
     async def spawn(*args: Any, **kwargs: Any) -> Any:
         calls.append(args)
-        proc = MagicMock(returncode=0)
-
-        async def communicate() -> tuple[bytes, bytes]:
-            return b"", b""
-
-        proc.communicate = communicate
-        return proc
+        return finished()
 
     sandbox = _sandbox(["/usr/sbin/ip", "netns", "exec", "nse_x"])
     with patch("asyncio.create_subprocess_exec", spawn):
@@ -175,3 +170,22 @@ async def test_literal_arguments_inside_a_real_namespace(
         with pytest.raises(subprocess.CalledProcessError) as caught:
             await ns.exec_argv([sys.executable, "-c", "import sys; sys.exit(7)"])
         assert caught.value.returncode == 7
+
+
+@pytest.mark.parametrize("redirect", ["", " >&2"])
+async def test_a_program_that_never_stops_writing_is_killed(
+    monkeypatch: pytest.MonkeyPatch, redirect: str
+) -> None:
+    monkeypatch.setattr("nse.core.netns_controller._EXEC_OUTPUT_LIMIT", 1 << 20)
+    with pytest.raises(RuntimeError, match="wrote more than 1048576 bytes"):
+        await asyncio.wait_for(_sandbox().exec_argv(["sh", "-c", f"exec yes{redirect}"]), 10)
+
+
+async def test_a_cancelled_program_with_unread_output_is_gone(tmp_path: Path) -> None:
+    pid = tmp_path / "pid"
+    call = _sandbox().exec_argv(
+        ["sh", "-c", f"echo $$ > {pid}; head -c 100000 /dev/zero; exec sleep 60"]
+    )
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(call, 0.3)
+    assert not Path(f"/proc/{pid.read_text().strip()}").exists()

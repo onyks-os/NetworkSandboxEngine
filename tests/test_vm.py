@@ -715,11 +715,11 @@ def test_a_new_link_that_never_comes_up_fails_the_swap(
     m, _guest = machine
     calls: list[str] = []
 
-    def mark(label: str) -> None:
+    def mark(label: str, timeout: float) -> None:
         calls.append(label)
         raise vm.MachineError("Network is down")
 
-    monkeypatch.setattr(m, "mark", mark)
+    monkeypatch.setattr(m, "_mark", mark)
     with pytest.raises(vm.MachineError, match="Network is down"):
         m._mark_when_up("swap", 0.3)
     assert len(calls) > 1
@@ -1159,3 +1159,100 @@ def test_a_work_folder_others_can_change_is_refused_without_a_digest_too(
     with pytest.raises(vm.MachineError, match="can be changed by another user"):
         m.start()
     assert not (m.work / "qemu.log").exists()
+
+
+# --------------------------------------------------------------------------- one deadline per call
+
+
+@pytest.fixture
+def unanswered(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> vm.Machine:
+    """A guest whose agent answered once and then went silent."""
+    m, _guest = machine
+    m.wait_for_agent()
+
+    def silent(*_: Any, **__: Any) -> Any:
+        time.sleep(0.05)
+        raise vm.MachineError("no answer")
+
+    monkeypatch.setattr(m, "_agent", silent)
+    return m
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda m, path: m.execute("true", timeout=0.3),
+        lambda m, path: asyncio.run(m.run_process(["true"], timeout=0.3)),
+        lambda m, path: m.copy_from_machine("/etc/hostname", path / "out", timeout=0.3),
+    ],
+    ids=["execute", "run_process", "copy_from_machine"],
+)
+def test_a_silent_agent_does_not_outlast_the_callers_timeout(
+    unanswered: vm.Machine, tmp_path: Path, call: Any
+) -> None:
+    began = time.monotonic()
+    with pytest.raises((TimeoutError, vm.MachineError)):
+        call(unanswered, tmp_path)
+    assert time.monotonic() - began < 5
+
+
+def test_a_copy_into_the_guest_ends_at_its_timeout(
+    machine: tuple[vm.Machine, FakeGuest], tmp_path: Path
+) -> None:
+    m, _guest = machine
+    (tmp_path / "source").write_bytes(b"x" * 100)
+    with pytest.raises(TimeoutError):
+        m.copy_from_host(tmp_path / "source", str(tmp_path / "target"), timeout=0)
+
+
+# --------------------------------------------------------------------------- the work folder
+
+
+def _starting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **options: Any) -> vm.Machine:
+    info = json.dumps({"format": "raw", "virtual-size": 1 << 20})
+    monkeypatch.setattr(vm, "_run", lambda argv: info if argv[1] == "info" else "")
+    monkeypatch.setattr(vm, "_tool", lambda name: name)
+    return vm.Machine("box", tmp_path / "base", tmp_path, qemu="false", **options)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_the_work_folder_is_its_users_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing: bool
+) -> None:
+    m = _starting(tmp_path, monkeypatch)
+    if existing:
+        m.work.mkdir(mode=0o755)
+    with pytest.raises(vm.MachineError):  # "false" is no QEMU
+        m.start()
+    assert m.work.stat().st_mode & 0o777 == 0o700
+
+
+def test_an_image_nobody_vouches_for_is_warned_about(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "base").write_bytes(b"image")
+    with pytest.raises(vm.MachineError):
+        _starting(tmp_path, monkeypatch).start()
+    assert "booted unchecked" in caplog.text
+    caplog.clear()
+    digest = f"sha256:{hashlib.sha256(b'image').hexdigest()}"
+    with pytest.raises(vm.MachineError):
+        _starting(tmp_path, monkeypatch, digest=digest).start()
+    assert "booted unchecked" not in caplog.text
+
+
+def test_an_image_behind_a_link_in_a_shared_folder_is_refused(tmp_path: Path) -> None:
+    """The link's own folder is checked too, not only where the image and the path are."""
+    safe, shared = tmp_path / "safe", tmp_path / "shared"
+    safe.mkdir()
+    shared.mkdir()
+    (safe / "base").write_bytes(b"image")
+    (shared / "hop").symlink_to(safe)
+    (tmp_path / "entry").symlink_to(shared / "hop")
+    digest = f"sha256:{hashlib.sha256(b'image').hexdigest()}"
+    assert vm.verify_image(tmp_path / "entry" / "base", digest=digest)
+    shared.chmod(0o777)
+    with pytest.raises(vm.MachineError, match="another user"):
+        vm.verify_image(tmp_path / "entry" / "base", digest=digest)

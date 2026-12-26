@@ -100,6 +100,16 @@ jobs:
 
       # --delete so that a page removed from the nav also disappears from the
       # site; a plain copy would leave orphaned pages reachable by URL forever.
+      # The tree was built by third-party tools: a .git in it would be read by the
+      # git commands below, which hold the token.
+      - name: Refuse anything but pages
+        run: |
+          odd="$(find "${RUNNER_TEMP}/site" \( -name '.git*' -o ! -type f ! -type d \) -print)"
+          if [ -n "$odd" ]; then
+            echo "::error::Not a page of the site: ${odd}"
+            exit 1
+          fi
+
       - name: Replace the published tree
         run: rsync -a --delete "${RUNNER_TEMP}/site/" site-repo/nse/
 

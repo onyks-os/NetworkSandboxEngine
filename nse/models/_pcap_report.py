@@ -78,12 +78,13 @@ def report_from_pcap(
     sightings: list[BeaconSighting] = []
     beacons_over = beacons_stray = refused = refused_unread = undecodable = 0
     first = last = None
-    observed = stored_bytes = observed_bytes = truncated = 0
+    observed = stored_bytes = observed_bytes = truncated = short = 0
     with scan:
         for position, record in enumerate(scan):
             observed += 1
             observed_bytes += len(record.data)
             truncated += record.truncated
+            short += record.truncated and len(record.data) < (required_bytes or 0)
             first = record.timestamp if first is None else first
             last = record.timestamp
             frame = beacon_format.decode(record.data) if ethernet else None
@@ -167,6 +168,7 @@ def report_from_pcap(
         snaplen=contents.snaplen or None,
         required_bytes=required_bytes,
         packets_truncated=truncated,
+        packets_short=short,
         beacons_expected=expected_beacons,
         beacons_seen=seen,
         keep_filter=str(getattr(keep, "nse_name", "caller")) if refused else None,

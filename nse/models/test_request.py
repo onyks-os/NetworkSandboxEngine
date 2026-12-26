@@ -15,6 +15,9 @@ from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_va
 
 from nse.models.network_config import GatewayNetwork, SimpleNetwork
 
+#: Different (protocol, destination port) pairs of one request.
+MAX_LISTENERS = 256
+
 
 class TopologyType(str, Enum):
     SIMPLE = "simple"
@@ -111,6 +114,18 @@ class TestRequest(BaseModel):
         default=None,
         description="Optional explicit addresses; defaults depend on the topology.",
     )
+
+    @field_validator("packets")
+    @classmethod
+    def limit_listeners(cls, packets: list[PacketSpec]) -> list[PacketSpec]:
+        """Each protocol and port gets a listener, a process of its own that runs until the end."""
+        ports = {(p.protocol, p.dst_port) for p in packets if p.dst_port}
+        if len(ports) > MAX_LISTENERS:
+            raise ValueError(
+                f"{len(ports)} different destination ports: at most {MAX_LISTENERS} in one "
+                "request, split it"
+            )
+        return packets
 
     @field_validator("network", mode="before")
     @classmethod

@@ -18,11 +18,13 @@ changes namespace. Sending needs ``CAP_NET_RAW`` there, as capturing does.
 from __future__ import annotations
 
 import json
+import math
 import secrets
 import socket
 import threading
 import time
 from collections import deque
+from typing import Any, NamedTuple
 
 from nse import _agents
 from nse.core.async_work import run_blocking
@@ -43,7 +45,7 @@ from nse.formats.beacon import (
     parse,
 )
 from nse.formats.beacon import TOKEN_BYTES as _TOKEN_BYTES
-from nse.models.capture_report import Beacon, SenderClock
+from nse.models.capture_report import Beacon, BeaconSighting, SenderClock
 
 __all__ = [
     "CLOCKED_VERSION",
@@ -65,9 +67,31 @@ __all__ = [
 ]
 
 
-#: Tokens of the beacons this process sent, or gave an agent to send, lately. Every
-#: capture on the link sees them: they may not be its own, but are not forged.
-sent_here: deque[str] = deque(maxlen=4096)
+class Sent(NamedTuple):
+    """A beacon this process sent, or (without MAC and time) gave an agent to send."""
+
+    token: str
+    label: str
+    mac: str | None = None
+    at: float | None = None
+
+
+#: The beacons sent lately. Every capture on the link sees them: they may not be its
+#: own, but are not forged.
+sent_here: deque[Sent] = deque(maxlen=4096)
+_ON_THE_WAY = 1.0  # seconds from the send call to the capture's stamp, at most
+
+
+def is_ours(seen: BeaconSighting) -> bool:
+    """*seen* is a beacon in :data:`sent_here`, as it was sent. Its token alone does not
+    show it: once sent it is no secret, and a frame that repeats it can say anything."""
+    return any(
+        sent.token == seen.token
+        and sent.label == seen.label
+        and (sent.mac is None or sent.mac == seen.mac)
+        and (sent.at is None or abs(seen.seen_at - sent.at) <= _ON_THE_WAY)
+        for sent in sent_here
+    )
 
 
 def _send_here(iface: str, data: bytes) -> bytes:
@@ -103,7 +127,8 @@ def send_blocking(iface: str, netns: str | None, label: str) -> Beacon:
     if errors:
         raise errors[0]
     sent_at, sent_monotonic = times
-    sent_here.append(token)
+    mac = macs[0].hex(":")
+    sent_here.append(Sent(token, label, mac, sent_at))
     return Beacon(
         label=label,
         token=token,
@@ -111,7 +136,7 @@ def send_blocking(iface: str, netns: str | None, label: str) -> Beacon:
         netns=netns,
         sent_at=sent_at,
         sent_monotonic=sent_monotonic,
-        mac=macs[0].hex(":"),
+        mac=mac,
     )
 
 
@@ -130,7 +155,7 @@ def agent_plan(iface: str, label: str) -> tuple[str, str]:
     """
     frame(label, "0" * 32)  # validates the label here rather than on the far side
     token = secrets.token_hex(_TOKEN_BYTES)
-    sent_here.append(token)
+    sent_here.append(Sent(token, label))
     return json.dumps({"iface": iface, "label": label, "token": token}), token
 
 
@@ -143,6 +168,13 @@ def agent_command(iface: str, label: str, *, python: str = "python3") -> tuple[l
     """
     plan, token = agent_plan(iface, label)
     return [python, "-I", "-S", "-c", _agents.source("beacon"), plan], token
+
+
+def _reading(value: Any) -> float:
+    reading = float(value)
+    if not math.isfinite(reading):  # NaN would pass every comparison made with it
+        raise TypeError(f"{value!r} is not a time")
+    return reading
 
 
 def agent_report(output: bytes | str, *, token: str | None = None) -> Beacon:
@@ -172,15 +204,15 @@ def agent_report(output: bytes | str, *, token: str | None = None) -> Beacon:
             token=str(event["token"]),
             iface=str(event["iface"]),
             netns=None,
-            sent_at=float(event["sent_at"]),
-            sent_monotonic=float(event["monotonic_before"]),
+            sent_at=_reading(event["sent_at"]),
+            sent_monotonic=_reading(event["monotonic_before"]),
             mac=None if event.get("mac") is None else str(event["mac"]),
             clock=SenderClock(
                 boot_id=str(event["boot_id"]),
-                monotonic_before=float(event["monotonic_before"]),
-                boottime_before=float(event["boottime_before"]),
-                monotonic_after=float(event["monotonic_after"]),
-                boottime_after=float(event["boottime_after"]),
+                monotonic_before=_reading(event["monotonic_before"]),
+                boottime_before=_reading(event["boottime_before"]),
+                monotonic_after=_reading(event["monotonic_after"]),
+                boottime_after=_reading(event["boottime_after"]),
             ),
         )
     except (KeyError, TypeError, json.JSONDecodeError) as exc:

@@ -120,13 +120,13 @@ def test_a_scoped_destination_reaches_the_kernel_with_its_interface(
     assert fake.addresses == [("ff02::fb", port, 0, socket.if_nametoindex("lo"))]
 
 
-def test_an_unknown_scope_is_refused_before_anything_is_sent(
+def test_an_unknown_scope_is_no_answer_of_the_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = Recording()
     plan = _plan(family=6, host="fe80::1%no-such-interface", port=9)
     report = _run(monkeypatch, plan, fake)
-    assert (report["outcome"], report["stage"]) == ("refused", "connect")
+    assert (report["outcome"], report["stage"]) == ("could_not_run", "connect")
     assert fake.addresses == []
 
 
@@ -408,7 +408,8 @@ def test_a_counted_stream_prints_started_attempts_and_end(
         assert agent.main(["agent", json.dumps(plan)]) == 0
     events = _events(capsys)
     assert events[0]["event"] == "started"
-    assert events[-1] == {"event": "end", "attempts": 3, "reason": "count"}
+    end = {"event": "end", "attempts": 3, "reason": "count", "stopped_monotonic": None}
+    assert events[-1] == end
     attempts = sorted((e for e in events if e["event"] == "attempt"), key=lambda e: e["seq"])
     assert [(e["seq"], e["outcome"]) for e in attempts] == [(1, "sent"), (2, "sent"), (3, "sent")]
 
@@ -459,6 +460,7 @@ def test_a_stopped_stream_waits_for_attempts_in_flight(
     release.set()
     runner.join(5)
     events = _events(capsys)
+    assert 0 < events[-1].pop("stopped_monotonic") <= time.monotonic()
     assert events[-1] == {"event": "end", "attempts": 2, "reason": "stopped"}
     assert len([e for e in events if e["event"] == "attempt"]) == 2
 
@@ -490,7 +492,8 @@ def test_a_stream_with_a_duration_stops_scheduling_at_its_end(
     monkeypatch.setattr(agent.Probe, "run", lambda self: {"outcome": "sent", "stage": None})
     plan = _stream_plan(stimuli.udp("127.0.0.1", 9), period=0.01, duration=0.03)
     assert agent.Stream(plan).run() == 0
-    assert _events(capsys)[-1] == {"event": "end", "attempts": 3, "reason": "duration"}
+    end = {"event": "end", "attempts": 3, "reason": "duration", "stopped_monotonic": None}
+    assert _events(capsys)[-1] == end
 
 
 def test_a_stop_that_arrives_inside_a_wait_does_not_hang_the_stream() -> None:

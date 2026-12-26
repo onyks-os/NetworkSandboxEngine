@@ -83,11 +83,17 @@ and `describe()` appends each as `CONTRADICTION: ...`:
   like from the outside link: the proxy answers, and nothing leaves. Capture
   where the proxy listens too, or judge the link with
   [`exposure()`](ordering.md).
+- **a reply on the wire, but not the probe it answers:** the capture is blind to
+  the way out.
 - **on the wire, but the process reported `could_not_run` or a refused
   send:** the probe's own report is wrong.
 
 A refused `connect` or `receive` with the packet on the wire is not a
 contradiction: a TCP RST or an ICMP error follows a packet that did leave.
+
+A frame that may hold the probe without showing it leaves `on_wire` unknown: a
+fragment after the first, which has no ports, or a frame cut before the place of
+the probe ID.
 
 A capture on the wrong interface is still a complete window that saw nothing,
 so on its own it reports `on_wire=False`. A receiver, or a canary that must be
@@ -172,8 +178,9 @@ assert not stimuli.requests_in(probe, packets), "the probe left"
 
 By default a request must go to the stimulus's own destination address and
 port. A DNAT or a redirect rewrites both, so the probe is no longer recognised.
-With a receiver at the new destination this shows up as a contradiction:
-received, but not on the wire.
+`on_wire` is then unknown when a packet of the probe is in the capture on its
+way elsewhere. With a receiver at the new destination there is a contradiction
+too: received, but not on the wire.
 
 Pass `nat=True` to `observe()`, `observe_window()`, `requests_in()`,
 `replies_in()` or `correlate()`. The destination is then not compared: a

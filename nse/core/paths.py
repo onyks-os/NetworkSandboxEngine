@@ -32,6 +32,7 @@ The result is cached, so the cost is one ``stat`` per binary per process.
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 from functools import cache
@@ -83,26 +84,76 @@ class UnsafeBinaryError(Exception):
     """A binary was found, but its permissions let a non-root user replace it."""
 
 
+_MAX_LINKS = 40  # as the kernel
+
+
 def _is_safely_owned(path: Path) -> bool:
     """
     True when only root can modify *path*.
 
     A binary that is group- or world-writable can be swapped by whoever holds
     that access, which defeats the point of resolving it from a fixed directory
-    in the first place. The same applies to the directory holding it: write
-    access there is enough to replace the file by rename. For a symbolic link,
-    the directory that counts as well is the one its target is in.
+    in the first place. The same applies to every directory and symbolic link
+    on the way to it: write access there is enough to put another in its place.
     """
-    for target in (path, path.parent, path.resolve().parent):
+    try:
+        hops = [(hop, hop.lstat()) for hop in way(path)]
+    except OSError:
+        return False
+    return all(
+        info.st_uid == 0
+        and (stat.S_ISLNK(info.st_mode) or not info.st_mode & (stat.S_IWGRP | stat.S_IWOTH))
+        for _, info in hops
+    )
+
+
+def way(path: Path) -> list[Path]:
+    """Every folder, symbolic link and file that opening *path* goes through, in order.
+
+    Each is given in a form without links before its last part. Parts that do not
+    exist are listed too; ``OSError`` for a loop of links.
+    """
+    todo = list(reversed(path.absolute().parts))
+    at = Path(todo.pop())
+    hops, links = [at], 0
+    while todo:
+        part = todo.pop()
+        if part == "..":
+            at = at.parent
+            continue
+        here = at / part
+        hops.append(here)
+        if not here.is_symlink():
+            at = here
+            continue
+        links += 1
+        if links > _MAX_LINKS:
+            raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path))
+        target = here.readlink()
+        if target.is_absolute():
+            at = Path(target.anchor)
+        todo += reversed(target.parts[1:] if target.is_absolute() else target.parts)
+    return hops
+
+
+def planted(path: Path) -> Path | None:
+    """The first thing on the way to *path* that another user put into a folder others
+    can write to (such as ``/tmp``); None if there is none.
+
+    A folder that belongs to another user is not such a thing by itself: whoever
+    named *path* chose to go there.
+    """
+    trusted = {0, os.getuid(), int(os.environ.get("SUDO_UID") or 0)}
+    shared = False
+    for hop in way(path):
         try:
-            info = target.stat()
-        except OSError:
-            return False
-        if info.st_uid != 0:
-            return False
-        if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-            return False
-    return True
+            info = hop.lstat()
+        except FileNotFoundError:
+            return None  # the rest is still to be made
+        if shared and info.st_uid not in trusted:
+            return hop
+        shared = stat.S_ISDIR(info.st_mode) and bool(info.st_mode & stat.S_IWOTH)
+    return None
 
 
 @cache

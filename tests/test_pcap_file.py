@@ -582,3 +582,20 @@ def test_between_is_none_when_the_list_is_only_a_sample(tmp_path: Path) -> None:
         update={"output_mode": "file", "limits_reached": ["max_stored_packets"]}
     )
     assert sample.between([], "a" * 32, "b" * 32) is None
+
+
+def test_a_frame_cut_below_what_the_header_promises_is_not_enough(tmp_path: Path) -> None:
+    """The file says it keeps 128 bytes of a frame, and holds 40 of one that had more."""
+    path = _write(
+        tmp_path / "x.pcap", [*_beacon("start", START, 10.0), _udp(b"y" * 50)], snaplen=128
+    )
+    data = path.read_bytes()
+    at = data.rindex(_udp(b"y" * 50))
+    stored = struct.pack("<I", 40)
+    path.write_bytes(data[: at - 8] + stored + data[at - 4 : at + 40])
+    report, _ = CaptureReport.from_pcap(
+        path, required_bytes=64, expected_beacons=[_expected("start", START)]
+    )
+    assert (report.packets_truncated, report.packets_short) == (1, 1)
+    assert report.snaplen_sufficient is False
+    assert report.window_complete is False
