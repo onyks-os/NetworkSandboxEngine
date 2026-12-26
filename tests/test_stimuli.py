@@ -103,15 +103,18 @@ async def test_tcp_probes_bind_distinct_source_ports_or_the_one_requested(
         results = [
             await stimuli.tcp_connect("127.0.0.1", echo.port).run(local_sandbox) for _ in range(3)
         ]
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            free = probe.getsockname()[1]
-        chosen = await stimuli.tcp_connect("127.0.0.1", echo.port, source_port=free).run(
-            local_sandbox
-        )
+        for _ in range(5):
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                free = probe.getsockname()[1]
+            chosen = await stimuli.tcp_connect("127.0.0.1", echo.port, source_port=free).run(
+                local_sandbox
+            )
+            if chosen.errno != errno.EADDRINUSE:  # another program took it meanwhile
+                break
     ports = [r.source.port for r in results if r.source]
     assert len(set(ports)) == 3
-    assert chosen.source is not None
+    assert chosen.source is not None, (chosen.outcome, chosen.errno)
     assert chosen.source.port == free
 
 
