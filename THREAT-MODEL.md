@@ -1,13 +1,13 @@
 # Threat model: Network Sandbox Engine (NSE)
 <!-- threat-model-format: 1 -->
-<!-- DRAFT written by an agent from the code and SECURITY.md; not yet reviewed by an owner. Entries marked (assumed) are guesses to correct. -->
 
 ## System
 
 NSE is a Python library and a CLI (`nse-runner`) that tests nftables rulesets inside ephemeral Linux network
 namespaces, injects packets with Scapy, runs real processes as a chosen UID/GID in the sandbox, captures traffic,
 and reports verdicts. It runs as root on a developer machine or a CI runner, for the duration of one run; it opens
-no listening socket on the host. `nse.vm` drives QEMU guests without root. Tests, benchmarks, examples, docs and
+no listening socket on the host. `nse.vm` drives QEMU guests without root; a guest's default NIC is QEMU's user
+networking, which reaches the network and the host's loopback, and `nics=["user,restrict=on"]` isolates it. Tests, benchmarks, examples, docs and
 scripts do not ship in the wheel; `.github/workflows/**` and the release tooling produce the shipped artifacts.
 
 ## Principals
@@ -20,12 +20,13 @@ scripts do not ship in the wheel; `.github/workflows/**` and the release tooling
 - P3 Unprivileged local user on the same host as a root run. Controls: their own processes, files in shared
   directories such as `/tmp`, the timing of races, possibly the environment of a `sudo` call. Trusted for: nothing.
 - P4 Suite author: writes YAML/JSON suites, rulesets, packet specs and network configs. Controls: the content of
-  those files and the arguments of the public API. Trusted for: defining tests that run inside the sandbox
-  namespaces (assumed). Not trusted for: changing the host network namespace (SECURITY.md, scope item 2), or
-  root code execution outside the sandbox (assumed).
+  those files. Trusted for: defining tests that run inside the sandbox namespaces, and what they expect. Not
+  trusted for: changing the host network namespace (SECURITY.md, scope item 2), reading host files as root (why
+  `include` is refused), or running code as root outside the sandbox.
 - P5 Contributor to the repository: opens pull requests. Controls: PR content that CI workflows run. Trusted for:
-  nothing beyond read-only CI (assumed).
-- P6 Operator: invokes NSE as root, chooses the suite and the report directory. Trusted.
+  nothing beyond CI with a read-only token and no secrets.
+- P6 Operator: invokes NSE as root, chooses the suite and the report directory, or writes the Python program that
+  calls the library (its API arguments and callbacks, the programs it runs in the sandbox). Trusted.
 
 ## Assets
 
@@ -44,14 +45,14 @@ scripts do not ship in the wheel; `.github/workflows/**` and the release tooling
 - W2 A ruleset, packet spec, suite file or network config that loads rules into, injects packets on, or creates or
   leaves interfaces, namespaces or routes in the host namespace. Where: S1, S2. Why: SECURITY.md scope item 2.
 - W3 Sandbox code (P1) that forges evidence the root process trusts: beacon frames, receiver or stream logs, agent
-  output, guest-agent replies, process identity. Where: S4, S5, S6. Why: turns a leak into a pass (assumed).
+  output, guest-agent replies, process identity. Where: S4, S5, S6. Why: turns a leak into a pass (SECURITY.md scope item 1).
 - W4 Local privilege escalation from P3 or P1 to root: binary resolution, temp files, journal or lock paths,
   signals sent to the wrong PID, files written as root in a directory another user controls. Where: S2, S4, S1.
-  Why: NSE runs as root (assumed priority).
+  Why: NSE runs as root.
 - W5 Cleanup that deletes a host resource NSE does not own, or keeps one it should remove. Where: S2.
   Why: docs/web/explanation/namespace-lifecycle.md "Setup refuses to start rather than shadow anything".
 - W6 A malformed PCAP or beacon from P2 that makes the reader report a complete window, or that exhausts memory
-  despite the bounded-memory claim. Where: S5. Why: docs/web/how-to/observing-outside-the-sandbox.md (assumed priority).
+  despite the bounded-memory claim. Where: S5. Why: docs/web/how-to/observing-outside-the-sandbox.md "Memory stays bounded with `keep`".
 - W7 CI or release workflows that let P5 run code with write tokens, publish, or alter signed artifacts. Where: S7.
   Why: release artifacts are signed and reproducible (docs/verification.md).
 
@@ -61,6 +62,16 @@ scripts do not ship in the wheel; `.github/workflows/**` and the release tooling
   Source: SECURITY.md "Out of scope".
 - N2 Findings that require an already-compromised host or physical access. Reason: out of scope.
   Source: SECURITY.md "Out of scope".
+- N3 A sandboxed process that outlives the teardown through a user namespace of its own, or signals a later run
+  that uses the same UID. Reason: accepted risk, it gains no privilege. Source: SECURITY.md "Accepted risks".
+- N4 The probe ID or token on the command line of an agent that the user starts on another machine. Reason:
+  accepted risk; NSE's own launch does not have it. Source: SECURITY.md "Accepted risks".
+- N5 An image swapped between `verify_image()` and QEMU's open by the same user or root. Reason: accepted risk,
+  they could change NSE itself. Source: SECURITY.md "Accepted risks".
+- N6 A sandbox subnet that only the host's default route covers is accepted. Reason: refusing it would refuse every
+  subnet; only private ranges are allowed. Source: `nse/models/network_config.py`.
+- N7 What the operator (P6) does with the Python API to their own host. Reason: trusted principal, already root.
+  A default or a documented use that is unsafe is still wanted. Source: principal P6.
 
 ## Validation
 
@@ -68,13 +79,15 @@ scripts do not ship in the wheel; `.github/workflows/**` and the release tooling
   guarantee (G-1 to G-6 in docs/web/reference/guarantees.md, or `window_complete`) that it defeats.
 - V2 A host-escape finding (W2) names the field of the suite, ruleset or spec, and the command that runs in the
   host namespace with it.
-- V3 Owners check findings with `make test-blind` and the unit tests under `tests/`; namespace tests need root (assumed).
+- V3 Check a finding with a unit test under `tests/` (`make test`, no root) that fails on the current code. When
+  it needs a real kernel, use `make oracle-test` and `make test-blind`; both need root, so run them in a
+  disposable container or VM.
 
 ## Surfaces
 
 ### S1 CLI suite runner and request models
 
-- paths: `nse/cli/**`, `nse/models/test_request.py`, `nse/models/network_config.py`, `nse/models/experiment_report.py`
+- paths: `nse/cli/**`, `nse/models/test_request.py`, `nse/models/network_config.py`, `nse/models/experiment_report.py`, `nse/models/artifacts.py`
 - reached by: P4, P6
 - input: suite file (YAML via `yaml.safe_load`, or JSON), rules, packet specs, network addresses, `--report-dir`
 - invariants:
@@ -87,25 +100,28 @@ scripts do not ship in the wheel; `.github/workflows/**` and the release tooling
 
 ### S2 Namespaces, rules, injection and cleanup
 
-- paths: `nse/core/netns_controller.py`, `nse/core/rule_engine.py`, `nse/core/scapy_injector.py`, `nse/core/naming.py`, `nse/core/resource_registry.py`, `nse/core/resource_network.py`, `nse/core/host_firewall.py`, `nse/core/paths.py`, `nse/core/environment.py`
+- paths: `nse/core/netns_controller.py`, `nse/core/rule_engine.py`, `nse/core/scapy_injector.py`, `nse/core/naming.py`, `nse/core/resource_registry.py`, `nse/core/resource_network.py`, `nse/core/host_firewall.py`, `nse/core/paths.py`, `nse/core/environment.py`, `nse/core/utils.py`
 - reached by: P4, P3
 - input: rules text, packet specs, namespace and interface names, the state of `/run/nse` and the host's links
 - invariants:
   - I4 Rules are loaded only with the namespace exec prefix; an empty namespace name is refused.
     Enforced: `nse/core/rule_engine.py` `RuleEngine.load`.
-  - I5 Every external binary is resolved from root-owned system directories, never `$PATH`.
-    Enforced: `nse/core/paths.py` `resolve`.
+  - I5 Every external binary that NSE itself chooses is resolved from root-owned system directories, never `$PATH`.
+    Enforced: `nse/core/paths.py` `resolve`. The program a caller gives to `exec_argv()` is looked up on `$PATH`.
   - I6 Journal and lock files are opened with `O_NOFOLLOW` under a `0o700` directory, and a resource is removed only
     with ownership evidence. Enforced: `nse/core/resource_registry.py`.
   - I7 Commands run without a shell; `exec_argv` passes each argument unchanged. Enforced:
     `nse/core/netns_controller.py` `_run`, `_validate_argv`.
   - I8 Setup refuses an interface name in use or a subnet overlapping a host route. Enforced:
-    `nse/core/resource_network.py` (assumed location).
+    `nse/core/netns_controller.py` `_preflight`.
+  - I24 A ruleset that uses `include` is refused before nft reads it. Enforced: `nse/core/rule_engine.py` `_checked`.
+  - I25 The host end of a sandbox link ignores Router Advertisements, or the setup fails. Enforced:
+    `nse/core/netns_controller.py` `_ignore_router_advertisements`.
 - sinks: `ip`, `nft -f`, `nsenter`, `python -c <generated script>`, deletion of links, namespaces and routes
 
 ### S3 Oracle: trace harvesting and verdicts
 
-- paths: `nse/core/trace_harvester.py`, `nse/core/trace_attribution.py`, `nse/core/pipeline.py`, `nse/core/verdicts.py`, `nse/core/sniffer.py`, `nse/core/mock_listener.py`
+- paths: `nse/core/trace_harvester.py`, `nse/core/trace_attribution.py`, `nse/core/pipeline.py`, `nse/core/verdicts.py`, `nse/core/sniffer.py`, `nse/core/mock_listener.py`, `nse/seeded_faults.py`, `nse/models/fact.py`
 - reached by: P1 (packets and timing), P4
 - input: `nft monitor trace` output, conntrack lines, captured frames
 - invariants:
@@ -130,6 +146,7 @@ scripts do not ship in the wheel; `.github/workflows/**` and the release tooling
     Enforced: `nse/core/process.py` `_send`, `_belongs`.
   - I16 Output files are created with `O_CREAT|O_EXCL`, mode `0o600`. Enforced: `nse/core/process.py`.
   - I17 A receiver log that is incomplete makes the result unknown, not absent. Enforced: `nse/receivers.py`.
+  - I26 An agent refuses to run while another process traces it. Enforced: `nse/_agents/**` (`TracerPid`).
 - sinks: verdicts of `observe()` and `correlate()`, signals as root
 
 ### S5 Captures, parsers and window judgement
@@ -153,15 +170,21 @@ scripts do not ship in the wheel; `.github/workflows/**` and the release tooling
 - invariants:
   - I21 A base image is booted only after its checksum is verified. Enforced: `nse/vm.py` `verify_image`.
   - I22 Guest-agent replies are bounded in size. Enforced: `nse/vm.py` `_MAX_REPLY`.
+  - I27 With `max_file_bytes`, no file that QEMU writes for the guest grows past it; the default has no limit.
+    Enforced: `nse/vm.py` (`RLIMIT_FSIZE`).
 - sinks: files copied from the guest to the host, capture reports
 
 ### S7 Build, CI and release
 
-- paths: `.github/workflows/**`, `Dockerfile`, `Makefile`, `make/**`, `scripts/**`, `pyproject.toml`, `requirements*.txt`
+- paths: `.github/workflows/**`, `Dockerfile`, `Makefile`, `make/**`, `scripts/**`, `pyproject.toml`, `requirements*.txt`, `tools/**`, `.clusterfuzzlite/**`
 - reached by: P5
 - input: pull request content
 - invariants:
   - I23 Workflows declare `permissions:` explicitly. Enforced: `.github/workflows/*.yml`.
+  - I28 No workflow uses `pull_request_target`; the one `workflow_run` trigger runs after a tag that only the
+    maintainer can push. Enforced: `.github/workflows/*.yml`, checked by zizmor.
+  - I29 The signing job takes nothing but `sbom.json` from the job that runs third-party tools. Enforced:
+    `.github/workflows/release.yml`.
 - sinks: release publishing, docs deploy token, signed artifacts
 
 ## Global invariants
@@ -169,4 +192,5 @@ scripts do not ship in the wheel; `.github/workflows/**` and the release tooling
 - G1 Nothing NSE runs as root changes the host's nftables ruleset, or a sysctl other than those of the interfaces it
   creates. Enforced: `nse/core/rule_engine.py`
   (namespace exec prefix), `nse/core/netns_controller.py`.
-- G2 No external command runs through a shell or a `$PATH` lookup. Enforced: `nse/core/paths.py` `resolve`.
+- G2 No external command runs through a shell, and none that NSE itself chooses through a `$PATH` lookup.
+  Enforced: `nse/core/paths.py` `resolve`, `nse/core/netns_controller.py` `_validate_argv`.
