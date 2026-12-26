@@ -562,6 +562,12 @@ class Correlation(BaseModel):
         description="The stream log's cut (StreamLog.cut): its machine ended the stream, and "
         "the window ends at the last logged attempt.",
     )
+    answered_locally: bool = Field(
+        default=False,
+        description="The caller declared that this machine itself answers the stream "
+        "(correlate(answered_locally=True)): an answer the capture did not see was not "
+        "taken as a sign that it is blind.",
+    )
 
     @property
     def conclusive(self) -> bool:
@@ -707,6 +713,11 @@ class Correlation(BaseModel):
             )
         if self.cut:
             parts.append(f"cut: {self.cut}")
+        if self.answered_locally:
+            parts.append(
+                "declared as answered by this machine: an absence holds for the captured "
+                "link, and nothing here shows that it is the way out"
+            )
         if self.gaps:
             parts.append(
                 "gaps: "

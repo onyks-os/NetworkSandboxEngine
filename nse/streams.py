@@ -70,7 +70,7 @@ from nse.models.stream import (
     gaps_between,
     parse_log,
 )
-from nse.stimuli import Stimulus, default_python
+from nse.stimuli import Stimulus, check_local, default_python
 
 __all__ = [
     "RunningStream",
@@ -296,6 +296,7 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
     max_gap_periods: float = _DEFAULT_MAX_GAP_PERIODS,
     nat: bool = False,
     clock: ClockMap | None = None,
+    answered_locally: bool = False,
 ) -> Correlation:
     """Join a stream with a capture and a receiver's log, per sequence number.
 
@@ -326,6 +327,14 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
     attempt's own probe ID is its packet whenever it was captured: the attempt
     was on the wire, and the times that disagree are a contradiction.
 
+    *answered_locally* declares that this machine itself answers a TCP stream,
+    as a transparent proxy does. An answer the capture did not see is then no
+    contradiction. That contradiction is what finds a capture on the wrong
+    link, so capture every way out: with a report that names links it did not
+    cover (:attr:`CaptureReport.uncaptured`), absences are unknown. And show on
+    each link, with a planted leak, that a packet there is seen. All the rest
+    is judged as without it, and the result says that it was declared.
+
     The window is inconclusive (:attr:`Correlation.conclusive` is ``False``)
     when the stream's log is incomplete, when no attempt started for longer
     than *max_gap_periods* periods, when the capture or the receiver cannot
@@ -333,6 +342,7 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
     """
     if max_gap_periods < 1:
         raise ValueError("max_gap_periods must be at least 1")
+    check_local([attempt.result for attempt in stream.attempts], answered_locally)
     packets = None if packets is None else list(packets)
     problems = [f"stream log: {problem}" for problem in stream.problems]
     if not stream.complete and not stream.problems:
@@ -346,6 +356,7 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
     logged = {attempt.seq: attempt for attempt in stream.attempts}
     hidden = _hidden(stream, packets, index, floors, nat, capture)
     capture_doubts = _capture_doubts(stream, packets, capture, nat) + hidden
+    capture_doubts += _uncaptured(capture, answered_locally)
     problems += capture_doubts + _unrecognisable(stream, packets)
     capture_conclusive = (
         capture is not None
@@ -406,7 +417,7 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
                 received = True
             elif receipts.complete and not strays:
                 received = False
-        contradictions += _contradictions(seq, result, on_wire, received)
+        contradictions += _contradictions(seq, result, on_wire, received, answered_locally)
         fates.append(
             Fate(
                 seq=seq,
@@ -437,10 +448,23 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         problems=tuple(problems),
         contradictions=tuple(contradictions),
         cut=stream.cut,
+        answered_locally=answered_locally,
     )
 
 
-def _contradictions(seq: int, result: StimulusResult, on_wire: Fact, received: Fact) -> list[str]:
+def _uncaptured(capture: CaptureReport | None, answered_locally: bool) -> list[str]:
+    """Why a stream answered by its own machine may have left by a link nobody watched."""
+    if not answered_locally or capture is None or not capture.uncaptured:
+        return []
+    return [
+        f"{', '.join(capture.uncaptured)} not captured: the stream may have left there, "
+        "and with answered_locally nothing else would show it"
+    ]
+
+
+def _contradictions(
+    seq: int, result: StimulusResult, on_wire: Fact, received: Fact, answered_locally: bool
+) -> list[str]:
     """What the instruments say of one attempt that cannot all be true."""
     found = []
     if received is True and on_wire is False:
@@ -448,7 +472,7 @@ def _contradictions(seq: int, result: StimulusResult, on_wire: Fact, received: F
             f"seq {seq}: the receiver logged it but the capture did not see it: "
             "the capture is blind to this path"
         )
-    elif probe_packets.got_through(result) and on_wire is False:
+    elif probe_packets.got_through(result) and on_wire is False and not answered_locally:
         found.append(
             f"seq {seq}: it was answered but the capture did not see it: "
             "the capture is blind to this path"

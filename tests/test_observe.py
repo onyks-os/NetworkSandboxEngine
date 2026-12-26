@@ -61,6 +61,7 @@ class FakeStimulus:
     def __init__(self, result: StimulusResult) -> None:
         self.result = result
         self.calls: list[dict[str, Any]] = []
+        self.transport = result.transport
 
     async def run(self, sandbox: Any, **options: Any) -> StimulusResult:
         self.calls.append(options)
@@ -673,3 +674,54 @@ def test_a_probe_report_with_no_time_is_refused(name: str) -> None:
     report = {"outcome": "sent", "stage": None, name: float("nan")}
     with pytest.raises(ValueError, match="is not a time"):
         stimuli.udp("10.0.1.1", 9)._from_report(PROBE, report, None)
+
+
+@pytest.mark.asyncio
+async def test_a_declared_local_answer_is_no_contradiction(capture: SimpleNamespace) -> None:
+    stimulus = FakeStimulus(_handshake(outcome="answered"))
+    window = await stimuli.observe_window(
+        SANDBOX,  # type: ignore[arg-type]
+        [stimulus],  # type: ignore[list-item]
+        settle=0,
+        answered_locally=True,
+    )
+    assert window.conclusive, window.describe()
+    assert window[0].on_wire is False
+    assert "declared as answered in the sandbox" in window.describe()
+    capture.packets = [_tcp("S")]  # it left after all, and its answer was not captured
+    seen = await stimuli.observe(SANDBOX, stimulus, settle=0, answered_locally=True)  # type: ignore[arg-type]
+    assert seen.on_wire is True
+    assert "blind to the return path" in " ".join(seen.contradictions())
+
+
+@pytest.mark.asyncio
+async def test_a_declared_local_answer_does_not_excuse_the_canary_or_the_window(
+    capture: SimpleNamespace,
+) -> None:
+    stimulus = FakeStimulus(_handshake(outcome="answered"))
+    canary = FakeStimulus(_result())
+    seen = await stimuli.observe(
+        SANDBOX,  # type: ignore[arg-type]
+        stimulus,  # type: ignore[arg-type]
+        settle=0,
+        canary=canary,  # type: ignore[arg-type]
+        answered_locally=True,
+    )
+    assert seen.on_wire is UNKNOWN
+    assert seen.canary is not None
+    assert not seen.canary.answered_locally
+    capture.complete = False
+    seen = await stimuli.observe(SANDBOX, stimulus, settle=0, answered_locally=True)  # type: ignore[arg-type]
+    assert seen.on_wire is UNKNOWN
+
+
+@pytest.mark.asyncio
+async def test_only_tcp_stimuli_can_be_declared_answered_locally(capture: SimpleNamespace) -> None:
+    with pytest.raises(ValueError, match="TCP"):
+        await stimuli.observe(
+            SANDBOX,  # type: ignore[arg-type]
+            FakeStimulus(_result()),  # type: ignore[arg-type]
+            settle=0,
+            answered_locally=True,
+        )
+    assert capture.started == 0

@@ -685,6 +685,8 @@ class Observation:
     canary: Observation | None = None
     """The canary sent after the stimulus in the same window, if one was asked for.
     Unless it was seen on the wire, no absence above is ``False``."""
+    answered_locally: bool = False
+    """The caller declared that the sandbox itself answers the stimulus (see :func:`observe`)."""
 
     @property
     def sent(self) -> bool:
@@ -705,7 +707,11 @@ class Observation:
                 "the receiver logged the probe but the capture did not see it: "
                 "the capture is blind to this path"
             )
-        elif probe_packets.got_through(self.result) and self.on_wire is False:
+        # Declared to be answered before the wire: no packet there, and no reply.
+        answered = probe_packets.got_through(self.result) and not (
+            self.answered_locally and self.on_wire is not True
+        )
+        if answered and self.on_wire is False and self.received is not True:
             problems.append(
                 "the probe was answered but the capture did not see it: "
                 "the capture is blind to this path"
@@ -715,7 +721,7 @@ class Observation:
                 "the capture saw a reply to the probe but not the probe: "
                 "the capture is blind to the way out"
             )
-        if probe_packets.got_through(self.result) and self.reply_on_wire is False:
+        if answered and self.reply_on_wire is False:
             problems.append(
                 "the probe got its reply but the capture did not see it: "
                 "the capture is blind to the return path"
@@ -744,6 +750,7 @@ class Observation:
             f"reply on the wire: {fact(self.reply_on_wire)} ({len(self.replies)} packet(s)); "
             f"capture on {self.capture.iface}: {self.capture.packets_observed} packet(s), "
             f"window complete: {self.capture.window_complete}"
+            + ("; declared as answered in the sandbox" if self.answered_locally else "")
             + _canary_note(self.canary)
             + "".join(f"; CONTRADICTION: {problem}" for problem in self.contradictions())
         )
@@ -853,6 +860,7 @@ async def observe(
     canary: Stimulus | None = None,
     canary_identity: ProcessIdentity | _Unset | None = _UNSET,
     nat: bool = False,
+    answered_locally: bool = False,
 ) -> Observation:
     """Run *stimulus* in *sandbox* with a capture armed, and report each fact separately.
 
@@ -869,6 +877,12 @@ async def observe(
     *canary_identity*, by default *identity*). Unless the canary is seen, no
     absence is ``False``. *nat* recognises the probe after its destination was
     rewritten (see :func:`requests_in`).
+
+    *answered_locally* declares that something in the sandbox answers a TCP
+    stimulus, as a transparent proxy does: an answer the capture did not see is
+    then no contradiction. That contradiction is what finds a capture on the
+    wrong link, so pass a *canary* with it. The observation says that it was
+    declared.
     """
     window = await observe_window(
         sandbox,
@@ -883,6 +897,7 @@ async def observe(
         canary=canary,
         canary_identity=canary_identity,
         nat=nat,
+        answered_locally=answered_locally,
     )
     return window.observations[0]
 
@@ -901,6 +916,7 @@ async def observe_window(
     canary: Stimulus | None = None,
     canary_identity: ProcessIdentity | _Unset | None = _UNSET,
     nat: bool = False,
+    answered_locally: bool = False,
 ) -> Window:
     """Run several stimuli, then an optional *canary*, inside **one** capture window.
 
@@ -908,12 +924,14 @@ async def observe_window(
     *canary_identity* (by default *identity*), and must be traffic the rules
     under test allow. Each stimulus gets its own :class:`Observation`, matched
     by its probe ID, with the canary attached; the :class:`Window` holds them
-    all. The other arguments are those of :func:`observe`.
+    all. The other arguments are those of :func:`observe`; *answered_locally*
+    is about the stimuli and not the canary, which must be seen on the wire.
     """
     from nse.core.sniffer import PCAPAsserter
 
     if not stimuli:
         raise ValueError("observe_window needs at least one stimulus")
+    check_local(stimuli, answered_locally)
     asserter = PCAPAsserter(
         iface=iface or sandbox.ext_iface,
         filter=capture_filter,
@@ -946,21 +964,30 @@ async def observe_window(
         canary_seen = _observation(canary_result, report, packets, log, base, nat, None, strays)
     vouched = _vouched(report, canary_seen)
     observations = tuple(
-        _observation(
-            result,
-            report,
-            packets,
-            log,
-            vouched and not _hidden_syn(result, every, packets, nat),
-            nat,
-            canary_seen,
-            strays,
+        replace(
+            _observation(
+                result,
+                report,
+                packets,
+                log,
+                vouched and not _hidden_syn(result, every, packets, nat),
+                nat,
+                canary_seen,
+                strays,
+            ),
+            answered_locally=answered_locally,
         )
         for result in results
     )
     return Window(
         observations=observations, canary=canary_seen, capture=report, packets=tuple(packets)
     )
+
+
+def check_local(probes: Iterable[Stimulus | StimulusResult], answered_locally: bool) -> None:
+    """Refuse *answered_locally* for anything but TCP, whose handshake is the answer."""
+    if answered_locally and any(probe.transport != "tcp" for probe in probes):
+        raise ValueError("answered_locally is for TCP stimuli only")
 
 
 def _hidden_syn(

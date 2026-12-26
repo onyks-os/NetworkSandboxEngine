@@ -330,6 +330,7 @@ class _Capture:
     expected: list[Beacon] = field(default_factory=list)
     seams: list[tuple[Beacon, Beacon]] = field(default_factory=list)  # around each swap
     problems: list[str] = field(default_factory=list)
+    uncaptured: list[str] = field(default_factory=list)  # the machine's other NICs
 
     @property
     def path(self) -> Path:
@@ -983,7 +984,8 @@ class Machine:
         self._captures += 1
         path = self.work / f"capture-{self._captures}.pcap"
         self._dump(nic, path, maxlen)
-        self._capture = _Capture(nic, maxlen, [path])
+        others = [f"nic{i}" for i in range(len(self.nics)) if i != nic]
+        self._capture = _Capture(nic, maxlen, [path], uncaptured=others)
         try:
             return self.mark("start")
         except BaseException:
@@ -1171,6 +1173,7 @@ def _read_capture(
     report, packets = CaptureReport.from_pcap(
         path, required_bytes=required_bytes, expected_beacons=capture.expected, keep=keep
     )
+    report = report.model_copy(update={"uncaptured": list(capture.uncaptured)})
     if errors:
         report = report.model_copy(
             update={"errors": [*report.errors, *errors], "artifact_complete": False}

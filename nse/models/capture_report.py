@@ -317,6 +317,11 @@ class CaptureReport(BaseModel):
         description="PCAP LINKTYPE_* of the frames read (1: Ethernet, 101: raw IP); None "
         "when the hardware type has no known mapping.",
     )
+    uncaptured: list[str] = Field(
+        default_factory=list,
+        description="Other links of the captured machine that this capture says nothing "
+        "about, when NSE knows them (nse.vm: the NICs that were not captured).",
+    )
     snaplen: int | None = Field(
         default=None, description="Most bytes of one frame the capture reads; None if never opened."
     )

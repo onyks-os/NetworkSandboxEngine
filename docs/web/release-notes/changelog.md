@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ## [Unreleased]
 
+### Added
+
+- `correlate(answered_locally=True)`, and the same for `observe()` and
+  `observe_window()`: declares that this machine itself answers a TCP stimulus,
+  as a transparent proxy does. An answer the capture did not see is then no
+  contradiction, and the result says that it was declared. Off by default.
+- `CaptureReport.uncaptured`: the NICs of an `nse.vm.Machine` that a capture did
+  not cover. With any, a declared absence is unknown.
+
 ### Fixed
 
 - A `tcp_connect` that was refused or timed out logs the address it was sent
