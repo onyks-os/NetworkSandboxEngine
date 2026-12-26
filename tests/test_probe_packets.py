@@ -612,3 +612,24 @@ def test_unclaimed_syns_go_to_the_destination_or_with_nat_anywhere() -> None:
     packets = [there, elsewhere, syn("10.0.1.1", 41000), syn("10.0.1.1", 50002, "SA")]
     assert probe_packets.unclaimed_syns([result], packets) == [there]
     assert probe_packets.unclaimed_syns([result], packets, nat=True) == [there, elsewhere]
+
+
+@pytest.mark.parametrize(
+    ("wildcard", "packet", "same"),
+    [
+        ("0.0.0.0", IP(src="192.0.2.7", dst="198.51.100.9"), True),
+        ("0.0.0.0", IPv6(src="2001:db8::7", dst="2001:db8::9"), False),
+        ("::", IPv6(src="2001:db8::7", dst="2001:db8::9"), True),
+        ("::", IP(src="192.0.2.7", dst="198.51.100.9"), False),
+    ],
+)
+def test_a_wildcard_source_takes_only_packets_of_its_family(
+    wildcard: str, packet: Any, same: bool
+) -> None:
+    result = _nat_result("tcp", (wildcard, 40000))
+    syn = Ether() / packet / TCP(sport=40000, dport=443, flags="S")
+    syn = Ether(bytes(syn))
+    assert probe_packets.request_packets(result, [syn], nat=True) == ([syn] if same else [])
+    assert probe_packets.RequestIndex(result, [syn], nat=True).requests(result) == (
+        [syn] if same else []
+    )
