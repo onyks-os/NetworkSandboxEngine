@@ -176,7 +176,7 @@ scripts do not ship in the wheel; `.github/workflows/**` and the release tooling
 
 ### S7 Build, CI and release
 
-- paths: `.github/workflows/**`, `Dockerfile`, `Makefile`, `make/**`, `scripts/**`, `pyproject.toml`, `requirements*.txt`, `tools/**`, `.clusterfuzzlite/**`
+- paths: `.github/workflows/**`, `Dockerfile`, `Makefile`, `make/**`, `scripts/**`, `pyproject.toml`, `requirements*.txt`, `.clusterfuzzlite/**`
 - reached by: P5
 - input: pull request content
 - invariants:

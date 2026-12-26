@@ -23,12 +23,8 @@ lint-shell: ## Lint shell scripts with ShellCheck
 	fi
 
 lint-docs: ## Lint Markdown and check for broken relative links
-	@if command -v markdownlint >/dev/null 2>&1; then \
-		echo "==> [$(PROJECT_SHORT)] Running markdownlint..."; \
-		markdownlint '**/*.md' --ignore '**/node_modules/**' --ignore .venv --ignore venv --ignore target; \
-	else \
-		echo "==> markdownlint not found, skipping. Install it: npm i -g markdownlint-cli"; \
-	fi
+	@echo "==> [$(PROJECT_SHORT)] Running rumdl..."
+	@$(RUMDL) check .
 
 lint-secrets: ## Fail if a tracked file looks like it contains a secret
 	@# Scans tracked files only: the point is to catch a secret before it is pushed,

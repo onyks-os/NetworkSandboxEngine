@@ -28,22 +28,18 @@ jobs:
     - name: Bootstrap Environment
       run: make setup
 
-    # `make lint` runs ShellCheck and markdownlint when they are on PATH and
-    # prints "skipping" when they are not, so on a bare runner two of the five
-    # checks in the gate would quietly do nothing.
-    - name: Install ShellCheck and markdownlint
+    # `make lint` runs ShellCheck when it is on PATH and prints "skipping" when
+    # it is not, so on a bare runner a check in the gate would quietly do nothing.
+    - name: Install ShellCheck
       run: |
         sudo apt-get update
         sudo apt-get install -y shellcheck
-        npm ci --ignore-scripts --prefix tools/markdownlint
-        echo "$PWD/tools/markdownlint/node_modules/.bin" >> "$GITHUB_PATH"
 
     - name: Assert every linter is actually present
       run: |
         command -v shellcheck
-        command -v markdownlint
 
-    - name: Run every linter (Ruff, mypy, import-linter, ShellCheck, markdownlint)
+    - name: Run every linter (Ruff, mypy, import-linter, ShellCheck, rumdl)
       run: make lint
 
   unit:
@@ -52,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.11', '3.12', '3.13']
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
     steps:
     - name: Checkout Repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -295,7 +291,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.11', '3.12', '3.13']
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
     steps:
     - name: Checkout Repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

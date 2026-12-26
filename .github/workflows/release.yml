@@ -45,8 +45,7 @@ jobs:
           python -m pip install --no-deps --no-build-isolation -e .
 
       # The project's own binary, pinned by hash: `npm install` would resolve
-      # cdxgen's dependency tree again at every release. tools/ holds the locks
-      # of CI tools, which are not part of NSE.
+      # cdxgen's dependency tree again at every release.
       - name: Generate SBOM
         env:
           CDXGEN_VERSION: 12.9.3
@@ -57,7 +56,7 @@ jobs:
             "https://github.com/cdxgen/cdxgen/releases/download/v${CDXGEN_VERSION}/cdxgen-linux-amd64-slim"
           echo "$CDXGEN_SHA256  $cdxgen" | sha256sum --check
           chmod +x "$cdxgen"
-          "$cdxgen" --exclude 'tools/**' -o sbom.json
+          "$cdxgen" -o sbom.json
 
       - name: Upload the SBOM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

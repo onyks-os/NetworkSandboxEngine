@@ -25,6 +25,8 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: System :: Networking",
     "Topic :: Software Development :: Testing",
 ]
@@ -55,6 +57,8 @@ dev = [
     "ruff",
     "import-linter",
     "mypy",
+    # Markdown linter. Exact: its rules change between releases.
+    "rumdl==0.4.2",
     "mkdocs>=1.5.0",
     "mkdocs-material>=9.5.0",
     "mkdocstrings[python]>=0.24.0",
@@ -124,3 +128,21 @@ strict = true
 warn_return_any = true
 disallow_untyped_defs = true
 ignore_missing_imports = true
+
+# Markdown, checked by `make lint-docs`. Rule numbers are markdownlint's.
+[tool.rumdl]
+flavor = "standard"
+disable = [
+    "MD013", # line length: prose wraps at the author's discretion
+    "MD033", # inline HTML: the README badge block and the MkDocs cards
+    "MD041", # the README opens with an HTML <h1>
+    "MD046", # it reads MkDocs' tabbed blocks (=== "Debian") as indented code
+    "MD060", # aligned table pipes: churn on every edit, invisible once rendered
+    "MD076", # blank lines between list items: both forms are used
+]
+
+[tool.rumdl.MD051]
+anchor-style = "python-markdown" # as MkDocs makes them
+
+[tool.rumdl.MD024]
+siblings-only = true # "### Added" repeats under every release

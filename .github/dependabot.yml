@@ -39,22 +39,3 @@ updates:
           - "pydantic-core"
       dev-dependencies:
         dependency-type: "development"
-
-  # CI tools installed from a lockfile (markdownlint).
-  - package-ecosystem: "npm"
-    directory: "/tools/markdownlint"
-    schedule:
-      interval: "weekly"
-    # A new version waits a week before a PR proposes it: a compromised release
-    # is usually found and yanked sooner. Security updates do not wait.
-    cooldown:
-      default-days: 7
-    commit-message:
-      prefix: "ci"
-    labels:
-      - "dependencies"
-      - "ci"
-    groups:
-      markdownlint:
-        patterns:
-          - "*"

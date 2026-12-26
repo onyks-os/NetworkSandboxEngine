@@ -44,6 +44,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 - `CaptureReport.from_pcap(keep=)` takes little memory on Python 3.14 too: some
   of its versions freed the refused packets late, so memory grew with the file.
 
+### Maintenance
+
+- Python 3.14 and 3.15 are tested and declared.
+- Markdown is linted with rumdl, a development dependency, instead of
+  markdownlint: the repository no longer uses npm.
+
 ## [3.3.0] - 2026-12-26
 
 Mostly fixes for ways in which NSE could report a pass or an absence without
