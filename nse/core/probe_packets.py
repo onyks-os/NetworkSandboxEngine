@@ -490,10 +490,12 @@ def _nat_request(result: StimulusResult, shape: ip_format.PacketClass) -> bool:
 
 
 def _from_endpoint(address: str | None, port: int | None, endpoint: Endpoint) -> bool:
-    """*address*:*port* is *endpoint*, an unspecified address matching any."""
-    if port != endpoint.port:
+    """*address*:*port* is *endpoint*, an unspecified address matching any of its family."""
+    if port != endpoint.port or address is None:
         return False
-    return endpoint.address in ("", "0.0.0.0", "::") or address == endpoint.address
+    if endpoint.address in ("0.0.0.0", "::"):
+        return (":" in address) == (":" in endpoint.address)
+    return endpoint.address in ("", address)
 
 
 class RequestIndex:

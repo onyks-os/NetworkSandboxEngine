@@ -190,13 +190,15 @@ class Probe:
             self._mark_sent()
             try:
                 sock.connect(target)
-            except TimeoutError:
-                self.report["connected"] = False
-                self._finish("no_reply", "connect")
-                return
             except OSError as exc:
+                # The kernel chose the address before the SYN left. The wildcard
+                # recorded so far would fit any program's packet from this port.
+                self._source(sock)
                 self.report["connected"] = False
-                self._finish("refused", "connect", exc)
+                if isinstance(exc, TimeoutError):
+                    self._finish("no_reply", "connect")
+                else:
+                    self._finish("refused", "connect", exc)
                 return
             self.report["connected"] = True
             self._source(sock)

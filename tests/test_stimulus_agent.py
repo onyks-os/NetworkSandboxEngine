@@ -529,3 +529,40 @@ stimulus.Stream(json.loads(sys.argv[1])).run()
         process.kill()
     end = json.loads(output.splitlines()[-1])
     assert (end["event"], end["reason"]) == ("end", "stopped")
+
+
+@pytest.mark.parametrize(("family", "host"), [(4, "127.0.0.1"), (6, "::1")])
+def test_a_refused_connection_logs_the_address_it_was_sent_from(family: int, host: str) -> None:
+    """Not the wildcard it was bound to, which fits any program's packet from that port."""
+    kind = socket.AF_INET6 if family == 6 else socket.AF_INET
+    with socket.socket(kind) as closed:  # bound, not listening: the kernel answers RST
+        closed.bind((host, 0))
+        port = closed.getsockname()[1]
+        report = agent.Probe(_plan(transport="tcp", family=family, host=host, port=port)).run()
+    assert (report["outcome"], report["stage"]) == ("refused", "connect"), report
+    assert report["source"][0] == host
+
+
+@pytest.mark.parametrize(
+    ("error", "outcome"),
+    [
+        (TimeoutError(), "no_reply"),
+        (OSError(errno.ETIMEDOUT, "no"), "no_reply"),
+        (OSError(errno.ECONNREFUSED, "no"), "refused"),
+    ],
+)
+def test_a_failed_connection_reads_its_source_after_connecting(
+    monkeypatch: pytest.MonkeyPatch, error: OSError, outcome: str
+) -> None:
+    class Bound(Failing):
+        address = "0.0.0.0"
+
+        def connect(self, address: Any) -> None:
+            self.address = "192.0.2.7"  # the kernel picks it here
+            super().connect(address)
+
+        def getsockname(self) -> Any:
+            return (self.address, 40000)
+
+    report = _run(monkeypatch, _plan(transport="tcp"), Bound({"connect": error}))
+    assert (report["outcome"], report["source"]) == (outcome, ["192.0.2.7", 40000])

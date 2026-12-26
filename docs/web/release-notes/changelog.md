@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- A `tcp_connect` that was refused or timed out logs the address it was sent
+  from. It logged the wildcard it was bound to, `0.0.0.0` or `::`, so with
+  `nat=True` any program's SYN from the same port counted as the attempt's, and
+  the measurement was inconclusive at random. It hid no leak. In logs of older
+  agents a wildcard now matches packets of its own IP family only.
+
 ## [3.3.0] - 2026-12-26
 
 Mostly fixes for ways in which NSE could report a pass or an absence without
@@ -21,6 +31,9 @@ results now fail or are inconclusive:
 - Name the tags of VLAN frames in `Allowance(vlan_ids=)`.
 - `requests_in()` raises `ValueError` for a `tcp_connect` probe that never had a
   source.
+- `correlate()` finds no absence in a capture read with a `keep` of your own that
+  refused a frame: `on_wire` is `UNKNOWN`. Pass `StimulusStream.keep_filter()`,
+  or keep every frame. (Added to these notes after the release.)
 - With `nse.vm`, call `wait_for_agent()` after a reboot that a command started.
 
 ### Security
