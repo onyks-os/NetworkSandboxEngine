@@ -57,7 +57,7 @@ pytest_add_cli_args_test_selection = ["tests/"]
 # test_complexity measures the source, which mutmut rewrites into trampolines.
 pytest_add_cli_args = ["-q", "-p", "no:cacheprovider", "--ignore=tests/test_complexity.py"]
 """
-#: Address space of one test process, in bytes. A mutant that never stops allocating
+#: Private memory one test process may map, in bytes. A mutant that never stops allocating
 #: gets a MemoryError and is killed; without this it takes the CI runner down with it.
 MEMORY_LIMIT = 3 * 1024**3
 HEADER = """\
@@ -145,7 +145,7 @@ def main() -> int:
         cwd=args.work,
         capture_output=True,
         text=True,
-        preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, MEMORY_LIMIT)),
+        preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_DATA, (MEMORY_LIMIT, MEMORY_LIMIT)),
     )
     summary = run.stdout.replace("\r", "\n").strip().splitlines()[-2:]
     if run.returncode:
