@@ -459,6 +459,7 @@ nse.exposure.x_exposure :: reasons += _uncertainty(unreadable, len(uncertain) - 
 nse.exposure.x_exposure :: reasons.append(f"{len(unused)} allowance(s) unused: the allow-list is wider than needed") => reasons.append(None)
 nse.exposure.x_exposure :: reasons.insert(0, f"{len(escaped)} frame(s) escaped: no allowance matches them") => reasons.insert(1, f"{len(escaped)} frame(s) escaped: no allowance matches them")
 nse.exposure.x_exposure :: uncertain.append(frame) => uncertain.append(None)
+nse.exposure.x_exposure :: uncertain.append(frame) => uncertain.append(None)
 nse.exposure.x_exposure :: unreadable += 1 => unreadable += 2
 nse.exposure.x_exposure :: unreadable += 1 => unreadable -= 1
 nse.exposure.x_exposure :: unreadable += 1 => unreadable = 1
@@ -630,6 +631,8 @@ nse.ordering.x__capture_doubts :: doubts.append(f"beacons missing {report.beacon
 nse.ordering.x__capture_doubts :: f"the capture cannot vouch for an absence (window_complete={report.window_complete})" => None
 nse.ordering.x__frames :: reasons.append("the window's beacons were not both seen, once each, in order") => reasons.append("XXthe window's beacons were not both seen, once each, in orderXX")
 nse.ordering.x__tested :: continue => break
+nse.ordering.x__tested :: continue => break
+nse.ordering.x__tested :: continue => break
 nse.ordering.x__tested :: if longest > max_gap_periods * log.period: => if longest >= max_gap_periods * log.period:
 nse.ordering.x__tested :: name = f"stream {log.stream_id}" => name = None
 nse.ordering.x__tested :: on_side = [s for s in starts if s < mark.boottime and inside(s)] => on_side = [s for s in starts if s <= mark.boottime and inside(s)]
@@ -701,6 +704,7 @@ nse.streams.x__after :: return [p for p in packets if not hasattr(p, "time") or 
 nse.streams.x__capture_doubts :: "from_pcap(keep=) refused frames, and nothing says none was an attempt's: " => "FROM_PCAP(KEEP=) REFUSED FRAMES, AND NOTHING SAYS NONE WAS AN ATTEMPT'S: "
 nse.streams.x__capture_doubts :: "from_pcap(keep=) refused frames, and nothing says none was an attempt's: " => "XXfrom_pcap(keep=) refused frames, and nothing says none was an attempt's: XX"
 nse.streams.x__capture_doubts :: "use the stream's keep_filter()" => "XXuse the stream's keep_filter()XX"
+nse.streams.x__contradictions :: "the capture is blind to this path" => "XXthe capture is blind to this pathXX"
 nse.streams.x__contradictions :: "the capture is blind to this path" => "XXthe capture is blind to this pathXX"
 nse.streams.x__contradictions :: or (result.outcome == "refused" and result.stage == "send") => or (result.outcome == "refused" or result.stage == "send")
 nse.streams.x__hidden :: "destination: pass nat=True if a NAT rewrites it" => "XXdestination: pass nat=True if a NAT rewrites itXX"
