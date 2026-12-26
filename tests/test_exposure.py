@@ -801,10 +801,10 @@ def test_a_tcp_query_must_be_as_long_as_it_says(tmp_path: Path) -> None:
 
 
 def test_a_query_is_read_only_from_a_whole_udp_or_tcp_payload(tmp_path: Path) -> None:
-    allowance = Allowance("name", dns_name="example.org")
-    query = _raw_query()
+    allowance = Allowance("name", dns_name="wwwexample.org")
+    query = _raw_query().replace(b"\x07example", b"\x0awwwexample")
     ping = IP(dst="10.0.2.3", proto=1) / Raw(b"\x08" + query[1:])  # an echo request's bytes
-    udp = bytes(UDP(sport=40000, dport=53, len=1008, chksum=0) / Raw(query + bytes(3)))
+    udp = bytes(UDP(sport=40000, dport=53, len=1008, chksum=0) / Raw(query))
     first = IP(dst="10.0.2.3", proto=17, flags="MF") / Raw(udp)
     for packet in (ping, first):
         verdict = _judge(tmp_path, [(10, Ether() / packet)], [allowance])
@@ -918,3 +918,29 @@ def test_ipv4_fragments_of_two_protocols_do_not_overlap() -> None:
 
     assert fragments_overlap([piece(17, 4), piece(17, 5)])
     assert not fragments_overlap([piece(17, 4), piece(6, 5)])
+
+
+def test_a_query_that_counts_more_records_than_it_holds_is_not_a_plain_one(tmp_path: Path) -> None:
+    query = _raw_query(options=b"")
+    query = query[:10] + b"\x00\x02" + query[12:]
+    frame = Ether() / IP(dst="10.0.2.3") / UDP(sport=40000, dport=53) / Raw(query)
+    verdict = _judge(tmp_path, [(10, frame)], [Allowance("name", dns_name="example.org")])
+    assert verdict.status == "fail"
+
+
+def test_a_follow_up_from_another_boot_is_stray() -> None:
+    from nse.models.capture_report import record_sighting
+
+    sightings: list[Any] = []
+    first, other = "6f1c2b3a-4d5e-4f60-8a9b-0c1d2e3f4a5b", "7f1c2b3a-4d5e-4f60-8a9b-0c1d2e3f4a5b"
+    frames = [
+        beacon_format.clocked_frame("edge", OPEN, first, 1, 1),
+        beacon_format.clocked_frame("", OPEN, other, 2, 2, follow_up=True),
+        beacon_format.clocked_frame("", OPEN, first, 2, 2, follow_up=True),
+    ]
+    outcomes = []
+    for index, raw in enumerate(frames):
+        frame = beacon_format.decode(raw)
+        assert frame is not None
+        outcomes.append(record_sighting(sightings, frame, 1.0, index))
+    assert outcomes == ["recorded", "stray", "recorded"]

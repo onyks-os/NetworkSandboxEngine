@@ -1316,3 +1316,30 @@ async def test_a_stream_runs_as_the_identity_asked_for() -> None:
     identity = ProcessIdentity(uid=1234, gid=1234)
     await StimulusStream(stimuli.udp(DEST, PORT), period=1).start(Sandbox(), identity=identity)
     assert asked["identity"] is identity
+
+
+@pytest.mark.parametrize("missing_from", ["start", "end"])
+def test_one_attempt_that_could_not_run_long_before_or_after_is_a_gap(missing_from: str) -> None:
+    first, last = ("could_not_run", "sent") if missing_from == "start" else ("sent", "could_not_run")  # fmt: skip
+    log = _log(_attempt(1, 100.0, first), _attempt(2, 105.0, last))
+    ran = 2 if missing_from == "start" else 1
+    joined = correlate(log, [_packet(ran)], capture=_capture())
+    [gap] = joined.gaps
+    assert (gap.start, gap.end) == (100.0, 105.0)
+
+
+def test_a_boottime_that_does_not_advance_hides_no_gap() -> None:
+    attempts = [
+        _attempt(seq, at).model_copy(update={"started_boottime": 500.0})
+        for seq, at in ((1, 100.0), (2, 105.0))
+    ]
+    joined = correlate(_log(*attempts), [_packet(1), _packet(2)], capture=_capture())
+    [gap] = joined.gaps
+    assert gap.seconds == 5.0
+
+
+def test_a_parsed_log_says_who_sent_each_attempt() -> None:
+    identity = EffectiveIdentity.from_status(STATUS)
+    stream = StimulusStream(stimuli.udp(DEST, PORT), period=0.1)
+    log = StreamLog.parse(START + _line(1), PREFIX, final=False, stream=stream, identity=identity)
+    assert log.attempts[0].result.identity == identity

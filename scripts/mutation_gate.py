@@ -173,7 +173,8 @@ def main() -> int:
         diff = subprocess.run(
             ["mutmut", "show", name], cwd=args.work, capture_output=True, text=True
         ).stdout
-        lines += ["", f"### Not reviewed: `{name}`", "", "```diff", diff.strip(), "```"]
+        times = f" ({new[entry]} times)" if new[entry] > 1 else ""
+        lines += ["", f"### Not reviewed: `{name}`{times}", "", "```diff", diff.strip(), "```"]
     if gone:
         lines += ["", "No longer surviving (remove from the list):", ""]
         lines += [f"- `{entry}`" for entry in sorted(gone)]
