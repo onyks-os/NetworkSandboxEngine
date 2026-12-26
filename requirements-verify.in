@@ -1,0 +1,3 @@
+# The release verifier (.github/workflows/verify-release.yml), locked by hash in
+# requirements-verify.txt.
+sigstore

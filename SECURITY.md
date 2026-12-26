@@ -121,7 +121,8 @@ make NSE safer. For valid, in-scope reports that are confirmed and resolved:
 - All dependencies are monitored by Dependabot ([`.github/dependabot.yml`](.github/dependabot.yml)),
   and new ones are reviewed on every pull request
   ([`dependency-review.yml`](.github/workflows/dependency-review.yml)). A new version waits a week
-  before Dependabot proposes it; security updates do not wait.
+  before Dependabot proposes it; security updates do not wait. pip-audit checks every locked version
+  weekly ([`security-scan.yml`](.github/workflows/security-scan.yml)).
 - Static analysis runs on every pull request: CodeQL
   ([`codeql.yml`](.github/workflows/codeql.yml)) and OpenSSF Scorecard
   ([`scorecard.yml`](.github/workflows/scorecard.yml)). zizmor audits the workflows themselves
@@ -129,7 +130,9 @@ make NSE safer. For valid, in-scope reports that are confirmed and resolved:
 - The parsers of untrusted bytes are fuzzed with Hypothesis
   ([`fuzz.yml`](.github/workflows/fuzz.yml)) and, guided by coverage, with ClusterFuzzLite
   ([`clusterfuzzlite.yml`](.github/workflows/clusterfuzzlite.yml)).
-- Release artifacts are signed and reproducible; see [`docs/verification.md`](docs/verification.md).
+- Release artifacts are signed, and from the first release after 3.2.0 reproducible; see
+  [`docs/verification.md`](docs/verification.md). What is published is verified after each release
+  and weekly ([`verify-release.yml`](.github/workflows/verify-release.yml)).
 
 ## Acknowledgments
 

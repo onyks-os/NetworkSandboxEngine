@@ -55,27 +55,32 @@ the SBOM but absent from that file should be reported as an issue.
 
 ## 6. Reproducing the Build
 
-```bash
-git clone --branch v2.1.0 https://github.com/onyks-os/NetworkSandboxEngine.git
-cd NetworkSandboxEngine
-make build
-sha256sum dist/*
-```
-
-NSE's build is **not yet verified as bit-for-bit reproducible**, and this
-document will not claim otherwise until it is measured.
-
-What is known: the wheel and sdist are built by `setuptools` from a fixed source
-tree, so the file *contents* are deterministic; the archive metadata is not,
-because both formats embed build timestamps. Setting `SOURCE_DATE_EPOCH` to the
-tag's commit date normalises that, and comparing two builds of the same tag is
-the check that would turn this paragraph into a claim:
+From the first release after 3.2.0, the same source and tools give the same wheel and sdist, byte for
+byte. The release runs on Ubuntu with Python 3.12; from a clone of the tag:
 
 ```bash
-SOURCE_DATE_EPOCH=$(git log -1 --format=%ct v2.1.0) make build
+python3.12 -m venv .venv
+.venv/bin/python -m pip install --require-hashes -r requirements-dev.txt
+make build BUILD_FLAGS=--no-isolation
 sha256sum dist/*.whl dist/*.tar.gz
 ```
 
-Until that comparison runs in CI, verify the *signature* rather than the build:
-the Sigstore bundle binds each artifact to the workflow run and tag that
-produced it, which is a weaker guarantee than reproducibility but a real one.
+Compare the result with `SHA256SUMS`. `make build` gives every file the date of the tag's commit, and
+the same owner and permissions. A system whose zlib compresses differently, such as Fedora with
+zlib-ng, can give archives with other bytes and the same contents: compare those unpacked.
+
+CI builds twice on every push, in different directories and with different permissions, and requires
+identical files. After a release it builds the tag again and compares it with what was published.
+
+## 7. All of It at Once
+
+[`scripts/verify-release.sh`](https://github.com/onyks-os/NetworkSandboxEngine/blob/main/scripts/verify-release.sh)
+runs the checks of sections 1 to 4 on every file of a release, and checks that PyPI serves the same wheel
+and sdist:
+
+```bash
+python -m pip install sigstore
+scripts/verify-release.sh v3.2.0
+```
+
+CI runs it after each release and weekly on the latest one.

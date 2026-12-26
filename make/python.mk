@@ -45,11 +45,18 @@ lang-fuzz:
 
 lang-audit:
 	@echo "==> [$(PROJECT_SHORT)] pip-audit..."
-	@$(PYTHON) -m pip_audit .
+	@# Every lock, one at a time: two may pin different versions of a package.
+	@status=0; for lock in requirements*.txt; do \
+		echo "$$lock"; \
+		$(PYTHON) -m pip_audit --disable-pip --no-deps -r "$$lock" || status=1; \
+	done; exit $$status
 
 lang-build:
 	@echo "==> [$(PROJECT_SHORT)] Building sdist and wheel..."
-	@$(PYTHON) -m build $(BUILD_FLAGS) --outdir $(DIST_DIR)
+	@# The date of the last commit, not of the build: see scripts/normalize_dist.py.
+	@export SOURCE_DATE_EPOCH="$${SOURCE_DATE_EPOCH:-$$(git log -1 --format=%ct 2>/dev/null || date +%s)}"; \
+		$(PYTHON) -m build $(BUILD_FLAGS) --outdir $(DIST_DIR) \
+		&& $(PYTHON) scripts/normalize_dist.py $(DIST_DIR)/*.tar.gz $(DIST_DIR)/*.whl
 
 lang-clean:
 	@rm -rf .pytest_cache .ruff_cache .mypy_cache .hypothesis *.egg-info htmlcov .coverage

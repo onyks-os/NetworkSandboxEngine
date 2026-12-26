@@ -1,0 +1,47 @@
+name: DCO
+
+# Every commit of a pull request carries its author's Signed-off-by line; see
+# CONTRIBUTING.md. Not checked: merge commits, such as those of GitHub's "Update
+# branch" button, and Dependabot's commits, which claim no authorship.
+
+on:
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    name: Commits are signed off
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Check every commit
+      env:
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+      run: |
+        commits=$(git rev-list --no-merges "$BASE..$HEAD")
+        failed=0
+        for commit in $commits; do
+          author=$(git show -s --format='%an <%ae>' "$commit")
+          if [ "$author" = "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>" ]; then
+            echo "$commit: Dependabot, skipped"
+          elif git show -s --format=%B "$commit" | grep -qixF "Signed-off-by: $author"; then
+            echo "$commit: signed off"
+          else
+            echo "::error::$commit has no 'Signed-off-by: $author'"
+            failed=1
+          fi
+        done
+        if [ "$failed" = 1 ]; then
+          echo "Fix with: git rebase --signoff $BASE && git push --force-with-lease"
+        fi
+        exit "$failed"
