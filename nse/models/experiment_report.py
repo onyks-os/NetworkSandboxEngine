@@ -185,6 +185,22 @@ class Observations(BaseModel):
     captures: list[CaptureReport] = Field(default_factory=list)
 
 
+def _capture_file(capture: CaptureReport, path: str) -> ArtifactEntry:
+    """The entry of a file *capture* wrote, or read: one it wrote is where it left it."""
+    if capture.source != "live":
+        return artifact_entry(path)
+    try:
+        entry = artifact_entry(path, follow_symlinks=False)
+    except OSError as exc:
+        raise ValueError(f"{path} is not the file the capture wrote: {exc}") from exc
+    if capture.artifact_complete and entry.size != capture.bytes_written:
+        raise ValueError(
+            f"{path} is not the file the capture wrote: it holds {entry.size} bytes, "
+            f"not {capture.bytes_written}"
+        )
+    return entry
+
+
 class RunInfo(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -215,14 +231,17 @@ class ExperimentReport(BaseModel):
     @property
     def measurement_valid(self) -> bool:
         """The run is evidence: it completed, cleaned up, and every attached
-        instrument and positive control was sound. Says nothing about whether
+        instrument and positive control was sound, with no beacon frames of
+        unknown origin (they are in no packet list). Says nothing about whether
         the verdicts are the expected ones."""
         return (
             self.result.outcome == "completed"
             and self.result.teardown_complete
             and all(control.passed for control in self.result.controls)
             and all(
-                capture.instrument_healthy and capture.window_complete is True
+                capture.instrument_healthy
+                and capture.window_complete is True
+                and not capture.beacons_unjudged
                 for capture in self.observations.captures
             )
         )
@@ -236,15 +255,16 @@ class ExperimentReport(BaseModel):
         """A copy with the caller's capture reports and positive controls linked in.
 
         Files the captures produced are hashed into :attr:`artifacts` now, so
-        the report pins their content even if they change later.
+        the report pins their content even if they change later. ``ValueError``
+        when the file of a capture NSE ran is no longer the one it wrote.
         """
         captures, controls = list(captures), list(controls)
         artifacts = list(self.artifacts)
         known = {entry.path for entry in artifacts}
         for capture in captures:
             for path in capture.artifacts:
-                if os.path.abspath(path) not in known and os.path.isfile(path):
-                    entry = artifact_entry(path)
+                if os.path.abspath(path) not in known and os.path.lexists(path):
+                    entry = _capture_file(capture, path)
                     artifacts.append(entry)
                     known.add(entry.path)
         return self.model_copy(

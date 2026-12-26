@@ -90,9 +90,10 @@ async def test_a_probe_redirected_by_dnat_is_followed_only_with_nat(
     assert followed.reply_on_wire is True
     assert followed.contradictions() == []
     assert {int(p.dport) for p in (r.payload.payload for r in followed.requests)} == {9999}
-    # Without nat the probe is not recognised on the wire, and the receiver's
-    # log exposes that blind spot instead of letting it read as "not sent".
-    assert strict.on_wire is False
+    # Without nat the probe is seen on its way elsewhere, so no absence is shown,
+    # and the receiver's log exposes the blind spot.
+    assert strict.requests == ()
+    assert strict.on_wire is UNKNOWN
     assert strict.received is True
     assert "blind" in strict.contradictions()[0]
 

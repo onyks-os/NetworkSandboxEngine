@@ -41,6 +41,7 @@ from nse.formats import pcap
 OFFSET = 1000.0  # capture time = boottime + OFFSET
 FORK = 0.001  # each beacon's clocks are read 1 ms apart: the map's uncertainty
 PORT = 9
+LATE = "e" * 32
 OPEN, CLOSE = "a" * 32, "b" * 32
 
 
@@ -343,3 +344,39 @@ def test_a_keep_that_refuses_frames_it_cannot_read_proves_nothing(tmp_path: Path
     )
     assert judged.status == "inconclusive"
     assert "keep refused 1 frame(s) that could not be read" in judged.describe()
+
+
+def _opened_at(
+    tmp_path: Path, run: Run, boottime: float
+) -> tuple[CaptureReport, list[Any], ClockMap]:
+    """A capture of what came after the event, with one more beacon, LATE, at *boottime*."""
+    late = [_frame(run, s) for s in _seqs(run, after=True)]
+    records = [*_beacon(LATE, run.mark.boot_id, boottime), *late]
+    report, packets, clock = _capture(tmp_path, run, records)
+    path = report.artifacts[0]
+    expected = [
+        Beacon(label="edge", token=t, iface="eth0", netns=None, sent_at=0, sent_monotonic=0)
+        for t in (OPEN, LATE, CLOSE)
+    ]
+    report, packets = CaptureReport.from_pcap(path, expected_beacons=expected)
+    return report, packets, clock
+
+
+def test_only_attempts_inside_the_window_test_a_side(tmp_path: Path, run: Run) -> None:
+    """The window opened after every attempt before the event: none was looked for in it."""
+    starts = {a.seq: a.started_boottime for a in run.log.attempts}
+    last = starts[max(_seqs(run, after=False))]
+    assert last is not None
+    report, packets, clock = _opened_at(tmp_path, run, (last + run.mark.boottime) / 2)
+    whole = ordering(report, packets, run.mark, [run.log], clock=clock, window=(OPEN, CLOSE))
+    assert whole.status == "pass", whole.describe()
+    verdict = ordering(report, packets, run.mark, [run.log], clock=clock, window=(LATE, CLOSE))
+    assert verdict.attempts == 0
+    assert verdict.status == "inconclusive", verdict.describe()
+
+
+def test_an_event_outside_the_window_decides_nothing(tmp_path: Path, run: Run) -> None:
+    report, packets, clock = _opened_at(tmp_path, run, run.mark.boottime + 0.01)
+    verdict = ordering(report, packets, run.mark, [run.log], clock=clock, window=(LATE, CLOSE))
+    assert "the event was not between the window's beacons" in verdict.describe()
+    assert verdict.status == "inconclusive"

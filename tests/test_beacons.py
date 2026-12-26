@@ -183,3 +183,15 @@ def test_heartbeats_go_on_past_a_failed_send(monkeypatch: pytest.MonkeyPatch) ->
     assert tokens == [agent.heartbeat_token("ab" * 16, n) for n in range(3)]
     assert len(set(tokens)) == 3
     assert agent.main(["beacon", json.dumps({**plan, "interval": 0})]) == 1
+
+
+@pytest.mark.parametrize("name", ["sent_at", "monotonic_before", "boottime_after"])
+def test_an_agent_report_with_no_time_is_refused(name: str) -> None:
+    event = {
+        "event": "beacon", "label": "x", "token": "0" * 32, "iface": "eth0", "mac": None,
+        "sent_at": 1.0, "boot_id": "b", "monotonic_before": 1.0, "boottime_before": 1.0,
+        "monotonic_after": 1.0, "boottime_after": 1.0,
+    }  # fmt: skip
+    assert beacons.agent_report(json.dumps(event)).sent_at == 1.0
+    with pytest.raises(ValueError):
+        beacons.agent_report(json.dumps(event | {name: float("nan")}))

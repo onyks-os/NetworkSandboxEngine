@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from conftest import finished
 from nse.core.netns_controller import NetnsController
 from nse.core.paths import resolve
 from nse.core.pipeline import parse_conntrack_line
@@ -365,12 +366,7 @@ async def test_create_namespace_lifecycle_mocked(
         assert len(ns.ext_iface) == len(ns.peer_iface) == 15
 
         with patch("asyncio.create_subprocess_exec") as mock_exec:
-            mock_proc = MagicMock()
-            fut = asyncio.Future()
-            fut.set_result((b"output", b""))
-            mock_proc.communicate = MagicMock(return_value=fut)
-            mock_proc.returncode = 0
-            mock_exec.return_value = mock_proc
+            mock_exec.return_value = finished(b"output")
 
             res = await ns.exec("echo hello")
             assert res.returncode == 0

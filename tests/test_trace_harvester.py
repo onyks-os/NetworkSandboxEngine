@@ -398,3 +398,18 @@ def test_a_verdict_of_two_words_is_not_lost() -> None:
     assert accept is not None
     assert reduce_verdicts([accept]) == ["ACCEPT"]
     assert reduce_verdicts([queued, accept]) == []  # a program decided, not the rules
+
+
+async def test_a_cancelled_close_does_not_pass_for_a_clean_one() -> None:
+    harvester, _, _ = await start_with([], hang_after=True, timeout=10.0)
+    await harvester.wait_ready(timeout=1.0)
+    harvester._terminate_process = lambda: None  # type: ignore[method-assign] - it goes on
+    closing = asyncio.create_task(harvester.aclose(timeout=5.0))
+    await asyncio.sleep(0.05)
+    closing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await closing
+    assert harvester._task is not None
+    await asyncio.wait([harvester._task])  # it has the last word on the state
+    assert harvester.state is HarvestState.TIMEOUT
+    assert harvester.health_errors()

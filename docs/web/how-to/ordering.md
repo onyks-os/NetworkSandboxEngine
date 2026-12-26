@@ -83,7 +83,8 @@ assert verdict.status == "pass", verdict.describe()
 report counts the frames it refused that nobody could read
 (`keep_refused_unread`), and any makes the verdict inconclusive: one of them may
 be the frame you look for.
-`window` keeps only the frames read between the two beacons.
+`window` keeps only the frames read between the two beacons. The event must lie
+between them too, and only attempts made between them count as tests.
 
 ## What the verdict says
 

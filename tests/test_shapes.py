@@ -240,6 +240,12 @@ def test_the_agent_sends_every_packet(raw: type[_Raw]) -> None:
     assert all(IP(p).src == "10.0.1.2" for p in raw.sent)
 
 
+def test_a_scope_that_is_no_interface_is_no_refusal(raw: type[_Raw]) -> None:
+    plan = stimuli.ip_protocol("fe80::1%no-such-if", 253).plan(PROBE)
+    report = agent.run(plan)
+    assert (report["outcome"], report["stage"]) == ("could_not_run", "connect")
+
+
 def test_without_a_raw_socket_nothing_was_produced(raw: type[_Raw]) -> None:
     raw.fail_create = errno.EPERM
     report = agent.run(stimuli.gre(HOST[4]).plan(PROBE))
@@ -565,3 +571,15 @@ def test_a_keep_that_refused_frames_shows_no_shape_absent() -> None:
         verdict = shape_absent(result, [], control=control, capture=kept)  # type: ignore[arg-type]
         assert verdict.absent is None
         assert "refused frames" in verdict.describe()
+
+
+def test_a_shape_known_only_as_a_reply_is_not_absent() -> None:
+    """A NAT that gives the shape the destination's address makes it look like an answer."""
+    stimulus = stimuli.fragments(HOST[4], 9999)
+    control, result = _control(stimulus), _sent(stimulus)
+    turned = bytes(
+        Ether() / IP(src=HOST[4], dst=SOURCE[4]) / UDP(sport=9999, dport=40000) / Raw(MARKER)
+    )
+    verdict = shape_absent(result, [turned], control=control, capture=CAPTURE_OK)  # type: ignore[arg-type]
+    assert verdict.absent is None
+    assert "behind a NAT" in verdict.describe()

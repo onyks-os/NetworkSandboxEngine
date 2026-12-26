@@ -823,13 +823,13 @@ class PCAPAsserter:
         assert thread is not None
         return list(thread.packets)
 
-    def _foreign_beacons(self, report: CaptureReport) -> int:
+    def _foreign_beacons(self, unexpected: int) -> int:
         """Unexpected beacon frames, but for those this process sent for another capture."""
         thread = self._loop_thread
         assert thread is not None
-        expected = {beacon.token for beacon in report.beacons_expected}
-        ours = {s.token for s in thread.beacons} & set(_beacons.sent_here)
-        return report.beacons_unexpected - len(ours - expected)
+        expected = {beacon.token for beacon in self._expected}
+        ours = {s.token for s in thread.beacons if s.token not in expected and _beacons.is_ours(s)}
+        return unexpected - len(ours)
 
     async def _vouched(self, timeout: float) -> CaptureReport:
         """The report, once it shows the capture saw the whole window; else CaptureError."""
@@ -853,7 +853,7 @@ class PCAPAsserter:
                 "no drop counters; stop_report() returns the report",
                 report,
             )
-        foreign = self._foreign_beacons(report)
+        foreign = report.beacons_unjudged
         if foreign:
             raise CaptureError(
                 f"capture on {self.iface} holds {foreign} beacon frame(s) that neither it nor "
@@ -960,6 +960,7 @@ class PCAPAsserter:
                 f"{thread.beacons_over} beacon frame(s) past {MAX_SIGHTINGS} not recorded"
             )
         seen, unexpected = expected_sightings(thread.beacons, self._expected)
+        unexpected += thread.beacons_over + thread.beacons_stray
 
         from scapy import VERSION as scapy_version
 
@@ -999,7 +1000,8 @@ class PCAPAsserter:
             packets_truncated=thread.truncated,
             beacons_expected=list(self._expected),
             beacons_seen=seen,
-            beacons_unexpected=unexpected + thread.beacons_over + thread.beacons_stray,
+            beacons_unexpected=unexpected,
+            beacons_foreign=self._foreign_beacons(unexpected),
         )
 
     def _artifact_state(

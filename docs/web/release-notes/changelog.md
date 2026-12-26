@@ -129,6 +129,53 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   pinned by hash.
 - Dependabot proposes a new version only a week after its release. Security
   updates do not wait.
+- A probe is not reported absent when a frame may hold it without showing it: a
+  fragment after the first, a frame cut before the place of the probe ID, or,
+  without `nat=True`, a packet of the probe on its way to another destination.
+  A shape seen only as a reply is not absent either. A reply on the wire without
+  its probe is a contradiction.
+- `correlate()`: a packet with an attempt's own probe ID puts the attempt on the
+  wire whenever it was captured; one captured before the beacon that precedes
+  the attempt is a contradiction, not "not on the wire". Attempts made outside a
+  live capture's time are not reported absent.
+- A stream or receiver that another process stopped says so by its own clock,
+  also when NSE's stop came a moment later. A receiver logs what a connection
+  still held when it was closed, and a log is incomplete when a queue of new
+  connections overflowed.
+- Every probe ID in a packet or a receipt counts (`Receipt.probe_ids`), not only
+  the first: a proxy may join the payloads of several probes.
+- A clock reading that is not a number, or an end that gives no count of attempts
+  or a lower one than the log holds, makes a stream's log incomplete. A log of
+  junk lines no longer takes many times its size in memory.
+- NSE's agents get their arguments on a pipe, not on their command line, where
+  every user could read the probe ID that makes a packet count.
+- `ordering(window=)`: the event must be between the beacons, and only attempts
+  between them count as tests.
+- An `Allowance` takes a VLAN-tagged frame only if it names the tags
+  (`vlan_ids`). Later fragments are uncertain unless the fragments make up one
+  datagram, and those that come a minute later are another's. `dns_name` refuses
+  selective acknowledgements and TCP options with odd sizes, or that come twice.
+- A beacon counts as this process's own only with the label, MAC and time it was
+  sent with. `CaptureReport.beacons_foreign` counts the others, and
+  `measurement_valid` needs it to be 0.
+- `snaplen_sufficient` is `False` when a frame holds fewer than `required_bytes`,
+  whatever snap length the file claims (`CaptureReport.packets_short`).
+- `ExperimentReport.attach()` refuses a file that is no longer the one the
+  capture wrote. `nse-runner` reports the hash of the suite it parsed, and
+  refuses a `--report-dir` another user planted in a shared folder.
+- System tools, VM images and their checksums are refused when any folder or link
+  on the way to them can be changed by another user.
+- Code in a sandbox can no longer keep its namespace from being removed by what
+  it does to the links inside. `exec()` and `exec_argv()` stop a program that
+  writes more than 64 MiB.
+- `nse.vm`: a call's `timeout` covers the wait for a guest agent that had
+  answered before (call `wait_for_agent()` after a reboot that a command started), `copy_from_host()` has a `timeout`, the work folder is
+  readable by its user only, and an image without a digest is warned about.
+- A cancelled trace harvester no longer passes for one that read everything.
+- A test request may name at most 256 different destination ports: each has a
+  listener of its own.
+- The job that publishes the documentation refuses anything but plain files and
+  folders, and any name that starts with `.git`.
 
 ### Added
 
@@ -169,6 +216,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Fixed
 
+- A stimulus to an IPv6 address whose scope is no interface is `could_not_run`,
+  not `refused`: nothing was sent.
+- `inject_packet()` sends from the host's end also when the source is one of the
+  default sandbox addresses.
 - A `PacketSpec` or suite packet of protocol `tcp` without `tcp_flags` is a SYN.
   It was a segment with no flags, which rules on new connections do not match,
   so its DROP said nothing about the port. `tcp_flags: []` still sends none.

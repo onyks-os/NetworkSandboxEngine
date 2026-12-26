@@ -7,6 +7,7 @@ import subprocess
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -557,3 +558,37 @@ def test_a_link_local_ipv4_subnet_is_refused(kernel: Kernel) -> None:
     controller._preflight(["a"], ["10.77.0.1/24", "fd00:77::1/64"])
     with pytest.raises(ValueError, match="metadata service"):
         controller._preflight(["a"], ["169.254.169.1/24"])
+
+
+def test_links_made_inside_a_namespace_do_not_keep_it(
+    kernel: Kernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Code in the sandbox may rename its end, change its alias, or make the list unreadable."""
+    controller = NetnsController(use_nsenter=False)
+    topology(controller, "changed")
+    peer = kernel.devices.pop(("changed", "vrh-changed"))
+    peer.ifname, peer.ifalias = "other", "not ours"
+    kernel.devices["changed", "other"] = peer
+
+    def links(self: NetworkResources, name: str | None) -> list[LinkInfo]:
+        if name == "changed":
+            raise ValueError("not JSON")
+        return kernel.links(name)
+
+    monkeypatch.setattr(NetworkResources, "links", links)
+    controller.destroy_netns("changed")
+    assert "changed" not in kernel.namespaces
+    assert (None, "vhr-changed") not in kernel.devices
+    assert not controller._registry.data.resources
+    controller._registry.close()
+
+
+def test_a_link_name_that_is_not_text_does_not_stop_the_reading() -> None:
+    raw = b'[{"ifname":"lo"},{"ifname":"a\xff"}]'
+
+    def run(*_: object, **options: Any) -> subprocess.CompletedProcess[str]:
+        text = raw.decode(options.get("encoding") or "utf-8", options.get("errors") or "strict")
+        return subprocess.CompletedProcess([], 0, text)
+
+    with patch("subprocess.run", run):
+        assert NetworkResources(True).links("a")[0].ifname == "lo"

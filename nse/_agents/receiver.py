@@ -44,6 +44,7 @@ _SO_RXQ_OVFL = 40  # Linux: each datagram carries the socket's drop count
 _SO_MEMINFO, _SK_MEMINFO_DROPS = 55, 8  # Linux >= 4.13: the drop count, read at any time
 _MAX_UNSENT = 1024 * 1024  # per connection: past it the peer gets no more answers
 _DRAIN_SECONDS = 1.0
+_MAX_REST = 64  # reads of what a connection still holds when it is closed
 _MAX_CONNECTIONS = 256  # open at once: past it the one idle for longest is closed
 _STUN_COOKIE = 0x2112A442
 _RCODES = {"answer": 0, "servfail": 2, "refused": 5}
@@ -160,6 +161,7 @@ class Receiver:
         self.problems: set[str] = set()
         self.dropped = 0  # datagrams the kernel dropped at a full socket queue
         self.stopping = self.syncing = False
+        self.overflows = _listen_overflows()
 
     def _socket(self, kind: int) -> socket.socket:
         sock = socket.socket(self.family, kind)
@@ -248,6 +250,8 @@ class Receiver:
         if dropped > self.dropped:
             self.dropped = dropped
             _emit({"event": "drops", "dropped": dropped})
+        if _listen_overflows() > self.overflows:
+            self._problem("a queue of connections overflowed here: one may be missing")
 
     def _answer(self, data: bytes, source: Any) -> tuple[bytes | None, str]:
         if self.kind in ("udp_echo", "tcp_echo"):
@@ -300,17 +304,49 @@ class Receiver:
         self._receipt("tcp", "connection", source, conn.getsockname(), b"", "accepted")
 
     def _close(self, conn: socket.socket) -> None:
+        self._rest(conn)
         self._partial(conn)
         self.selector.unregister(conn)
         self.connections.pop(conn, None)
         conn.close()
+
+    def _rest(self, conn: socket.socket) -> None:
+        """Log what arrived and was not read yet: closing the socket would lose it."""
+        for _ in range(_MAX_REST):
+            try:
+                data = conn.recv(_MAX_DATAGRAM)
+            except OSError:  # nothing more, or the connection is gone
+                return
+            if not data:
+                return
+            for message in self._messages(conn, data):
+                self._data(conn, message, "none")
+        self._problem("a connection was closed while its peer was still sending")
 
     def _partial(self, conn: socket.socket) -> None:
         """Log the DNS frame that never got complete: its bytes arrived."""
         state = self.connections[conn]
         if state["buffer"]:
             data, state["buffer"] = state["buffer"], b""
-            self._receipt("tcp", "data", state["source"], state["local"], data, "malformed")
+            self._data(conn, data, "malformed")
+
+    def _data(self, conn: socket.socket, data: bytes, response: str) -> None:
+        state = self.connections[conn]
+        self._receipt("tcp", "data", state["source"], state["local"], data, response)
+
+    def _messages(self, conn: socket.socket, data: bytes) -> list[bytes]:
+        """What *data* completes: itself, or the DNS messages in it (two-byte length framing)."""
+        if self.kind != "dns":
+            return [data]
+        state = self.connections[conn]
+        buffer = state["buffer"] + data
+        messages = []
+        while len(buffer) >= 2 and len(buffer) >= 2 + int.from_bytes(buffer[:2], "big"):
+            size = int.from_bytes(buffer[:2], "big")
+            messages.append(buffer[2 : 2 + size])
+            buffer = buffer[2 + size :]
+        state["buffer"] = buffer
+        return messages
 
     def _stream(self, conn: socket.socket) -> None:
         state = self.connections[conn]
@@ -324,19 +360,9 @@ class Receiver:
             self._close(conn)
             return
         state["last"] = time.monotonic()
-        messages = [data]
-        if self.kind == "dns":  # DNS over TCP: two-byte length framing
-            state["buffer"] += data
-            messages = []
-            buffer = state["buffer"]
-            while len(buffer) >= 2 and len(buffer) >= 2 + int.from_bytes(buffer[:2], "big"):
-                size = int.from_bytes(buffer[:2], "big")
-                messages.append(buffer[2 : 2 + size])
-                buffer = buffer[2 + size :]
-            state["buffer"] = buffer
-        for message in messages:
+        for message in self._messages(conn, data):
             reply, response = self._answer(message, state["source"])
-            self._receipt("tcp", "data", state["source"], conn.getsockname(), message, response)
+            self._data(conn, message, response)
             if reply is None:
                 continue
             if self.kind == "dns":
@@ -426,6 +452,16 @@ class Receiver:
                 self._partial(conn)
             unread = unread or bool(state["buffer"])
         _emit({"event": event, "monotonic": began, "unread": unread})
+
+
+def _listen_overflows() -> int:
+    """Connections this namespace's kernel dropped because a listener's queue was full."""
+    try:
+        with open("/proc/self/net/netstat") as counters:
+            rows = [line.split() for line in counters if line.startswith("TcpExt:")]
+        return int(dict(zip(*rows, strict=False))["ListenOverflows"])
+    except (OSError, LookupError, TypeError, ValueError):
+        return 0  # not to be had
 
 
 def _undumpable() -> None:

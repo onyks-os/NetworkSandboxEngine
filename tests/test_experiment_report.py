@@ -325,7 +325,7 @@ async def test_an_injection_failure_is_an_execution_failure() -> None:
 
 async def test_a_timeout_stops_the_run_and_still_tears_down() -> None:
     controller = _controller()
-    report = await _report(ScriptedKernel({}, hang=True), controller=controller, timeout=0.1)
+    report = await _report(ScriptedKernel({}, hang=True), controller=controller, timeout=1)
     assert report.result.outcome == "timeout"
     assert report.result.errors[0].kind == "timeout"
     assert report.result.errors[0].stage == "injection"
@@ -498,3 +498,43 @@ async def test_the_entry_of_a_written_file_is_of_what_was_written(tmp_path: Path
         entry = write_text_atomic(target, "real\n")
     target.write_text("real\n")
     assert entry == artifact_entry(target)
+
+
+# --------------------------------------------------------------------------- the files of a capture
+
+
+@pytest.mark.parametrize("swap", ["link", "fifo", "size", "gone"])
+async def test_a_file_that_is_not_the_one_a_capture_wrote_is_refused(
+    tmp_path: Path, swap: str
+) -> None:
+    capture = _capture(tmp_path).model_copy(
+        update={"output_mode": "both", "bytes_written": 8, "artifact_complete": True}
+    )
+    report = await _report(ScriptedKernel({}))
+    assert report.attach(captures=[capture]).artifacts[0].size == 8
+    pcap = tmp_path / "leak.pcap"
+    pcap.unlink()
+    if swap == "link":
+        (tmp_path / "other").write_bytes(b"\xd4\xc3\xb2\xa1pcap")
+        pcap.symlink_to(tmp_path / "other")
+    elif swap == "fifo":
+        os.mkfifo(pcap)  # opening one waits for a writer
+    elif swap == "size":
+        pcap.write_bytes(b"\xd4\xc3\xb2\xa1pcap, and more")
+    if swap == "gone":
+        assert report.attach(captures=[capture]).artifacts == []
+        return
+    with pytest.raises(ValueError, match="is not the file the capture wrote"):
+        report.attach(captures=[capture])
+
+
+async def test_beacons_of_unknown_origin_make_no_valid_measurement(tmp_path: Path) -> None:
+    report = await _report(ScriptedKernel({}))
+
+    def valid(**fields: Any) -> bool:
+        capture = _capture(tmp_path).model_copy(update=fields)
+        return report.attach(captures=[capture]).measurement_valid
+
+    assert valid(beacons_unexpected=2, beacons_foreign=0)  # another capture's, sent here
+    assert not valid(beacons_unexpected=2, beacons_foreign=1)
+    assert not valid(beacons_unexpected=1)  # a file: nobody can say

@@ -49,8 +49,11 @@ kernel emit a trace format the parser understands — before touching your rules
 
 ### The JSON report (`--report-dir`)
 
-`report.json` records the suite file (path and SHA-256), the summary with the
-exit code, and one entry per case:
+The directory is refused when another user put it, or a link on the way to it,
+into a folder that others can write to, such as `/tmp`.
+
+`report.json` records the suite file (path, and SHA-256 of the bytes that were
+read), the summary with the exit code, and one entry per case:
 
 - `status`: one of the values below.
 - `expected` and `observed`: the verdicts.

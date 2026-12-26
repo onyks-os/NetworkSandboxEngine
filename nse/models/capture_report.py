@@ -362,6 +362,23 @@ class CaptureReport(BaseModel):
         description="Beacon frames read whose token no expected beacon has: anything on the "
         "link can send them, so they are neither sightings nor judged packets.",
     )
+    beacons_foreign: int | None = Field(
+        default=None,
+        description="Of those, the ones this process did not send for another capture. None "
+        "when that is not known: for a file NSE only read.",
+    )
+    packets_short: int = Field(
+        default=0,
+        ge=0,
+        description="Of the frames cut, those that hold fewer than required_bytes.",
+    )
+
+    @property
+    def beacons_unjudged(self) -> int:
+        """Beacon frames nobody accounts for: in no list of packets, and possibly forged."""
+        if self.beacons_foreign is None:
+            return self.beacons_unexpected
+        return self.beacons_foreign
 
     @classmethod
     def from_pcap(
@@ -456,6 +473,8 @@ class CaptureReport(BaseModel):
         """Whether every frame was read in full up to required_bytes; None if none was required."""
         if self.required_bytes is None:
             return None
+        if self.packets_short:  # cut below what the file's header promises
+            return False
         return self.snaplen is not None and self.snaplen >= self.required_bytes
 
     @computed_field  # type: ignore[prop-decorator]

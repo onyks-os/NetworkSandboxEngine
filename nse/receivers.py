@@ -225,6 +225,7 @@ class Receiver:
         """Stop the receiver and return its final log (the same on every call)."""
         if self._final is None:
             exited_already = self.process.returncode is not None
+            asked = time.monotonic()
             result = await self.process.terminate()
             problems = []
             if exited_already:
@@ -235,7 +236,7 @@ class Receiver:
                 )
             if not result.output_complete:
                 problems.append("the receiver's output could not be read to the end")
-            self._final = _parse(result.stdout or b"", problems, final=True)
+            self._final = _parse(result.stdout or b"", problems, final=True, since=asked)
         return self._final
 
     async def __aenter__(self) -> Receiver:
@@ -269,7 +270,9 @@ def _mark(line: bytes, event: str) -> dict[str, Any] | None:
     return mark
 
 
-def _parse(output: bytes, problems: list[str], *, final: bool) -> ReceiptLog:
+def _parse(output: bytes, problems: list[str], *, final: bool, since: float = 0.0) -> ReceiptLog:
+    """The log in *output*. A *final* one ends with the agent's word that it logged all
+    there was, given no earlier than *since*: code with its UID can stop it before NSE does."""
     lines = output.split(b"\n")
     # A last line without its newline is still being written while the receiver
     # runs; after it ended, the line was cut off.
@@ -279,6 +282,10 @@ def _parse(output: bytes, problems: list[str], *, final: bool) -> ReceiptLog:
     end = _mark(lines[-1], "end") if lines else None
     if final and not problems and (end is None or end["unread"]):
         problems.append(_UNCONFIRMED)
+    elif final and end is not None and not end["monotonic"] >= since:
+        problems.append(
+            "the receiver stopped before stop() asked it to: another process signalled it"
+        )
     receipts = []
     expected, dropped = 1, 0
     for line in lines:
@@ -289,6 +296,7 @@ def _parse(output: bytes, problems: list[str], *, final: bool) -> ReceiptLog:
             dropped = _drops(event, dropped, problems)
             if event.get("event") != "receipt":
                 continue
+            data = bytes.fromhex(event["data"])
             receipt = Receipt(
                 seq=event["seq"],
                 transport=event["transport"],
@@ -299,9 +307,10 @@ def _parse(output: bytes, problems: list[str], *, final: bool) -> ReceiptLog:
                 monotonic=event["monotonic"],
                 wall=event["wall"],
                 size=event["size"],
-                data=bytes.fromhex(event["data"]),
+                data=data,
                 response=event["response"],
-                probe_id=probe_packets.extract_probe_id(bytes.fromhex(event["data"])),
+                probe_id=probe_packets.extract_probe_id(data),
+                probe_ids=probe_packets.probe_ids(data),
             )
         except (ValueError, LookupError, TypeError, AttributeError, RecursionError) as exc:
             problems.append(f"unreadable log line {line[:80]!r}: {exc}")

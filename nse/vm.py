@@ -45,6 +45,7 @@ import contextlib
 import grp
 import hashlib
 import json
+import logging
 import os
 import pwd
 import resource
@@ -67,7 +68,7 @@ from nse import _agents
 from nse._agents.beacon import heartbeat_token
 from nse.core import beacons
 from nse.core.async_work import run_blocking
-from nse.core.paths import resolve, resolve_optional
+from nse.core.paths import resolve, resolve_optional, way
 from nse.core.process import ProcessStartError, _setpriv_args
 from nse.formats import beacon as beacon_format
 from nse.formats import pcap
@@ -75,6 +76,8 @@ from nse.models.capture_report import Beacon, CaptureReport, TerminalEvent
 from nse.models.process import EffectiveIdentity, ProcessIdentity, ProcessResult
 
 __all__ = ["Machine", "MachineError", "verify_image"]
+
+logger = logging.getLogger(__name__)
 
 #: Runs as the final process (setpriv execs it): reports its own identity, then
 #: becomes the application. "$@" is the application's argv.
@@ -148,10 +151,9 @@ def _refuse_shared(path: Path) -> None:
     """QEMU reopens the image after it is checked: nobody else may be able to swap it,
     or any folder on its way. The user who ran sudo counts as this one."""
     trusted = {0, os.getuid(), int(os.environ.get("SUDO_UID") or 0)}
-    resolved = path.resolve()
-    for where in (path.absolute().parent, resolved, *resolved.parents):
-        status = where.stat()
-        writers = status.st_mode & 0o022
+    for where in way(path):
+        status = where.lstat()
+        writers = 0 if stat.S_ISLNK(status.st_mode) else status.st_mode & 0o022
         if stat.S_ISDIR(status.st_mode) and status.st_mode & stat.S_ISVTX:
             writers = 0  # sticky, as /tmp: only an entry's owner can replace it
         elif writers == 0o020 and _private_group(status):
@@ -342,7 +344,7 @@ class Machine:
     in ``workdir/name``, which also holds the console log, QEMU's log and the
     captures. *digest* or *checksums* checks the image first (see
     :func:`verify_image`). Each entry of *nics* is a ``-netdev`` backend
-    without its id (``"user"``, ``"socket,mcast=230.0.0.1:1234"``, ...); NIC
+    without its id (``"user"``, ``"socket,listen=127.0.0.1:1234"``, ...); NIC
     *i* is ``nic<i>`` with MAC :attr:`macs` ``[i]``. *user_data* becomes a
     cloud-init seed. *firmware* is ``(code, vars_template)`` for UEFI; the
     template is copied. *disk_size* is the guest disk's size in bytes, at least
@@ -360,7 +362,14 @@ class Machine:
     networking gives the guest the network, and ``10.0.2.2`` is this machine's
     own loopback, with every service that listens on 127.0.0.1. For a guest
     that runs code you do not trust pass ``nics=["user,restrict=on"]``, which
-    leaves it without either; the guest agent does not need the network.
+    leaves it without either; the guest agent does not need the network. A
+    ``socket`` backend is not private either: every user of this machine can
+    connect to its port, or join its multicast group (as can the local network,
+    without ``localaddr=127.0.0.1``), and then read and send frames on the link.
+
+    *workdir/name* is made readable by this user only: the overlay holds what
+    the guest wrote, *user_data* included. Without *digest* or *checksums* a
+    warning says that nothing vouches for the image.
 
     :meth:`close` (or leaving the ``with`` block) kills QEMU and deletes the
     overlay, seed and sockets; logs and captures stay.
@@ -402,6 +411,7 @@ class Machine:
         self._netdevs = [f"net{i}" for i in range(len(nics))]
         self._capture: _Capture | None = None
         self._captures = 0
+        self._answered = False  # the guest agent has, since the guest last booted
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -418,14 +428,18 @@ class Machine:
             return
         if self.digest is not None or self.checksums is not None:
             verify_image(self.image, digest=self.digest, checksums=self.checksums)
+        else:
+            logger.warning("%s: %s is booted unchecked: pass its digest", self.name, self.image)
         qemu_img = _tool("qemu-img")
         info = json.loads(_run([qemu_img, "info", "--output=json", str(self.image)]))
         _refuse_other_files(self.image, info)
         size = info["virtual-size"] if self.disk_size is None else self.disk_size
         if size < info["virtual-size"]:  # the guest would lose the end of its disk
             raise ValueError(f"disk_size {size} is below the image's {info['virtual-size']} bytes")
-        self.work.mkdir(parents=True, exist_ok=True)
+        self.work.mkdir(mode=0o700, parents=True, exist_ok=True)
         _refuse_shared(self.work)  # the overlay says which image QEMU opens, and logs are written
+        if self.work.stat().st_uid == os.getuid():
+            self.work.chmod(0o700)  # it was there, readable by others
         self._control = Path(tempfile.mkdtemp(prefix="nse-vm-"))  # short: AF_UNIX paths
         disk = self.work / "disk.qcow2"
         disk.unlink(missing_ok=True)
@@ -444,6 +458,7 @@ class Machine:
                 str(size),
             ]
         )
+        self._answered = False
         with (self.work / "qemu.log").open("ab") as log:
             self.process = subprocess.Popen(
                 self.command(), stdout=log, stderr=log, stdin=subprocess.DEVNULL
@@ -522,6 +537,7 @@ class Machine:
         while True:
             try:
                 self._agent("guest-ping")
+                self._answered = True
                 return
             except (OSError, MachineError, TimeoutError, ValueError):
                 if not self.booted:
@@ -529,6 +545,16 @@ class Machine:
                 if time.monotonic() > deadline:
                     raise TimeoutError(f"{self.name}: guest agent silent for {timeout}s") from None
                 time.sleep(1)
+
+    def _ready(self, timeout: float | None) -> float | None:
+        """Wait for the agent; what is left of *timeout*. The first answer after a boot
+        has its own time, since the guest may still be starting; later ones do not."""
+        if timeout is None or not self._answered:
+            self.wait_for_agent()
+            return timeout
+        deadline = time.monotonic() + timeout
+        self.wait_for_agent(timeout)
+        return max(deadline - time.monotonic(), 0.0)
 
     def shutdown(self, timeout: float = 900) -> None:
         """Power the guest off from inside and wait for QEMU to exit."""
@@ -538,6 +564,7 @@ class Machine:
     def reboot(self, timeout: float = 120) -> None:
         """Reboot from inside; returns when QEMU has reset, before the guest is up."""
         self._agent("guest-shutdown", {"mode": "reboot"}, reply=False)
+        self._answered = False
         self.wait_for_qmp_event("RESET", timeout)
 
     def crash(self) -> None:
@@ -599,7 +626,10 @@ class Machine:
         """Run *command* with ``/bin/sh -c`` as root; its status and stdout.
 
         With *check_return* false, returns ``(-1, "")`` without waiting. Past
-        *timeout* the command is killed and ``TimeoutError`` raised.
+        *timeout* the command is killed and ``TimeoutError`` raised; it covers
+        the wait for a guest agent that answered before, not the guest's boot.
+        After a reboot that a command started, call :meth:`wait_for_agent`:
+        only :meth:`start` and :meth:`reboot` are known to boot the guest.
         """
         status, out, _err = self._exec(command, check_return, check_output, timeout)
         return status, out
@@ -607,13 +637,13 @@ class Machine:
     def _exec(
         self, command: str, wait: bool = True, capture: bool = True, timeout: float | None = 900
     ) -> tuple[int, str, str]:
-        self.wait_for_agent()
+        left = self._ready(timeout)
         pid = self._agent(
             "guest-exec", {"path": "/bin/sh", "arg": ["-c", command], "capture-output": capture}
         )["pid"]
         if not wait:
             return -1, "", ""
-        status = self._wait_exec(pid, timeout)
+        status = self._wait_exec(pid, left)
         if status is None:
             raise TimeoutError(f"{self.name}: {command!r} still running after {timeout}s")
         if status.get("out-truncated") or status.get("err-truncated"):
@@ -669,14 +699,16 @@ class Machine:
     ) -> ProcessResult:
         requested = identity or ProcessIdentity()
         prefix = ["setpriv", *_setpriv_args(requested), "--"] if requested.requested else []
-        checked = self._identity([*prefix, "cat", "/proc/self/status"], requested)
+        left = self._ready(timeout)
+        deadline = None if left is None else time.monotonic() + left
+        checked = self._identity([*prefix, "cat", "/proc/self/status"], requested, left)
         command = [*prefix, "/bin/sh", "-c", _PROBE, "nse-launch", *argv]
-        self.wait_for_agent()
+        left = self._ready(None if deadline is None else max(deadline - time.monotonic(), 0.0))
         started = time.time()
         pid = self._agent(
             "guest-exec", {"path": command[0], "arg": command[1:], "capture-output": True}
         )["pid"]
-        status = self._wait_exec(pid, timeout)
+        status = self._wait_exec(pid, left)
         base = {"argv": argv, "command": command, "pid": pid, "started_at": started}
         if status is None:  # killed: no output, and the identity its check reported
             return ProcessResult(
@@ -698,13 +730,14 @@ class Machine:
             output_complete=not (status.get("out-truncated") or status.get("err-truncated")),
         )
 
-    def _identity(self, command: list[str], requested: ProcessIdentity) -> EffectiveIdentity:
+    def _identity(
+        self, command: list[str], requested: ProcessIdentity, timeout: float | None
+    ) -> EffectiveIdentity:
         """What *command* (``setpriv ... cat /proc/self/status``) reports, checked against *requested*."""
-        self.wait_for_agent()
         pid = self._agent(
             "guest-exec", {"path": command[0], "arg": command[1:], "capture-output": True}
         )["pid"]
-        status = self._wait_exec(pid, 60)
+        status = self._wait_exec(pid, 60 if timeout is None else min(timeout, 60))
         if status is None or status.get("exitcode") != 0:
             detail = "" if status is None else _err(status).decode(errors="replace").strip()
             raise ProcessStartError(
@@ -772,13 +805,22 @@ class Machine:
         """Wait until something listens on TCP *port* in the guest (``ss``)."""
         self.wait_until_succeeds(f"ss -Htln 'sport = :{int(port)}' | grep -q .", timeout)
 
-    def copy_from_host(self, source: str | os.PathLike[str], target: str) -> None:
-        """Copy one host file to *target* in the guest, creating its directory."""
-        self.succeed(f"mkdir -p {shlex.quote(os.path.dirname(target) or '.')}", timeout=60)
+    def copy_from_host(
+        self, source: str | os.PathLike[str], target: str, *, timeout: float = 900
+    ) -> None:
+        """Copy one host file to *target* in the guest, creating its directory;
+        ``TimeoutError`` past *timeout*."""
+        self._ready(None)
+        deadline = time.monotonic() + timeout
+        self.succeed(
+            f"mkdir -p {shlex.quote(os.path.dirname(target) or '.')}", timeout=min(timeout, 60)
+        )
         handle = self._agent("guest-file-open", {"path": target, "mode": "wb"})
         try:
             with open(source, "rb") as data:
                 while block := data.read(_CHUNK):
+                    if time.monotonic() > deadline:
+                        raise TimeoutError(f"{self.name}: {target} not copied in {timeout}s")
                     self._agent(
                         "guest-file-write",
                         {"handle": handle, "buf-b64": base64.b64encode(block).decode()},
@@ -796,8 +838,7 @@ class Machine:
     ) -> None:
         """Copy one guest file to *target* on the host; ``MachineError`` past
         *max_bytes*, ``TimeoutError`` past *timeout*."""
-        self.wait_for_agent()
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + (self._ready(timeout) or 0.0)
         handle = self._agent("guest-file-open", {"path": source, "mode": "rb"})
         try:
             with open(target, "wb") as data:
@@ -871,7 +912,7 @@ class Machine:
         capture.problems.append(
             f"nic{nic} was swapped under the capture, and not all of it was seen"
         )
-        unplugged = self.mark("unplug")
+        unplugged = self._mark("unplug", timeout)
         self._swap(nic, backend, timeout, capture)
         capture.seams.append((unplugged, self._mark_when_up("swap", timeout)))
         capture.problems.pop()
@@ -881,7 +922,7 @@ class Machine:
         deadline = time.monotonic() + timeout
         while True:
             try:
-                return self.mark(label)
+                return self._mark(label, max(deadline - time.monotonic(), 1))
             except MachineError:
                 if time.monotonic() > deadline:
                     raise
@@ -962,11 +1003,11 @@ class Machine:
             options["maxlen"] = maxlen
         self.qmp("object-add", options)
 
-    def _guest_iface(self, nic: int) -> str:
+    def _guest_iface(self, nic: int, timeout: float = 60) -> str:
         mac = self.macs[nic]
         iface = self.succeed(
             f'for d in /sys/class/net/*; do [ "$(cat $d/address)" = {mac} ] && basename $d; done; true',
-            timeout=60,
+            timeout=timeout,
         ).strip()
         if not iface:
             raise MachineError(f"{self.name}: no interface with MAC {mac} in the guest")
@@ -974,14 +1015,18 @@ class Machine:
 
     def mark(self, label: str) -> Beacon:
         """Send a beacon from the guest on the captured NIC; the capture must see it."""
+        return self._mark(label, 60)
+
+    def _mark(self, label: str, timeout: float) -> Beacon:
         if self._capture is None:
             raise MachineError(f"{self.name}: no capture is running")
         capture = self._capture
         if capture.maxlen is not None and _BEACON_BYTES + len(label.encode()) > capture.maxlen:
             raise ValueError(f"beacon {label!r} does not fit in maxlen {capture.maxlen}")
-        iface = self._guest_iface(capture.nic)
+        deadline = time.monotonic() + timeout
+        iface = self._guest_iface(capture.nic, timeout)
         argv, token = beacons.agent_command(iface, label)
-        status, out, err = self._exec(shlex.join(argv), timeout=60)
+        status, out, err = self._exec(shlex.join(argv), timeout=max(deadline - time.monotonic(), 1))
         try:
             beacon = beacons.agent_report(out)
         except ValueError as exc:

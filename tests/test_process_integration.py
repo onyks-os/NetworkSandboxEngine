@@ -279,7 +279,8 @@ async def test_code_with_an_agents_uid_never_reaches_its_memory(
 ) -> None:
     """The ordinary program is the control: the spy does open what can be opened."""
     who = ProcessIdentity(uid=NOBODY, gid=NOBODY, capabilities={"net_raw"})
-    mark = "spied-on-0123456789"
+    # An agent's own arguments are not on its command line: it is known by its source.
+    mark = "class Probe" if agent else "spied-on-0123456789"
     assert SYSTEM_PYTHON is not None
     source = _agents.source("stimulus") if agent else "import time; time.sleep(0.05)"
     controller = NetnsController(use_nsenter=is_in_container())

@@ -11,6 +11,7 @@ CI goes green. The headline case is `test_blind_run_exits_nonzero`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -523,3 +524,41 @@ def test_a_list_is_never_turned_into_text(key: str) -> None:
     (case["packets"][0] if key == "expected_verdict" else case)[key] = [["x"]]
     with pytest.raises(runner_module.SuiteConfigError, match=f"{key} must be text"):
         runner_module.build_case(case, 0)
+
+
+def test_the_report_names_the_suite_that_ran(tmp_path: Path) -> None:
+    """The file is changed while the cases run: the hash is of what was parsed."""
+    suite = Path(_write_suite(tmp_path))
+    ran = hashlib.sha256(suite.read_bytes()).hexdigest()
+
+    async def fake_pipeline(**_: Any) -> list[TraceEvent]:
+        suite.write_text("tests: []\n")
+        return RIGHT
+
+    out = tmp_path / "artifacts"
+    with (
+        patch.object(runner_module, "run_test_pipeline_report", as_report_pipeline(fake_pipeline)),
+        patch.object(runner_module, "NetnsController", MagicMock()),
+        patch("sys.argv", ["nse-runner", "--file", str(suite), "--report-dir", str(out)]),
+        pytest.raises(SystemExit),
+    ):
+        runner_module.main()
+    assert json.loads((out / "report.json").read_text())["suite"]["file"]["sha256"] == ran
+
+
+def test_a_report_folder_another_user_planted_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner_module, "planted", lambda path: path)
+    out = tmp_path / "out"
+    with (
+        patch.object(runner_module, "NetnsController", MagicMock()),
+        patch(
+            "sys.argv",
+            ["nse-runner", "--file", str(tmp_path / "missing"), "--report-dir", str(out)],
+        ),
+        pytest.raises(SystemExit) as exc,
+    ):
+        runner_module.main()
+    assert exc.value.code == 1
+    assert not out.exists()

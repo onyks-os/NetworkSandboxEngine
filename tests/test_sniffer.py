@@ -1126,7 +1126,7 @@ async def test_marked_window_is_complete_and_beacons_stay_out_of_the_packets(
 
 
 async def test_a_beacon_of_another_capture_is_counted_not_kept(
-    backend: Backend, monkeypatch: pytest.MonkeyPatch
+    backend: Backend,
 ) -> None:
     asserter = PCAPAsserter("veth0")
     await asserter.start()
@@ -1135,11 +1135,39 @@ async def test_a_beacon_of_another_capture_is_counted_not_kept(
     backend.socket.send(_beacon_frame("other", "0" * 32))
     with pytest.raises(sniffer.CaptureError, match="1 beacon frame"):  # nobody here sent it
         await asserter.stop()
-    monkeypatch.setattr(sniffer._beacons, "sent_here", ["0" * 32])  # another capture here did
-    await asserter.stop()
     report = await asserter.stop_report()
+    assert report.beacons_foreign == 1
     assert [s.label for s in report.beacons_seen] == ["start"]
     assert report.beacons_unexpected == 1
+
+
+@pytest.mark.parametrize(
+    ("fields", "foreign"),
+    [
+        ({}, 0),  # as another capture here sent it
+        ({"label": "stolen"}, 1),  # its token, and a label the sender chose
+        ({"mac": "02:00:00:00:00:99"}, 1),
+        ({"at": -3600.0}, 1),  # a token read off the link an hour ago
+    ],
+)
+async def test_a_beacon_sent_here_is_known_by_all_it_says(
+    backend: Backend, monkeypatch: pytest.MonkeyPatch, fields: dict[str, Any], foreign: int
+) -> None:
+    asserter = PCAPAsserter("veth0")
+    await asserter.start()
+    data = _beacon_frame("other", "0" * 32)
+    backend.socket.send(data)
+    sent = sniffer._beacons.Sent(
+        "0" * 32,
+        fields.get("label", "other"),
+        fields.get("mac", data[6:12].hex(":")),
+        time.time() + fields.get("at", 0.0),
+    )
+    monkeypatch.setattr(sniffer._beacons, "sent_here", [sent])
+    report = await asserter.stop_report()
+    assert (report.beacons_unexpected, report.beacons_foreign) == (1, foreign)
+    if not foreign:
+        assert await asserter.stop() == []
 
 
 async def test_a_beacon_the_capture_did_not_see_makes_the_window_incomplete(

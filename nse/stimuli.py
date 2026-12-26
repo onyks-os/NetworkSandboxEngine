@@ -47,6 +47,7 @@ import asyncio
 import ipaddress
 import itertools
 import json
+import math
 import os
 import random
 import sys
@@ -110,6 +111,8 @@ _STAGES: frozenset[str] = frozenset({"socket", "bind", "connect", "send", "recei
 _SETUP_FAILURES = {
     "socket": "the socket could not be created, so no packet was produced",
     "bind": "the socket could not be bound, so no packet was produced",
+    "connect": "the destination's scope is no interface where the probe ran, so no packet "
+    "was produced",
 }
 #: Protocol numbers :func:`ip_protocol` refuses: each has its own shape or
 #: stimulus, or is an IPv6 extension header that would be read as one.
@@ -375,9 +378,9 @@ class Stimulus:
             connected=UNKNOWN if report.get("connected") is None else report["connected"],
             dns=dns,
             mapped_address=mapped,
-            sent_at=report.get("sent_at"),
-            sent_monotonic=report.get("sent_monotonic"),
-            ended_monotonic=report.get("ended_monotonic"),
+            sent_at=_clock(report.get("sent_at")),
+            sent_monotonic=_clock(report.get("sent_monotonic")),
+            ended_monotonic=_clock(report.get("ended_monotonic")),
             identity=identity,
             packets_sent=report.get("packets"),
         )
@@ -385,6 +388,15 @@ class Stimulus:
     def with_reply(self, timeout: float | None) -> Stimulus:
         """This stimulus, waiting *timeout* seconds for a reply (None: not at all)."""
         return replace(self, reply_timeout=timeout)
+
+
+def _clock(value: Any) -> float | None:
+    """A clock reading of the agent's; ``ValueError`` for NaN, which compares with nothing."""
+    if value is None:
+        return None
+    if math.isfinite(value):
+        return float(value)
+    raise ValueError(f"{value!r} is not a time")
 
 
 def _check_source_port(report: dict[str, Any], plan: dict[str, Any]) -> None:
@@ -653,7 +665,9 @@ class Observation:
     ``True`` and ``False`` are findings; :data:`~nse.UNKNOWN` means the
     instrument cannot say: the capture was not complete (or not healthy) and
     nothing matching was in it, or a captured frame could not be read, or a SYN
-    in it may be a bare one of the probe's with its source port rewritten, or there
+    in it may be a bare one of the probe's with its source port rewritten, or a
+    fragment or a cut frame may hold the probe, or the probe is in it on its way
+    to another destination (see *nat* of :func:`observe`), or there
     was no receiver, or the receiver's log was incomplete and the probe was not
     in it, or the stimulus itself could not run. ``UNKNOWN`` raises
     :class:`~nse.InconclusiveError` when read as a bool, so ``assert not
@@ -695,6 +709,11 @@ class Observation:
             problems.append(
                 "the probe was answered but the capture did not see it: "
                 "the capture is blind to this path"
+            )
+        if self.reply_on_wire is True and self.on_wire is False:
+            problems.append(
+                "the capture saw a reply to the probe but not the probe: "
+                "the capture is blind to the way out"
             )
         if probe_packets.got_through(self.result) and self.reply_on_wire is False:
             problems.append(
@@ -780,6 +799,7 @@ class Window:
         return (
             self.vouched
             and all(_ran(observation.result) for observation in self.observations)
+            and all(observation.on_wire is not UNKNOWN for observation in self.observations)
             and not probe_packets.unreadable(self.packets)
             and not self.contradictions()
         )
@@ -963,6 +983,15 @@ def _ran(result: StimulusResult) -> bool:
     return result.transport != "tcp" or result.source is not None
 
 
+def _otherwise(result: StimulusResult, packets: list[Any], replies: list[Any], nat: bool) -> bool:
+    """*result* was not found where it was looked for, and packets of it are in the capture:
+    on their way to another destination, or (a shape's) known as replies by an address
+    that a NAT may have given to the shape itself."""
+    if result.shape is not None:
+        return bool(replies)
+    return not nat and bool(probe_packets.request_packets(result, packets, nat=True))
+
+
 def _observation(
     result: StimulusResult,
     report: CaptureReport,
@@ -976,7 +1005,7 @@ def _observation(
     # An absence is a finding only for a probe that ran and that every frame
     # was compared with. A shape is searched for in the raw bytes of all frames.
     ran = _ran(result)
-    readable = result.shape is not None or not probe_packets.unreadable(packets)
+    readable = result.shape is not None or not probe_packets.may_hide(result, packets)
 
     def fact(found: list[Any]) -> Fact:
         if found:
@@ -985,6 +1014,9 @@ def _observation(
 
     requests = probe_packets.request_packets(result, packets, nat=nat)
     replies = replies_in(result, packets, nat=nat)
+    on_wire = fact(requests)
+    if on_wire is False and _otherwise(result, packets, replies, nat):
+        on_wire = UNKNOWN
     receipts: tuple[Receipt, ...] | None = None
     received: Fact = UNKNOWN
     if log is not None:
@@ -1000,7 +1032,7 @@ def _observation(
         requests=tuple(requests),
         replies=tuple(replies),
         receipts=receipts,
-        on_wire=fact(requests),
+        on_wire=on_wire,
         received=received,
         reply_on_wire=fact(replies),
         canary=canary,

@@ -7,13 +7,14 @@ window needs them.
 
 from __future__ import annotations
 
+import struct
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 import pytest
 from scapy.layers.dns import DNS, DNSQR, DNSRROPT
-from scapy.layers.inet import IP, TCP, UDP, fragment
+from scapy.layers.inet import IP, TCP, UDP, IPOption, fragment
 from scapy.layers.inet6 import IPv6
 from scapy.layers.l2 import ARP, GRE, Ether
 from scapy.packet import Packet, Raw
@@ -683,3 +684,79 @@ def test_frames_a_file_keep_refused_unread_are_a_doubt(tmp_path: Path) -> None:
         path, expected_beacons=expected, keep=lambda p: len(bytes(p)) <= 20
     )
     assert (len(packets), report.keep_refused_unread) == (1, 0)
+
+
+# --------------------------------------------------------------------------- the edges of a match
+
+
+def test_a_tagged_frame_needs_an_allowance_that_names_its_vlan(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from scapy.layers.l2 import Dot1Q
+
+    inner = IP(dst="10.0.2.3") / UDP(sport=40000, dport=53) / Raw(b"x")
+    tagged = Ether() / Dot1Q(vlan=7) / inner
+    priority = Ether() / Dot1Q(vlan=0, prio=5) / inner
+    assert _judge(tmp_path, [(10, tagged)], [RESOLVER]).status == "fail"
+    assert _judge(tmp_path, [(10, priority)], [RESOLVER]).status == "pass"
+    named = replace(RESOLVER, vlan_ids=(7,))
+    assert _judge(tmp_path, [(10, tagged)], [named]).status == "pass"
+    assert _judge(tmp_path, [(10, _udp())], [named]).status == "fail"
+
+
+def test_fragments_that_make_up_no_datagram_are_uncertain(tmp_path: Path) -> None:
+    """A header alone names a datagram: anyone's later fragment can repeat it."""
+    first, *rest = _fragments(53)
+    missing = [(10.0, first), *((11.0 + i, p) for i, p in enumerate(rest[1:]))]
+    doubled = [(10.0, first), *((11.0 + i, p) for i, p in enumerate([rest[0], *rest]))]
+    late = [(10.0, first), *((80.0 + i, p) for i, p in enumerate(rest))]
+    for frames in (missing, doubled):
+        verdict = _judge(tmp_path, frames, [RESOLVER])
+        assert verdict.status == "inconclusive", verdict.describe()
+        assert len(verdict.uncertain) == len(frames) - 1
+    assert _judge(tmp_path, late, [RESOLVER]).status == "fail"  # another datagram's, by then
+
+
+def test_a_later_fragment_with_a_source_route_escapes(tmp_path: Path) -> None:
+    first, *rest = _fragments(53)
+    routed = rest[-1].copy()
+    routed[IP].options = [IPOption(b"\x83\x07\x04\xc0\x00\x02\x01")]
+    routed[IP].ihl = routed[IP].len = routed[IP].chksum = None
+    frames = [first, *rest[:-1], Ether(bytes(routed))]
+    verdict = _judge(tmp_path, [(10 + i, p) for i, p in enumerate(frames)], [RESOLVER])
+    assert verdict.status == "fail"
+
+
+@pytest.mark.parametrize(
+    ("options", "read"),
+    [
+        (b"\x02\x04\x05\xb4", (2,)),
+        (b"\x01\x01\x08\x0a" + b"\x00" * 8, (8,)),
+        (b"\x02\x06abcd\x00\x00", (2, 0)),  # an MSS with data in it
+        (b"\x03\x03\x07\x01\x03\x03\x41\x01", (3, 3, 0)),  # twice
+        (b"\x08\x0a\x00\x00", (8, 0)),  # past the header
+        (b"\x02\x01\x00\x00", (2, 0)),
+    ],
+)
+def test_tcp_options_that_hold_something_else_are_marked(
+    options: bytes, read: tuple[int, ...]
+) -> None:
+    from nse.formats.ip import classify
+
+    header = struct.pack("!HHIIBBHHH", 1, 53, 0, 0, (5 + len(options) // 4) << 4, 2, 0, 0, 0)
+    frame = bytes(Ether() / IP(dst="10.0.2.3", proto=6) / Raw(header + options))
+    assert classify(frame).tcp_options == read
+
+
+def test_a_query_with_selective_acknowledgements_is_not_a_plain_one(tmp_path: Path) -> None:
+    """Their blocks are bytes the sender chooses."""
+    query = DNS(rd=1, qd=DNSQR(qname="example.org"))
+    allowance = Allowance("updates", dns_name="example.org", protocol="tcp", port=53)
+
+    def frame(options: list[Any]) -> Packet:
+        tcp = TCP(sport=40000, dport=53, flags="PA", options=options)
+        return Ether() / IP(dst="10.0.2.3") / tcp / query
+
+    plain = _judge(tmp_path, [(10, frame([("Timestamp", (1, 2))]))], [allowance])
+    chosen = _judge(tmp_path, [(10, frame([("SAck", (1, 2))]))], [allowance])
+    assert (plain.status, chosen.status) == ("pass", "fail")

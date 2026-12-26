@@ -100,7 +100,8 @@ def ordering(
     capture returns them (``time`` on the capture's clock, ``nse_index`` for
     *window*). The frames judged are those *keep* accepts (all, by default),
     and, with *window* (two beacons or their tokens), only those read between
-    them: the phase the streams ran in.
+    them: the phase the streams ran in. The event must then lie between the
+    beacons too, and only attempts made between them count as tests.
 
     *streams* are the logs of the streams that ran across the event, on the
     machine that recorded *mark*. They prove the forbidden side was tested:
@@ -135,7 +136,19 @@ def ordering(
             near.append(frame)
     forbidden, allowed = (before, after) if side == "before" else (after, before)
 
-    attempts, stream_reasons = _tested(streams, mark, side, max_gap_periods)
+    phase = None if window is None else _phase(report, window)
+    if phase is not None and not (
+        phase[0] <= event.time - event.uncertainty and event.time + event.uncertainty <= phase[1]
+    ):
+        reasons.append("the event was not between the window's beacons")
+
+    def inside(boottime: float) -> bool:
+        if phase is None:
+            return True
+        at = clock.to_capture(mark.boot_id, boottime)
+        return at is not None and phase[0] <= at.time <= phase[1]
+
+    attempts, stream_reasons = _tested(streams, mark, side, max_gap_periods, inside)
     reasons += _capture_doubts(report) + stream_reasons
     if near:
         reasons.append(f"{len(near)} frame(s) within {event.uncertainty:.6f} s of the event")
@@ -201,6 +214,20 @@ def _frames(
     return frames, reasons
 
 
+def _phase(
+    report: CaptureReport, window: tuple[Beacon | str, Beacon | str]
+) -> tuple[float, float] | None:
+    """When the beacons of *window* were captured; None unless each was seen once."""
+    times = []
+    for beacon in window:
+        token = beacon if isinstance(beacon, str) else beacon.token
+        seen = [sighting.seen_at for sighting in report.beacons_seen if sighting.token == token]
+        if len(seen) != 1:
+            return None
+        times.append(seen[0])
+    return times[0], times[1]
+
+
 def _capture_doubts(report: CaptureReport) -> list[str]:
     doubts = []
     if not report.instrument_healthy:
@@ -227,9 +254,14 @@ def _capture_doubts(report: CaptureReport) -> list[str]:
 
 
 def _tested(
-    streams: Sequence[StreamLog], mark: EventMark, side: Side, max_gap_periods: float
+    streams: Sequence[StreamLog],
+    mark: EventMark,
+    side: Side,
+    max_gap_periods: float,
+    inside: Callable[[float], bool],
 ) -> tuple[int, list[str]]:
-    """How many attempts ran on the forbidden side, and why that side may not be covered."""
+    """How many attempts ran on the forbidden side, *inside* the window judged, and why
+    that side may not be covered."""
     if not streams:
         return 0, ["no stream log: nothing shows the forbidden side was tested"]
     tested, reasons = 0, []
@@ -247,10 +279,10 @@ def _tested(
             continue
         starts = sorted(a.started_boottime for a in ran if a.started_boottime is not None)
         if side == "before":
-            on_side = [s for s in starts if s < mark.boottime]
+            on_side = [s for s in starts if s < mark.boottime and inside(s)]
             edges = [*on_side, mark.boottime]
         else:
-            on_side = [s for s in starts if s > mark.boottime]
+            on_side = [s for s in starts if s > mark.boottime and inside(s)]
             edges = [mark.boottime, *on_side]
         if not on_side:
             reasons.append(f"{name} made no attempt {side} the event: that side was not tested")

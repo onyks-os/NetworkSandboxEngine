@@ -38,7 +38,7 @@ from nse.core.process import (
     terminate_namespace,
 )
 from nse.core.process import validate_argv as _validate_argv
-from nse.core.resource_network import NetworkResources
+from nse.core.resource_network import Inspection, NetworkResources
 from nse.core.resource_registry import Journal, OwnershipError, Resource, ResourceRegistry
 from nse.core.utils import is_in_container
 from nse.models.network_config import GatewayNetwork, SimpleNetwork
@@ -54,6 +54,7 @@ if TYPE_CHECKING:
 _IPV6_CONF = Path("/proc/sys/net/ipv6/conf")  # of the namespace NSE runs in
 
 logger = logging.getLogger("nse.core.netns")
+_EXEC_OUTPUT_LIMIT = 64 * 1024 * 1024  # of each of stdout and stderr
 
 
 @dataclass
@@ -183,7 +184,9 @@ class NamespaceSandbox:
 
         Returns ``CompletedProcess[bytes]`` with ``args`` set to the full command
         (namespace prefix included); raises ``subprocess.CalledProcessError``
-        carrying stdout/stderr on a non-zero exit.
+        carrying stdout/stderr on a non-zero exit. A program that writes more than
+        64 MiB is killed, and ``RuntimeError`` raised: use :meth:`run_process` for
+        another limit, or for a timeout.
         """
         return await self._run(command.split())
 
@@ -211,17 +214,10 @@ class NamespaceSandbox:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        try:
-            stdout, stderr = await proc.communicate()
-        except asyncio.CancelledError:
-            # Do not leave the child running unobserved. Its own children stay
-            # in the namespace until teardown stops everything in it; use
-            # start_process() for a managed tree, identity and timeouts.
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            with contextlib.suppress(asyncio.CancelledError):
-                await asyncio.shield(proc.wait())
-            raise
+        # Cancelled, it does not leave the child running unobserved. The child's own
+        # children stay in the namespace until teardown stops everything in it; use
+        # start_process() for a managed tree, identity and timeouts.
+        stdout, stderr = await _communicate(proc, cmd)
         returncode = proc.returncode if proc.returncode is not None else 1
         if returncode != 0:
             raise subprocess.CalledProcessError(
@@ -250,7 +246,7 @@ class NamespaceSandbox:
         from nse.core.scapy_injector import ScapyInjector
         from nse.models.test_request import PacketSpec
 
-        injector = ScapyInjector(use_nsenter=self.controller.use_nsenter)
+        injector = ScapyInjector(use_nsenter=self.controller.use_nsenter, inside=())
         packet = PacketSpec(
             protocol=cast(Any, protocol),
             dst_port=dst_port,
@@ -280,6 +276,39 @@ class NamespaceSandbox:
         from nse.core import beacons
 
         return await beacons.send(self.peer_iface, self.name, label)
+
+
+async def _communicate(proc: asyncio.subprocess.Process, cmd: list[str]) -> tuple[bytes, bytes]:
+    """What *proc* writes until it ends: traffic decides how much, and this process holds it."""
+
+    async def read(pipe: asyncio.StreamReader | None) -> bytes:
+        assert pipe is not None
+        data = bytearray()
+        while block := await pipe.read(65536):
+            data += block
+            if len(data) > _EXEC_OUTPUT_LIMIT:
+                raise RuntimeError(
+                    f"{cmd} wrote more than {_EXEC_OUTPUT_LIMIT} bytes and was killed: "
+                    "run_process() keeps what fits its limit"
+                )
+        return bytes(data)
+
+    readers = [asyncio.ensure_future(read(pipe)) for pipe in (proc.stdout, proc.stderr)]
+    try:
+        stdout, stderr = await asyncio.gather(*readers)
+    except (RuntimeError, asyncio.CancelledError):
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        # wait() returns once the pipes are closed too, and nobody reads them any more.
+        proc._transport.close()  # type: ignore[attr-defined]
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.shield(proc.wait())
+        raise
+    finally:
+        for reader in readers:
+            reader.cancel()
+    await proc.wait()
+    return stdout, stderr
 
 
 class NetnsController:
@@ -331,7 +360,9 @@ class NetnsController:
             and (run_id is None or entry.run_id == run_id)
         ]
         for entry in namespaces:
-            if any(
+            # Links inside a namespace are what the code in it made of them: they do
+            # not keep one this controller made, and end with it.
+            if not self._still_ours(journal, entry) and any(
                 link.kind == "link" and entry.name in (link.netns, link.peer_netns)
                 for link in journal.data.resources
             ):
@@ -343,6 +374,9 @@ class NetnsController:
             ):
                 self._active_ns.discard(entry.name)
                 self._runs.pop(entry.name, None)
+                for link in list(journal.data.resources):
+                    if link.kind == "link" and entry.name in (link.netns, link.peer_netns):
+                        self._remove_link(journal, link)
 
     @contextlib.contextmanager
     def _transaction(self, namespaces: Sequence[str], run_id: str) -> Iterator[None]:
@@ -477,8 +511,11 @@ class NetnsController:
 
     def _remove_resource(self, journal: Journal, entry: Resource) -> bool:
         try:
-            observation = self._resources.inspect(entry, journal.marker(entry))
-            if observation.status == "foreign" and not self._still_ours(journal, entry):
+            if self._still_ours(journal, entry):  # nothing inside it is asked
+                observation = Inspection("owned", entry.name)
+            else:
+                observation = self._resources.inspect(entry, journal.marker(entry))
+            if observation.status == "foreign":
                 logger.warning(
                     "Preserving %s %s: ownership marker or identity differs", entry.kind, entry.name
                 )
@@ -502,6 +539,14 @@ class NetnsController:
         except (OSError, ValueError, OwnershipError, subprocess.SubprocessError) as exc:
             logger.warning("Preserving unresolved %s %s: %s", entry.kind, entry.name, exc)
             return False
+
+    def _remove_link(self, journal: Journal, link: Resource) -> None:
+        """Remove *link*, one end of which was in a namespace just deleted: the kernel
+        deletes the other end too, a moment later."""
+        for delay in (0.0, 0.1, 0.5):
+            time.sleep(delay)
+            if self._remove_resource(journal, link):
+                return
 
     def _cleanup_link(self, name: str) -> None:
         if self._registry.data is None:

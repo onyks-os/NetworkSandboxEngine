@@ -264,6 +264,11 @@ def shape_absent(
             f"{capture.packets_truncated} frame(s) were cut, perhaps before the shape's marker: "
             "say how many bytes it needs with required_bytes"
         )
+    if not found and probe_packets.reply_packets(result, packets):
+        problems.append(
+            "packets with the shape's marker are in the capture, known as replies only by their "
+            "addresses, and no packet of the shape is: they may be the shape itself behind a NAT"
+        )
     unparsed = [
         shape for shape in (classify(p, link_type=link_type) for p in packets) if shape.unparsed
     ]

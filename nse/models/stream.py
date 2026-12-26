@@ -15,9 +15,10 @@ while (a :class:`Gap`) says nothing about that while.
 
 from __future__ import annotations
 
-import contextlib
+import bisect
 import itertools
 import json
+import math
 import uuid
 from collections.abc import Callable, Iterable
 from typing import Any, Literal, Protocol, TypeVar, get_args
@@ -50,6 +51,7 @@ TimeBase = Literal["monotonic", "capture"]
 #: A suspend shorter than this (seconds) is clock noise between two readings.
 _SUSPEND_NOISE = 1e-3
 _MAX_LOST = 10_000  # attempt lines a log may lose; a seq further on is not believed
+_MAX_UNREADABLE = 10  # lines quoted one by one; the rest are counted
 _STREAM_PORTS = 65536 - 1024  # what a stream takes its source ports from, one by one
 
 
@@ -111,6 +113,11 @@ class StreamLog(BaseModel):
     ended: EndReason | None = Field(
         default=None,
         description="Why the stream ended; None if it did not say (still running, killed).",
+    )
+    stopped_monotonic: float | None = Field(
+        default=None,
+        description="CLOCK_MONOTONIC when the stream was told to stop (SIGTERM); None if it "
+        "was not, or did not say.",
     )
     complete: bool = Field(
         description="Every attempt started is in the log: sequence numbers from 1 with no "
@@ -185,7 +192,7 @@ class StreamLog(BaseModel):
         )
 
 
-def parse_log(  # noqa: C901 - #68: may not grow; refactor only where mutants survive
+def parse_log(
     output: bytes,
     stream_id: str,
     *,
@@ -198,36 +205,19 @@ def parse_log(  # noqa: C901 - #68: may not grow; refactor only where mutants su
     machine_gone: bool = False,
 ) -> StreamLog:
     """:meth:`StreamLog.parse`, with what a caller that ran the stream knows added."""
-    problems: list[str] = []
-    attempts: dict[int, StreamAttempt] = {}
-    runs: list[dict[str, Any]] = []
-    end: dict[str, Any] | None = None
-    repeated: set[int] = set()
     text = output.decode(errors="replace")
-    lines = text.split("\n")
-    unfinished = False
-    if not text.endswith("\n"):
-        # Unfinished: only a problem once nothing more will come, unless the
-        # machine went down while the line was written (judged below).
-        unfinished = bool(lines.pop().strip()) and final
-    lines = [line for line in lines if line.strip()]  # their number bounds what they claim
-    for line in lines:
-        try:
-            event = json.loads(line)
-            kind = event["event"]
-            if kind == "started":
-                runs.append(_started(event))
-            elif kind == "end":
-                end = _end(event)
-            elif kind == "attempt":
-                seq = _bounded(int(event["seq"]), len(lines), "seq")
-                if seq in attempts:
-                    repeated.add(seq)
-                attempts[seq] = _attempt(event, seq, stream_id, stream, identity)
-            else:
-                raise ValueError(f"unknown event {kind!r}")
-        except (LookupError, TypeError, ValueError, OverflowError, RecursionError) as exc:
-            problems.append(f"unreadable line in the stream's output ({exc}): {line[:200]!r}")
+    events = _Events(stream_id, stream, identity)
+    start, cut_at = 0, text.rfind("\n") + 1
+    while start < cut_at:  # line by line: a list of them could take many times the text's memory
+        stop = text.index("\n", start)
+        if line := text[start:stop].strip():
+            events.take(line)
+        start = stop + 1
+    # Unfinished: only a problem once nothing more will come, unless the
+    # machine went down while the line was written (judged below).
+    unfinished = bool(text[cut_at:].strip()) and final
+    problems, attempts = events.close(), events.attempts
+    runs, end = events.runs, events.end
     if len(runs) > 1:
         boots = list(dict.fromkeys(str(run["boot_id"]) for run in runs))
         if len(boots) > 1:
@@ -237,11 +227,9 @@ def parse_log(  # noqa: C901 - #68: may not grow; refactor only where mutants su
             )
         else:
             problems.append(f"the log holds {len(runs)} runs of the stream, not one")
-    if repeated:
-        problems.append(f"{len(repeated)} sequence number(s) appear more than once")
-    problems.extend(_order_problems(lines, attempts))
+    problems.extend(_order_problems(attempts))
     problems.extend(extra_problems)
-    expected = _expected_attempts(end, attempts, len(lines), problems)
+    expected = _expected_attempts(end, attempts, problems)
     missing = sorted(set(range(1, expected + 1)) - set(attempts))
     cut: str | None = None
     if final and end is None and (boot_id_after is not None or machine_gone):
@@ -277,10 +265,69 @@ def parse_log(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         boot_id=first.get("boot_id"),
         attempts=tuple(attempts[seq] for seq in sorted(attempts)),
         ended=None if end is None else end.get("reason"),
+        stopped_monotonic=None if end is None else end["stopped_monotonic"],
         complete=final and not problems,
         cut=cut,
         problems=tuple(problems),
     )
+
+
+class _Events:
+    """What a stream's output says, line by line."""
+
+    def __init__(self, stream_id: str, stream: StreamSource, identity: Any) -> None:
+        self.stream_id, self.stream, self.identity = stream_id, stream, identity
+        self.attempts: dict[int, StreamAttempt] = {}
+        self.runs: list[dict[str, Any]] = []
+        self.end: dict[str, Any] | None = None
+        self._problems: list[str] = []
+        self._unreadable = 0
+        self._repeated: set[int] = set()
+        self._after_end = False
+
+    def take(self, line: str) -> None:
+        self._after_end = self._after_end or self.end is not None
+        try:
+            event = json.loads(line)
+            kind = event["event"]
+            if kind == "started":
+                self.runs.append(_started(event))
+            elif kind == "end":
+                self.end = _end(event)
+            elif kind == "attempt":
+                seq = int(event["seq"])
+                attempt = _attempt(event, seq, self.stream_id, self.stream, self.identity)
+                if seq in self.attempts:
+                    self._repeated.add(seq)
+                self.attempts[seq] = attempt
+            else:
+                raise ValueError(f"unknown event {kind!r}")
+        except (LookupError, TypeError, ValueError, OverflowError, RecursionError) as exc:
+            self._unreadable += 1
+            if self._unreadable <= _MAX_UNREADABLE:
+                self._problems.append(
+                    f"unreadable line in the stream's output ({exc}): {line[:200]!r}"
+                )
+
+    def close(self) -> list[str]:
+        """The problems of the lines, taken together. Attempts numbered beyond what as
+        many lines can account for are not believed, and dropped."""
+        problems = self._problems
+        if self._unreadable > _MAX_UNREADABLE:
+            problems.append(f"{self._unreadable - _MAX_UNREADABLE} more unreadable line(s)")
+        beyond = [seq for seq in self.attempts if seq > len(self.attempts) + _MAX_LOST]
+        for seq in beyond:
+            del self.attempts[seq]
+        if beyond:
+            problems.append(
+                f"seq {min(beyond)} is beyond what this log can account for "
+                f"({len(beyond)} such attempt(s))"
+            )
+        if self._repeated:
+            problems.append(f"{len(self._repeated)} sequence number(s) appear more than once")
+        if self._after_end:
+            problems.append("the log goes on after the stream's end")
+        return problems
 
 
 def _attempt(
@@ -291,7 +338,7 @@ def _attempt(
         raise ValueError(f"probe ID {probe_id!r} is not attempt {seq}'s of stream {stream_id}")
     return StreamAttempt(
         seq=seq,
-        started_monotonic=float(event["started_monotonic"]),
+        started_monotonic=_time(event["started_monotonic"]),
         started_boottime=_optional_float(event.get("started_boottime")),
         result=stream.stimulus._from_report(probe_id, event, identity),
     )
@@ -302,7 +349,7 @@ def _started(event: dict[str, Any]) -> dict[str, Any]:
     if boot_id is not None and not isinstance(boot_id, str):
         raise TypeError(f"boot_id is {boot_id!r}")
     return {
-        "monotonic": float(event["monotonic"]),
+        "monotonic": _time(event["monotonic"]),
         "boottime": _optional_float(event.get("boottime")),
         "boot_id": boot_id,
     }
@@ -311,7 +358,7 @@ def _started(event: dict[str, Any]) -> dict[str, Any]:
 def _end(event: dict[str, Any]) -> dict[str, Any]:
     if event.get("reason") not in (None, *get_args(EndReason)):
         raise ValueError(f"unknown end reason {event.get('reason')!r}")
-    return event
+    return {**event, "stopped_monotonic": _optional_float(event.get("stopped_monotonic"))}
 
 
 def _machine_end(
@@ -350,41 +397,32 @@ def _in_flight(missing: list[int], attempts: dict[int, StreamAttempt], budget: f
     logged = sorted(attempts)
     flight: set[int] = set()
     for seq in missing:
-        later = next((s for s in logged if s > seq), None)
-        if later is None or attempts[later].started_monotonic > last_start - budget:
+        after = bisect.bisect(logged, seq)
+        if after == len(logged) or attempts[logged[after]].started_monotonic > last_start - budget:
             flight.add(seq)
     return flight
 
 
 def _expected_attempts(
-    end: dict[str, Any] | None, attempts: dict[int, Any], lines: int, problems: list[str]
+    end: dict[str, Any] | None, attempts: dict[int, Any], problems: list[str]
 ) -> int:
     """How many attempts the log should hold: what its end says, else the last one logged."""
+    last = max(attempts, default=0)
     if end is None:
-        return max(attempts, default=0)
+        return last
     try:
-        return _bounded(int(end.get("attempts", -1)), lines, "attempts", low=-1)
-    except (TypeError, ValueError, OverflowError) as exc:
-        problems.append(f"the end: {exc}")
-        return max(attempts, default=0)
+        count = int(end["attempts"])
+        if not last <= count <= len(attempts) + _MAX_LOST:
+            raise ValueError(f"attempts {count} is beyond what this log can account for")
+    except (LookupError, TypeError, ValueError, OverflowError) as exc:
+        problems.append(f"the end: {exc!r}")
+        return last
+    return count
 
 
-def _bounded(value: int, lines: int, name: str, *, low: int = 1) -> int:
-    """*value*, if a log of *lines* lines can account for it."""
-    if not low <= value <= lines + _MAX_LOST:
-        raise ValueError(f"{name} {value} is beyond what this log can account for")
-    return value
-
-
-def _order_problems(lines: list[str], attempts: dict[int, StreamAttempt]) -> list[str]:
-    """Lines the agent cannot have written: a second end, anything after the end, time going back."""
-    kinds = []
-    for line in lines:
-        with contextlib.suppress(ValueError, TypeError, AttributeError, RecursionError):
-            kinds.append(json.loads(line).get("event"))
+def _order_problems(attempts: dict[int, StreamAttempt]) -> list[str]:
+    """What the agent cannot have written: time going back, a source port used twice."""
     problems = []
-    if "end" in kinds and (kinds.count("end") > 1 or kinds[-1] != "end"):
-        problems.append("the log goes on after the stream's end")
     starts = [attempts[seq].started_monotonic for seq in sorted(attempts)]
     if any(later < earlier for earlier, later in itertools.pairwise(starts)):
         problems.append("attempt sequence numbers do not follow their start times")
@@ -398,8 +436,16 @@ def _order_problems(lines: list[str], attempts: dict[int, StreamAttempt]) -> lis
     return problems
 
 
+def _time(value: Any) -> float:
+    """*value* as a clock reading. No comparison with NaN holds, so it would pass them all."""
+    reading = float(value)
+    if not math.isfinite(reading):
+        raise ValueError(f"{value!r} is not a time")
+    return reading
+
+
 def _optional_float(value: Any) -> float | None:
-    return None if value is None else float(value)
+    return None if value is None else _time(value)
 
 
 class Gap(BaseModel):

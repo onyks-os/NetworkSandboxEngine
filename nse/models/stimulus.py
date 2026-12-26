@@ -238,6 +238,14 @@ class Receipt(BaseModel):
     probe_id: str | None = Field(
         default=None, description="The probe ID found in the data, if any."
     )
+    probe_ids: tuple[str, ...] = Field(
+        default=(),
+        description="Every probe ID found in the data: a relay may join several payloads.",
+    )
+
+    def carries(self, probe_id: str) -> bool:
+        """The data holds *probe_id*."""
+        return probe_id == self.probe_id or probe_id in self.probe_ids
 
 
 class ReceiptLog(BaseModel):
@@ -254,7 +262,7 @@ class ReceiptLog(BaseModel):
     problems: tuple[str, ...] = Field(default=(), description="Why the log is incomplete.")
 
     def for_probe(self, probe_id: str) -> list[Receipt]:
-        return [r for r in self.receipts if r.probe_id == probe_id]
+        return [r for r in self.receipts if r.carries(probe_id)]
 
     def from_source(self, source: Endpoint, transport: str | None = None) -> list[Receipt]:
         return [
@@ -271,7 +279,7 @@ class ReceiptLog(BaseModel):
         seen = []
         for receipt in self.receipts:
             if receipt.probe_id is not None:
-                if receipt.probe_id == result.probe_id:
+                if receipt.carries(result.probe_id):
                     seen.append(receipt)
             elif (
                 result.source is not None

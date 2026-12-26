@@ -6,8 +6,10 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import os
+import stat
 import tempfile
 from pathlib import Path
 
@@ -24,11 +26,15 @@ class ArtifactEntry(BaseModel):
     size: int
 
 
-def artifact_entry(path: str | os.PathLike[str]) -> ArtifactEntry:
-    """Hash *path* (streaming, any size) and describe it."""
+def artifact_entry(path: str | os.PathLike[str], *, follow_symlinks: bool = True) -> ArtifactEntry:
+    """Hash *path* (streaming, any size) and describe it; ``OSError`` if it is no regular file."""
     digest = hashlib.sha256()
     size = 0
-    with open(path, "rb") as handle:
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK  # a FIFO must not hold the open
+    fd = os.open(path, flags if follow_symlinks else flags | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", os.fspath(path))
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
             size += len(chunk)
