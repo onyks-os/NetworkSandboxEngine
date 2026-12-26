@@ -40,9 +40,12 @@ MODULES = (
     "nse/core/probe_packets.py",
     "nse/core/rule_engine.py",
     "nse/core/sniffer.py",
+    "nse/exposure.py",
     "nse/formats/ip.py",
     "nse/models/capture_report.py",
     "nse/models/experiment_report.py",
+    "nse/models/stream.py",
+    "nse/ordering.py",
     "nse/receivers.py",
     "nse/streams.py",
 )
