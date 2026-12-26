@@ -797,3 +797,20 @@ async def test_no_command_line_shows_what_makes_a_packet_count(local_sandbox: An
         log = await running.stop()
     assert running.stream_id.encode() not in command
     assert log.attempts
+
+
+@pytest.mark.asyncio
+async def test_a_receiver_that_ended_before_stop_asked_is_incomplete() -> None:
+    from types import SimpleNamespace
+
+    class Process:
+        returncode = None
+
+        async def terminate(self) -> Any:
+            return SimpleNamespace(
+                stdout=_line(1) + _END, stdout_dropped=0, output_complete=True, returncode=0
+            )
+
+    log = await receivers.Receiver(SimpleNamespace(), Process(), ()).stop()  # type: ignore[arg-type]
+    assert not log.complete
+    assert "another process signalled it" in " ".join(log.problems)

@@ -135,7 +135,7 @@ class FakeGuest:
             self.links[args["name"]] = args["up"]
         elif name == "human-monitor-command":
             self.hmp.append(args["command-line"])
-            reply["return"] = "Error: refused\r\n" if "bad" in args["command-line"] else ""
+            reply["return"] = "Error: refused\r\n" if "bad thing" in args["command-line"] else ""
         elif name == "system_wakeup":
             conn.sendall(json.dumps(reply).encode() + b"\n")
             self.qmp.emit({"event": "WAKEUP"})

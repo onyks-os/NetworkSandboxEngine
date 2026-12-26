@@ -29,6 +29,7 @@ import argparse
 import collections
 import json
 import re
+import resource
 import subprocess
 import sys
 from pathlib import Path
@@ -40,9 +41,12 @@ MODULES = (
     "nse/core/probe_packets.py",
     "nse/core/rule_engine.py",
     "nse/core/sniffer.py",
+    "nse/exposure.py",
     "nse/formats/ip.py",
     "nse/models/capture_report.py",
     "nse/models/experiment_report.py",
+    "nse/models/stream.py",
+    "nse/ordering.py",
     "nse/receivers.py",
     "nse/streams.py",
 )
@@ -53,6 +57,9 @@ pytest_add_cli_args_test_selection = ["tests/"]
 # test_complexity measures the source, which mutmut rewrites into trampolines.
 pytest_add_cli_args = ["-q", "-p", "no:cacheprovider", "--ignore=tests/test_complexity.py"]
 """
+#: Private memory one test process may map, in bytes. A mutant that never stops allocating
+#: gets a MemoryError and is killed; without this it takes the CI runner down with it.
+MEMORY_LIMIT = 3 * 1024**3
 HEADER = """\
 # Mutation survivors of the verdict path that a person has read (#61).
 # None turns a FAIL into a PASS: each is a message, fails closed, is equivalent,
@@ -133,7 +140,13 @@ def main() -> int:
         # The suite reads the repository (Makefile, workflows, docs): copy all of it.
         top = sorted({p.decode().split("/")[0] for p in tracked if p})
         config.write(f"{CONFIG.format(modules=modules)}also_copy = {top!r}\n")
-    run = subprocess.run(["mutmut", "run"], cwd=args.work, capture_output=True, text=True)
+    run = subprocess.run(
+        ["mutmut", "run"],
+        cwd=args.work,
+        capture_output=True,
+        text=True,
+        preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_DATA, (MEMORY_LIMIT, MEMORY_LIMIT)),
+    )
     summary = run.stdout.replace("\r", "\n").strip().splitlines()[-2:]
     if run.returncode:
         print(run.stdout[-4000:], run.stderr[-4000:], sep="\n")
@@ -160,7 +173,8 @@ def main() -> int:
         diff = subprocess.run(
             ["mutmut", "show", name], cwd=args.work, capture_output=True, text=True
         ).stdout
-        lines += ["", f"### Not reviewed: `{name}`", "", "```diff", diff.strip(), "```"]
+        times = f" ({new[entry]} times)" if new[entry] > 1 else ""
+        lines += ["", f"### Not reviewed: `{name}`{times}", "", "```diff", diff.strip(), "```"]
     if gone:
         lines += ["", "No longer surviving (remove from the list):", ""]
         lines += [f"- `{entry}`" for entry in sorted(gone)]
