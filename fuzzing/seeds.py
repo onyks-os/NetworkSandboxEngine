@@ -21,10 +21,14 @@ BOOT_ID = "12345678-1234-5678-1234-567812345678"
 # The recorded traces print a packet's interface only. nft also prints its
 # addresses and ports, which the parser reads.
 PACKET_LINES = [
-    b'trace id 1a2b3c4d ip filter output packet: oif "eth0" '
-    b"ip saddr 10.0.0.1 ip daddr 10.0.0.2 udp sport 40000 udp dport 53",
-    b"trace id 1a2b3c4d ip6 filter output packet: iif lo "
-    b"ip6 saddr ::1 ip6 daddr ::1 tcp sport 1 tcp dport 2 tcp flags == syn",
+    (
+        b'trace id 1a2b3c4d ip filter output packet: oif "eth0" '
+        b"ip saddr 10.0.0.1 ip daddr 10.0.0.2 udp sport 40000 udp dport 53"
+    ),
+    (
+        b"trace id 1a2b3c4d ip6 filter output packet: iif lo "
+        b"ip6 saddr ::1 ip6 daddr ::1 tcp sport 1 tcp dport 2 tcp flags == syn"
+    ),
     b"trace id 1a2b3c4d ip filter output packet: icmp type echo-request",
 ]
 

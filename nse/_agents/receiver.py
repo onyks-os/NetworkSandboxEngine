@@ -378,7 +378,7 @@ class Receiver:
             while state["unsent"]:
                 state["unsent"] = state["unsent"][conn.send(state["unsent"]) :]
         except (BlockingIOError, InterruptedError):
-            pass
+            pass  # the peer takes no more now: EVENT_WRITE below says when it does
         except OSError:
             self._close(conn)
             return

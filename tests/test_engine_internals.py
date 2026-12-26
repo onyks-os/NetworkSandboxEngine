@@ -13,6 +13,7 @@ never produced, so gateway-topology MAC lookups could only fail.
 
 from __future__ import annotations
 
+import importlib
 import socket
 import subprocess
 import threading
@@ -1109,7 +1110,7 @@ def test_package_version_matches_pyproject() -> None:
     """
     import re
 
-    import nse
+    from nse import __version__
 
     text = (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text()
     # Read it the way .github/workflows/release.yml does, rather than with
@@ -1118,12 +1119,11 @@ def test_package_version_matches_pyproject() -> None:
     # tag is checked against.
     match = re.search(r'^version = "([^"]+)"', text, re.M)
     assert match is not None, "pyproject.toml has no top-level version"
-    assert nse.__version__ == match.group(1)
+    assert __version__ == match.group(1)
 
 
 def test_public_api_is_importable() -> None:
-    import nse
-
+    nse = importlib.import_module("nse")
     for name in nse.__all__:
         assert hasattr(nse, name), name
 
