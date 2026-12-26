@@ -96,12 +96,13 @@ else
 fi
 
 echo "==> 5. PyPI"
-curl -fsSL --retry 3 "https://pypi.org/pypi/network-sandbox-engine/$version/json" \
-    | python3 -I -c 'import json, sys
-for f in json.load(sys.stdin)["urls"]:
-    print(f["digests"]["sha256"], "", f["filename"])' | sort > "$dir/.pypi"
+curl -fsSL --retry 3 -o "$dir/.pypi.json" \
+    "https://pypi.org/pypi/network-sandbox-engine/$version/json"
+python3 -I -c 'import json, sys
+for f in json.load(open(sys.argv[1]))["urls"]:
+    print(f["digests"]["sha256"], "", f["filename"])' "$dir/.pypi.json" | sort > "$dir/.pypi"
 sha256sum -- "${packages[@]}" | sort > "$dir/.release"
 diff "$dir/.release" "$dir/.pypi" || fail "PyPI (>) does not serve the files of the release (<)"
-rm "$dir/.release" "$dir/.pypi"
+rm "$dir/.release" "$dir/.pypi" "$dir/.pypi.json"
 
 echo "==> $tag verified"
