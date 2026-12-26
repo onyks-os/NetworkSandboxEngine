@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from scapy.layers.inet import ICMP, IP, TCP, UDP
 from scapy.layers.inet6 import IPv6
+from scapy.layers.l2 import Ether
 from scapy.packet import Raw
 
 from conftest import fake_python
@@ -34,8 +35,10 @@ from nse import (
     StreamStartError,
     correlate,
     stimuli,
+    streams,
 )
 from nse.core import probe_packets
+from nse.formats.ip import Frame
 from nse.models.process import EffectiveIdentity, ProcessResult
 from nse.models.stream import Fate
 from nse.streams import RunningStream
@@ -1408,3 +1411,75 @@ def test_a_link_that_was_not_captured_leaves_a_declared_absence_unknown() -> Non
 def test_only_tcp_can_be_declared_answered_locally() -> None:
     with pytest.raises(ValueError, match="TCP"):
         correlate(_log(*_even(2)), [], capture=_capture(), answered_locally=True)
+
+
+# --------------------------------------------------------------------------- one keep for several
+
+
+_MAC = "52:54:00:aa:bb:cc"
+
+
+def _pcap_of(path: Path, *frames: Any) -> Path:
+    from nse.formats import pcap
+
+    pcap.write(path, [(1000.0 + i, bytes(frame)) for i, frame in enumerate(frames)])
+    return path
+
+
+def test_one_keep_serves_several_streams(tmp_path: Path) -> None:
+    udp = StimulusStream(stimuli.udp(DEST, PORT), period=1)
+    tcp = StimulusStream(stimuli.tcp_connect(DEST, PORT), period=1)
+    other = StimulusStream(stimuli.udp("10.9.9.8", PORT), period=1)
+    path = _pcap_of(
+        tmp_path / "x.pcap", Ether() / _packet(1), Ether() / _attempt_syn(1), Ether() / IP() / UDP()
+    )
+    report, packets = CaptureReport.from_pcap(path, keep=streams.keep_filter([udp, tcp]))
+    assert len(packets) == 2
+    assert report.keep_filter is not None
+    for stimulus, conclusive in [(udp, True), (tcp, True), (other, False)]:
+        attempt = _attempt(1, 100.0, stimulus=stimulus.stimulus, source_port=41001)
+        joined = correlate(_log(attempt), [], capture=_capture(keep_filter=report.keep_filter))
+        assert joined.conclusive is conclusive, joined.describe()
+    wide = streams.keep_filter([udp, tcp], nat=True)
+    assert correlate(
+        _log(*_even(2)), [], capture=_capture(keep_filter=wide.nse_name), nat=True
+    ).conclusive
+    with pytest.raises(ValueError, match="at least one stream"):
+        streams.keep_filter([])
+
+
+def test_a_keep_for_one_mac_says_so_and_counts_what_others_sent(tmp_path: Path) -> None:
+    stream = StimulusStream(stimuli.udp(DEST, PORT), period=1)
+    path = _pcap_of(
+        tmp_path / "x.pcap",
+        Ether(src=_MAC) / _packet(1),
+        Ether(src="02:00:00:00:00:01") / _packet(2),  # the stream's, under another address
+        Ether(src="02:00:00:00:00:01") / IP(dst="10.9.9.8") / UDP(),  # somebody else's
+    )
+    for keep in (
+        stream.keep_filter(source_mac=_MAC.upper()),
+        streams.keep_filter([stream], source_mac=_MAC),
+    ):
+        report, packets = CaptureReport.from_pcap(path, keep=keep)
+        assert [bytes(p)[6:12].hex(":") for p in packets] == [_MAC]
+        assert report.keep_refused_other_mac == 1
+        assert _MAC in str(report.keep_filter)
+        capture = _capture(keep_filter=report.keep_filter, keep_refused_other_mac=1)
+        joined = correlate(_log(*_even(2)), packets, capture=capture)
+        assert [fate.on_wire for fate in joined.fates] == [True, False]
+        assert joined.source_mac == _MAC
+        assert f"only frames from {_MAC} were judged" in joined.describe()
+        assert "1 more came from another address" in joined.describe()
+    assert correlate(_log(*_even(2)), packets, capture=_capture()).source_mac is None
+    with pytest.raises(ValueError, match="MAC"):
+        stream.keep_filter(source_mac="eth0")
+
+
+def test_a_frame_whose_mac_cannot_be_read_is_kept() -> None:
+    keep = StimulusStream(stimuli.udp(DEST, PORT), period=1).keep_filter(source_mac=_MAC)
+    assert keep(_packet(1))  # no Ethernet header
+    raw = Frame(bytes(_packet(1)), time=1.0, index=0, link_type=101)
+    assert keep(raw)
+    assert keep(Ether(src=_MAC) / _packet(1))
+    assert not keep(Ether(src="02:00:00:00:00:01") / _packet(1))
+    assert keep(b"\x00" * 9)

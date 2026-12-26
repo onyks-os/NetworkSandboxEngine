@@ -568,6 +568,16 @@ class Correlation(BaseModel):
         "(correlate(answered_locally=True)): an answer the capture did not see was not "
         "taken as a sign that it is blind.",
     )
+    source_mac: str | None = Field(
+        default=None,
+        description="The capture was read with a keep_filter(source_mac=): the absences hold "
+        "for frames from this address only.",
+    )
+    other_mac_frames: int = Field(
+        default=0,
+        description="Frames that filter refused although they may be a stream's, because they "
+        "came from another address (CaptureReport.keep_refused_other_mac).",
+    )
 
     @property
     def conclusive(self) -> bool:
@@ -717,6 +727,15 @@ class Correlation(BaseModel):
             parts.append(
                 "declared as answered by this machine: an absence holds for the captured "
                 "link, and nothing here shows that it is the way out"
+            )
+        if self.source_mac is not None:
+            parts.append(
+                f"only frames from {self.source_mac} were judged"
+                + (
+                    f": {self.other_mac_frames} more came from another address"
+                    if self.other_mac_frames
+                    else ""
+                )
             )
         if self.gaps:
             parts.append(

@@ -361,6 +361,13 @@ class CaptureReport(BaseModel):
         description="Of the frames keep= refused, those nobody could read "
         "(classify() says unparsed): any of them may be what a verdict looks for.",
     )
+    keep_refused_other_mac: int = Field(
+        default=0,
+        ge=0,
+        description="Of the frames keep= refused, those that only their source address told "
+        "apart from a stream's (keep_filter(source_mac=)): a leak under another address is "
+        "among them.",
+    )
     beacons_unexpected: int = Field(
         default=0,
         ge=0,
@@ -411,7 +418,8 @@ class CaptureReport(BaseModel):
         packet (its ``time`` set), says which to return: memory then grows with
         the packets kept, not with the file. The report is computed over every
         record whatever *keep* says, except ``packets_stored`` and
-        ``bytes_stored``, which count the packets returned.
+        ``bytes_stored``, which count the packets returned. A frame that a
+        ``keep`` of NSE's own refuses is never dissected.
 
         With ``dissect=False`` the packets are :class:`~nse.Frame`\\ s: the
         records' bytes, never dissected by Scapy, which every function that

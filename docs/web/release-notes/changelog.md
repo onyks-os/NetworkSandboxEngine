@@ -23,6 +23,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 - `nse.vm`: `plug()` and `unplug()` add and remove a NIC of a running guest.
   `plug(capture=True)` records it from its first frame. `guest_interface()` is
   the name the guest gave a NIC.
+- `nse.streams.keep_filter([...])`: one `keep` for `CaptureReport.from_pcap()`
+  that serves several streams, so a capture is read once. `source_mac=`, here
+  and in `StimulusStream.keep_filter()`, keeps one machine's frames only: the
+  report counts what it refused for that (`keep_refused_other_mac`), and
+  `Correlation.source_mac` says that the absences hold for that address.
+
+### Changed
+
+- `CaptureReport.from_pcap()` no longer dissects the frames that a `keep` of
+  NSE's own refuses.
 
 ### Fixed
 
@@ -31,6 +41,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   `nat=True` any program's SYN from the same port counted as the attempt's, and
   the measurement was inconclusive at random. It hid no leak. In logs of older
   agents a wildcard now matches packets of its own IP family only.
+- `CaptureReport.from_pcap(keep=)` takes little memory on Python 3.14 too: some
+  of its versions freed the refused packets late, so memory grew with the file.
 
 ## [3.3.0] - 2026-12-26
 

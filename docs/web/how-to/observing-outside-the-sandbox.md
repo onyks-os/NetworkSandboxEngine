@@ -165,10 +165,29 @@ their way to its destination, and any frame that cannot be read. With
 carries its ID in another form and a bare SYN carries none, so such a filter
 drops the very packets it is meant to keep.
 
+One reading serves several streams. `correlate()` accepts the result for each of
+them:
+
+```python
+from nse import streams
+
+report, packets = CaptureReport.from_pcap(
+    path, expected_beacons=[start, end], keep=streams.keep_filter([dns, udp, tcp])
+)
+```
+
+`source_mac=start.mac` keeps only the frames that one machine sent, and those
+whose address cannot be read. Use it when others send to the same destination.
+It narrows what an absence says: a leak sent from another address is refused.
+Such frames are counted in `report.keep_refused_other_mac`, and the result of
+`correlate()` names the address (`source_mac`) and the count.
+
 A `keep` of your own is recorded in `report.keep_filter` as `"caller"` once it
 refuses a frame, and `correlate()` then makes no claim that rests on an
 absence: it cannot tell whether an attempt was among what was refused. To
 narrow further, read with `keep_filter()` and select from the list it returns.
+What NSE's own filter refuses is never dissected by Scapy, so it is also the
+faster one.
 
 The report is still computed over every record: its counts, times, beacons
 and errors, including a record that cannot be decoded. Only `packets_stored`
