@@ -44,8 +44,9 @@ For tests of a transparent proxy, and of machines with several ways out.
   `nat=True`, and in `correlate()` without it, which was then inconclusive at
   random. It hid no leak. In logs of older
   agents a wildcard now matches packets of its own IP family only.
-- `CaptureReport.from_pcap(keep=)` takes little memory on Python 3.14 too: some
-  of its versions freed the refused packets late, so memory grew with the file.
+- `CaptureReport.from_pcap(keep=)` takes little memory on Python 3.14 too: 3.14.3
+  collected the refused packets late, which took about 18 MB more, whatever the
+  size of the file.
 
 ### Maintenance
 
