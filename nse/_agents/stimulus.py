@@ -124,10 +124,11 @@ class Probe:
         out of ports would look like a refusal."""
         start = self.plan.get("source_port")
         attempts = int(self.plan.get("port_attempts", 1))
+        step = int(self.plan.get("port_step", 1))
         wildcard = "::" if self.family == socket.AF_INET6 else "0.0.0.0"
         last: OSError | None = None
-        for offset in range(attempts):
-            port = 0 if start is None else 1024 + (int(start) - 1024 + offset) % (65536 - 1024)
+        for offset in range(0, attempts * step, step):
+            port = 0 if start is None else _wrap(int(start) + offset)
             try:
                 sock.bind((wildcard, port))
                 return True
@@ -316,6 +317,14 @@ def _checksum(data: bytes) -> int:
     return ~total & 0xFFFF
 
 
+_PORTS = 65536 - 1024
+
+
+def _wrap(port: int) -> int:
+    """*port*, or past 65535 the one as far from 1024."""
+    return 1024 + (port - 1024) % _PORTS
+
+
 class Stream:
     """The plan's stimulus, once per period, until stopped or a bound is reached."""
 
@@ -333,10 +342,11 @@ class Stream:
         self.threads: list[threading.Thread] = []
         # A bare SYN is identified only by its source port, so no two attempts
         # of a stream may share one. Ports come from one counter: an attempt
-        # whose port is busy takes the next unclaimed one, never a port another
-        # attempt was given.
+        # whose port is busy takes an unclaimed one further on, never a port
+        # another attempt was given.
         source = plan.get("source_port")
         self.next_port: int | None = None if source is None else int(source)
+        self.claimed: set[int] = set()
 
     def on_sigterm(self, *_: object) -> None:
         if not self.stopping:
@@ -344,11 +354,18 @@ class Stream:
             self.stopped_at = time.monotonic()
             os.write(self._waker, b"x")  # never read: the pipe stays readable
 
-    def claim_port(self) -> int | None:
+    def claim_port(self, skip: int = 0) -> int | None:
+        """The next port no attempt was given, *skip* ports further on."""
         with self.lock:
-            port = self.next_port
-            if port is not None:
-                self.next_port = 1024 + (port - 1024 + 1) % (65536 - 1024)
+            if self.next_port is None:
+                return None
+            if len(self.claimed) == _PORTS:  # every port was used once: start over
+                self.claimed.clear()
+            port = _wrap(self.next_port + skip)
+            while port in self.claimed:
+                port = _wrap(port + 1)
+            self.claimed.add(port)
+            self.next_port = _wrap(port + 1)
             return port
 
     def probe_id(self, seq: int) -> str:
@@ -374,8 +391,10 @@ class Stream:
 
     def probe(self, probe_id: str) -> dict[str, Any]:
         tries = max(1, int(self.plan.get("port_attempts", 1)))
-        for _ in range(tries):
-            report = Probe(self.attempt_plan(probe_id, self.claim_port())).run()
+        step = int(self.plan.get("port_step", 1))
+        for attempt in range(tries):
+            port = self.claim_port(step - 1 if attempt else 0)
+            report = Probe(self.attempt_plan(probe_id, port)).run()
             busy = report["stage"] == "bind" and report["errno"] == errno.EADDRINUSE
             if self.next_port is None or not busy:
                 break

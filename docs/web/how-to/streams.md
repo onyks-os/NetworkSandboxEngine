@@ -193,8 +193,14 @@ StimulusStream(stimulus, period=0.02, count=None, duration=None, max_in_flight=2
   until the `async with` block ends.
 - **Probe IDs.** Every attempt carries its own probe ID: a 16-digit stream ID
   followed by the sequence number in 8 hex digits. A bare-SYN stream binds
-  a distinct source port per attempt instead, counting up from a random base
-  and skipping any port that is busy, so no two attempts share one.
+  a distinct source port per attempt instead, so no two attempts share one
+  until all 64,512 are used.
+- **Source ports of a TCP stream.** One per attempt, counting up from the
+  stream's start: 300 attempts use 300 ports. An answered connection keeps its
+  port busy for a minute after it closes, so NSE starts each stream far from the
+  ones before it, and an attempt that finds its port busy tries others further
+  on, 64 in all. `source_port=` on the stimulus sets the start. An attempt whose
+  port is busy is then `could_not_run`: keep the ranges of your streams apart.
 - **Times.** `StreamAttempt.started_monotonic` is `CLOCK_MONOTONIC`, the clock
   `time.monotonic()` reads, so it compares directly with times the test takes.
 

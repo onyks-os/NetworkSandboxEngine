@@ -9,6 +9,7 @@ setups that must come out inconclusive.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import socket
 import time
@@ -34,6 +35,7 @@ from nse import (
     StreamLog,
     StreamStartError,
     correlate,
+    receivers,
     stimuli,
     streams,
 )
@@ -1483,3 +1485,27 @@ def test_a_frame_whose_mac_cannot_be_read_is_kept() -> None:
     assert keep(Ether(src=_MAC) / _packet(1))
     assert not keep(Ether(src="02:00:00:00:00:01") / _packet(1))
     assert keep(b"\x00" * 9)
+
+
+@pytest.mark.asyncio
+async def test_a_stream_does_not_wait_for_the_ports_of_the_one_before(local_sandbox: Any) -> None:
+    """Answered connections hold their ports for a minute (TIME_WAIT)."""
+    async with await receivers.tcp_echo("127.0.0.1").start(local_sandbox) as echo:
+        logs = []
+        for count in (100, 5):
+            stream = StimulusStream(
+                stimuli.tcp_connect("127.0.0.1", echo.port), period=0.005, count=count
+            )
+            logs.append(await (await stream.start(local_sandbox)).wait(30))
+    assert [a.result.outcome for a in logs[1].attempts] == ["answered"] * 5
+
+
+def test_streams_start_far_from_each_other_unless_told_where() -> None:
+    starts = [
+        StimulusStream(stimuli.tcp_connect("127.0.0.1", 9), period=0.2).plan("0" * 16)
+        for _ in range(8)
+    ]
+    ports = sorted(plan["source_port"] for plan in starts)
+    assert min(b - a for a, b in itertools.pairwise(ports)) > 2000
+    told = StimulusStream(stimuli.tcp_connect("127.0.0.1", 9, source_port=5000), period=0.2)
+    assert told.plan("0" * 16)["source_port"] == 5000

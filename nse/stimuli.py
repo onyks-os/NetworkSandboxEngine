@@ -135,10 +135,24 @@ _MARGIN = 10.0  # seconds a probe gets beyond its own timeouts, for interpreter 
 _PORT_LOW, _PORT_HIGH = 20000, 60000
 _ports = itertools.count(random.randrange(_PORT_LOW, _PORT_HIGH))
 _PORT_ATTEMPTS = 64
+# From a busy port to the next one tried: an answered stream leaves whole blocks
+# of ports busy, each for a minute (TIME_WAIT).
+_PORT_STEP = 101
+
+# A stream takes one port per attempt, upwards from its start. This stride, about
+# 0.62 of the range and coprime with it, puts the starts of successive streams far
+# from each other.
+_STREAM_STRIDE = 24721
+_stream_ports = itertools.count(random.randrange(_PORT_LOW, _PORT_HIGH), _STREAM_STRIDE)
 
 
 def _next_source_port() -> int:
     return _PORT_LOW + next(_ports) % (_PORT_HIGH - _PORT_LOW)
+
+
+def next_stream_port() -> int:
+    """Where the source ports of a new TCP stream start."""
+    return _PORT_LOW + next(_stream_ports) % (_PORT_HIGH - _PORT_LOW)
 
 
 def default_python() -> str:
@@ -241,6 +255,7 @@ class Stimulus:
             "payload": self.payload(probe_id).hex(),
             "source_port": source_port,
             "port_attempts": attempts,
+            "port_step": _PORT_STEP,
             "connect_timeout": self.connect_timeout,
             "reply_timeout": self.reply_timeout,
             "socket": self.icmp_socket,
@@ -400,13 +415,14 @@ def _clock(value: Any) -> float | None:
 
 
 def _check_source_port(report: dict[str, Any], plan: dict[str, Any]) -> None:
-    """The agent binds a planned port, or one of those after it: a bare SYN is known by it,
+    """The agent binds a planned port, or one some steps after it: a bare SYN is known by it,
     so a report of another port would say that the probe never left."""
     if not plan["source_port"] or not report.get("source"):
         return
     port = int(report["source"][1])
     offset = (port - plan["source_port"]) % (65536 - 1024)
-    if port < 1024 or offset >= plan.get("port_attempts", 1):
+    steps, rest = divmod(offset, plan.get("port_step", 1))
+    if port < 1024 or rest or steps >= plan.get("port_attempts", 1):
         raise ValueError(f"source port {port} was not planned ({plan['source_port']} was)")
 
 
@@ -454,7 +470,8 @@ def tcp_connect(
     """A TCP handshake and nothing else: the SYN is what matters.
 
     The socket is bound to an explicit source port before connecting (one NSE
-    picks, distinct for each probe, unless *source_port* is given), and the
+    picks, distinct for each probe, unless *source_port* is given: a stream
+    starts from it and takes one port per attempt), and the
     result records it: that 5-tuple identifies a SYN that carries no payload.
     ``answered`` when the handshake completes, ``no_reply`` when *timeout*
     expires first, ``refused`` (with the errno) when connect fails.
