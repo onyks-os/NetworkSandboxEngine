@@ -1441,3 +1441,20 @@ def test_libpcap_is_looked_up_with_the_trusted_directories_only(
     assert sniffer._classify(raised.value) == "backend_unavailable"
     assert len(seen) == 1
     assert "/evil" not in seen[0]
+
+
+async def test_a_live_capture_counts_every_beacon_frame_nobody_judged(backend: Backend) -> None:
+    """Follow-ups of no beacon, and beacons past the number a capture keeps."""
+    from nse.formats import beacon
+
+    boot = "6f1c2b3a-4d5e-4f60-8a9b-0c1d2e3f4a5b"
+    asserter = PCAPAsserter("veth0")
+    with patch("nse.models.capture_report.MAX_SIGHTINGS", 1):
+        await asserter.start()
+        for token in ("a" * 32, "b" * 32):
+            backend.socket.send(beacon.clocked_frame("", token, boot, 1, 1, follow_up=True))
+        for token in ("c" * 32, "d" * 32, "e" * 32):
+            backend.socket.send(beacon.frame("x", token))
+        report = await asserter.stop_report()
+    assert report.beacons_unexpected == 5
+    assert "2 beacon frame(s) past" in " ".join(report.errors)

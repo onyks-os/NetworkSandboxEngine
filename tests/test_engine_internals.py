@@ -206,6 +206,8 @@ def test_a_ruleset_that_includes_a_file_is_refused_before_nft_runs(load: bool, i
         'add table inet t { comment "#"; }; include "/etc/shadow"\n',
         'include \\\n"/etc/shadow"\n',
         "table inet t {}; include '/etc/shadow'\n",
+        'add table t { comment "x"include "/etc/shadow"\n',
+        '\\\ninclude "/etc/shadow"\n',
     ],
 )
 def test_an_include_hidden_from_a_line_by_line_reading_is_refused(rules: str) -> None:

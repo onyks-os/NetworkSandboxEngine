@@ -1158,3 +1158,161 @@ def test_a_stream_told_to_stop_by_another_process_is_not_complete() -> None:
 
     assert asyncio.run(stopped(time.monotonic() + 60)).complete
     assert not asyncio.run(stopped(time.monotonic() - 60)).complete
+
+
+# --------------------------------------------------------------------------- what a verdict rests on
+
+
+def _clock_map() -> Any:
+    """Monotonic, boot and capture time run together, from 100 to 110."""
+    from nse import ClockMap
+    from nse.models.capture_report import BeaconSighting, SenderClock
+
+    return ClockMap.from_beacons(
+        BeaconSighting(
+            label="edge",
+            token=token * 32,
+            seen_at=at,
+            index=0,
+            clock=SenderClock(
+                boot_id="boot",
+                monotonic_before=at,
+                boottime_before=at,
+                monotonic_after=at,
+                boottime_after=at,
+            ),
+        )
+        for token, at in (("a", 100.0), ("b", 110.0))
+    )
+
+
+def _on_boot(*attempts: StreamAttempt) -> StreamLog:
+    placed = [a.model_copy(update={"started_boottime": a.started_monotonic}) for a in attempts]
+    return _log(*placed).model_copy(update={"boot_id": "boot"})
+
+
+@pytest.mark.parametrize("missing_from", ["start", "end"])
+def test_attempts_that_could_not_run_at_an_edge_are_a_gap_on_the_capture_clock(
+    missing_from: str,
+) -> None:
+    idle, ran = (range(1, 7), range(7, 12)) if missing_from == "start" else (range(6, 12), range(1, 6))  # fmt: skip
+    attempts = [_attempt(s, 101.0 + 0.1 * s, "could_not_run", "socket") for s in idle]
+    attempts += [_attempt(s, 101.0 + 0.1 * s) for s in ran]
+    log = _on_boot(*sorted(attempts, key=lambda a: a.seq))
+    joined = correlate(log, [_packet(s) for s in ran], capture=_capture(), clock=_clock_map())
+    [gap] = joined.gaps
+    assert (gap.after_seq is None) == (missing_from == "start")
+    assert (gap.before_seq is None) == (missing_from == "end")
+    assert not joined.conclusive
+
+
+def test_a_syn_from_before_the_beacon_is_not_the_attempts() -> None:
+    """The port was another's then: a bare SYN has nothing else to be known by."""
+    log = _on_boot(_tcp(1, 101.0, 41001))
+    early, own = _syn(41001), _syn(41001)
+    early.time, own.time = 50.0, 101.0
+    facts = [
+        correlate(log, [syn], capture=_capture(), clock=_clock_map()).fates[0].on_wire
+        for syn in (early, own)
+    ]
+    assert facts[0] is not True
+    assert facts[1] is True
+
+
+def test_a_later_fragment_of_any_attempt_makes_absences_unknown() -> None:
+    """It shows the ID of attempt 2, and attempt 1 is the one the search starts from."""
+    marker = probe_packets.marker(_probe(2))
+    later = IP(bytes(IP(dst=DEST, id=7, frag=2, proto=17) / Raw(marker)))
+    joined = correlate(_log(*_even(2)), [_packet(1), later], capture=_capture())
+    assert not _absent(joined, 2)
+    assert not joined.conclusive
+
+
+def test_a_syn_a_nat_sent_elsewhere_hides_whose_it_is() -> None:
+    log = _log(*(_tcp(seq, 100.0 + 0.1 * seq, 41000 + seq) for seq in (1, 2)))
+    rewritten = IP(src="203.0.113.5", dst="192.0.2.7") / TCP(sport=61000, dport=81, flags="S")
+    joined = correlate(log, [rewritten], capture=_capture(), nat=True)
+    assert "1 SYN(s) in the capture match no logged attempt" in " ".join(joined.problems)
+    assert not joined.conclusive
+
+
+def test_a_receipt_without_an_id_does_not_end_the_reading_of_the_others() -> None:
+    receipts = ReceiptLog(
+        receipts=(_receipt(1, None, 50000), _receipt(2, _probe(1))), complete=True
+    )
+    joined = correlate(_log(*_even(1)), [_packet(1)], receipts, capture=_capture())
+    assert joined.fates[0].received is True
+
+
+def test_connections_that_match_no_attempt_are_bounded_only_by_this_hosts_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nse import streams
+
+    monkeypatch.setattr(streams, "_own_boot_id", lambda: "here")
+    log = _log(_tcp(1, 100.0, 41000), _tcp(2, 100.1, 41001))
+
+    def facts(boot: str, at: float, port: int = PORT, nat: bool = False) -> set[Any]:
+        receipt = _receipt(1, None, 61000).model_copy(
+            update={
+                "transport": "tcp",
+                "kind": "connection",
+                "monotonic": at,
+                "destination": Endpoint(address=DEST, port=port),
+            }
+        )
+        joined = correlate(
+            log.model_copy(update={"boot_id": boot}),
+            [],
+            ReceiptLog(receipts=(receipt,), complete=True),
+            capture=_capture(),
+            nat=nat,
+        )
+        return {fate.received for fate in joined.fates}
+
+    assert facts("here", 5.0) == {False}
+    assert facts("elsewhere", 5.0) == {UNKNOWN}  # another machine's clock bounds nothing
+    for at in (100.05, 100.5):  # between the attempts, and just after the last
+        assert facts("here", at) == {UNKNOWN}
+    assert facts("here", 100.05, port=81) == {False}
+    assert facts("here", 100.05, port=81, nat=True) == {UNKNOWN}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish", ["stop", "wait"])
+async def test_a_stream_that_exited_with_an_error_is_incomplete(finish: str) -> None:
+    end = b'{"event": "end", "attempts": 1, "reason": "count"}\n'
+
+    class Ended(FakeProcess):
+        async def terminate(self, grace: float) -> ProcessResult:
+            return _result(returncode=self.status)
+
+        async def wait(self, timeout: float | None) -> ProcessResult:
+            return _result(returncode=self.status)
+
+    for status, complete in ((0, True), (3, False)):
+        process = Ended(START + _line(1) + end)
+        process.status = status  # type: ignore[attr-defined]
+        stream = StimulusStream(stimuli.udp(DEST, PORT), period=0.1)
+        log = await getattr(RunningStream(stream, process, PREFIX), finish)()  # type: ignore[arg-type]
+        assert log.complete is complete, log.problems
+
+
+@pytest.mark.asyncio
+async def test_a_stream_runs_as_the_identity_asked_for() -> None:
+    from nse import ProcessIdentity
+
+    asked: dict[str, Any] = {}
+
+    class Process:
+        async def wait_for_output(self, *args: Any, **kwargs: Any) -> None:
+            return None
+
+    class Sandbox:
+        async def start_process(self, argv: list[str], **kwargs: Any) -> Process:
+            asked.update(kwargs)
+            return Process()
+
+    identity = ProcessIdentity(uid=1234, gid=1234)
+    await StimulusStream(stimuli.udp(DEST, PORT), period=1).start(Sandbox(), identity=identity)
+    assert asked["identity"] is identity
