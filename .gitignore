@@ -259,5 +259,3 @@ gui/
 # already been deleted from scripts/ and only survived here.
 release/
 
-# npm tools installed from tools/*/package-lock.json
-node_modules/

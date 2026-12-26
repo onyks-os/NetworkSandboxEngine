@@ -8,6 +8,7 @@
 VENV    ?= .venv
 PYTHON  ?= $(shell if [ -x $(VENV)/bin/python ]; then echo $(VENV)/bin/python; else command -v python3 || echo python3; fi)
 RUFF    ?= $(shell if [ -x $(VENV)/bin/ruff ]; then echo $(VENV)/bin/ruff; else command -v ruff || echo ruff; fi)
+RUMDL   ?= $(shell if [ -x $(VENV)/bin/rumdl ]; then echo $(VENV)/bin/rumdl; else command -v rumdl || echo rumdl; fi)
 MYPY    ?= $(shell if [ -x $(VENV)/bin/mypy ]; then echo $(VENV)/bin/mypy; else command -v mypy || echo mypy; fi)
 
 .PHONY: lang-setup lang-lint lang-format lang-test lang-test-integration lang-fuzz lang-audit lang-build lang-clean coverage publish-test publish

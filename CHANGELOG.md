@@ -6,7 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
-## [Unreleased]
+## [3.4.0] - 2026-12-26
+
+For tests of a transparent proxy, and of machines with several ways out.
 
 ### Added
 
@@ -37,12 +39,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 ### Fixed
 
 - A `tcp_connect` that was refused or timed out logs the address it was sent
-  from. It logged the wildcard it was bound to, `0.0.0.0` or `::`, so with
-  `nat=True` any program's SYN from the same port counted as the attempt's, and
-  the measurement was inconclusive at random. It hid no leak. In logs of older
+  from. It logged the wildcard it was bound to, `0.0.0.0` or `::`, so
+  any program's SYN from the same port could count as the attempt's: with
+  `nat=True`, and in `correlate()` without it, which was then inconclusive at
+  random. It hid no leak. In logs of older
   agents a wildcard now matches packets of its own IP family only.
-- `CaptureReport.from_pcap(keep=)` takes little memory on Python 3.14 too: some
-  of its versions freed the refused packets late, so memory grew with the file.
+- `CaptureReport.from_pcap(keep=)` takes little memory on Python 3.14 too: 3.14.3
+  collected the refused packets late, which took about 18 MB more, whatever the
+  size of the file.
+
+### Maintenance
+
+- Python 3.14 and 3.15 are tested and declared.
+- Markdown is linted with rumdl, a development dependency, instead of
+  markdownlint: the repository no longer uses npm.
 
 ## [3.3.0] - 2026-12-26
 
