@@ -409,6 +409,7 @@ async def test_a_cancelled_close_does_not_pass_for_a_clean_one() -> None:
     closing.cancel()
     with pytest.raises(asyncio.CancelledError):
         await closing
-    await asyncio.sleep(0)
+    assert harvester._task is not None
+    await asyncio.wait([harvester._task])  # it has the last word on the state
     assert harvester.state is HarvestState.TIMEOUT
     assert harvester.health_errors()

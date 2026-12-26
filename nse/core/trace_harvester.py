@@ -502,7 +502,7 @@ class TraceHarvester:
                     self._event_signal.set()
 
         except asyncio.CancelledError:
-            self.state = HarvestState.STOPPED
+            self.state = HarvestState.TIMEOUT  # lines may be left unread
             raise
         except Exception as exc:
             logger.exception("Error in trace read loop")

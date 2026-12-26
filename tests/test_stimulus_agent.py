@@ -460,7 +460,8 @@ def test_a_stopped_stream_waits_for_attempts_in_flight(
     release.set()
     runner.join(5)
     events = _events(capsys)
-    assert 0 < events[-1].pop("stopped_monotonic") <= time.monotonic()
+    stopped = events[-1].pop("stopped_monotonic")
+    assert 0 < stopped <= time.monotonic()
     assert events[-1] == {"event": "end", "attempts": 2, "reason": "stopped"}
     assert len([e for e in events if e["event"] == "attempt"]) == 2
 
