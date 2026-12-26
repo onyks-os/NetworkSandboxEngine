@@ -1343,3 +1343,68 @@ def test_a_parsed_log_says_who_sent_each_attempt() -> None:
     stream = StimulusStream(stimuli.udp(DEST, PORT), period=0.1)
     log = StreamLog.parse(START + _line(1), PREFIX, final=False, stream=stream, identity=identity)
     assert log.attempts[0].result.identity == identity
+
+
+# --------------------------------------------------------------------------- answered locally
+
+
+def _connected(count: int = 3) -> list[StreamAttempt]:
+    probe = stimuli.tcp_connect(DEST, PORT)
+    return [
+        _attempt(seq, 100.0 + 0.1 * seq, "answered", stimulus=probe, source_port=41000 + seq)
+        for seq in range(1, count + 1)
+    ]
+
+
+def _attempt_syn(seq: int, dest: str = DEST) -> Any:
+    return IP(src="10.9.9.1", dst=dest) / TCP(sport=41000 + seq, dport=PORT, flags="S")
+
+
+def test_a_declared_local_proxy_may_answer_without_a_packet_on_the_wire() -> None:
+    log = _log(*_connected())
+    assert not correlate(log, [], capture=_capture()).conclusive  # the default stays
+    joined = correlate(log, [], capture=_capture(), answered_locally=True)
+    assert joined.conclusive, joined.describe()
+    assert [fate.on_wire for fate in joined.fates] == [False] * 3
+    assert joined.answered_locally
+    assert "declared as answered by this machine" in joined.describe()
+    assert joined.between(100.1, 100.3).answered_locally
+    assert "declared" not in correlate(log, [], capture=_capture()).describe()
+
+
+def test_a_declared_stream_still_reports_what_leaves() -> None:
+    log = _log(*_connected())
+    joined = correlate(log, [_attempt_syn(2)], capture=_capture(), answered_locally=True)
+    assert [fate.on_wire for fate in joined.fates] == [False, True, False]
+    elsewhere = correlate(
+        log, [_attempt_syn(2, "192.0.2.1")], capture=_capture(), answered_locally=True
+    )
+    assert not elsewhere.conclusive
+
+
+def test_a_declaration_does_not_excuse_the_instruments() -> None:
+    log = _log(*_connected())
+    for capture in (None, _capture(kernel_drops=1)):
+        joined = correlate(log, [], capture=capture, answered_locally=True)
+        assert not joined.conclusive
+        assert all(fate.on_wire is UNKNOWN for fate in joined.fates)
+    receipts = ReceiptLog(
+        receipts=(_receipt(1, _probe(1)).model_copy(update={"transport": "tcp"}),), complete=True
+    )
+    blind = correlate(log, [], receipts, capture=_capture(), answered_locally=True)
+    assert "the receiver logged it" in " ".join(blind.contradictions)
+
+
+def test_a_link_that_was_not_captured_leaves_a_declared_absence_unknown() -> None:
+    log = _log(*_connected())
+    capture = _capture(uncaptured=["nic1"])
+    joined = correlate(log, [], capture=capture, answered_locally=True)
+    assert all(fate.on_wire is UNKNOWN for fate in joined.fates)
+    assert "nic1" in " ".join(joined.problems)
+    udp = correlate(_log(*_even(2)), [], capture=capture)  # says only what this link carried
+    assert udp.conclusive, udp.describe()
+
+
+def test_only_tcp_can_be_declared_answered_locally() -> None:
+    with pytest.raises(ValueError, match="TCP"):
+        correlate(_log(*_even(2)), [], capture=_capture(), answered_locally=True)

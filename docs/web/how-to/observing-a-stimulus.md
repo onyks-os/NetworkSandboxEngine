@@ -80,9 +80,10 @@ and `describe()` appends each as `CONTRADICTION: ...`:
 - **answered, but not on the wire, or no reply on the wire:** the capture is
   blind to the path, or to the return path. A completed TCP handshake is an
   answer. This is also what a redirect to a proxy on the same machine looks
-  like from the outside link: the proxy answers, and nothing leaves. Capture
-  where the proxy listens too, or judge the link with
-  [`exposure()`](ordering.md).
+  like from the outside link: the proxy answers, and nothing leaves. Say so with
+  `answered_locally=True` (see
+  [Streams](streams.md#a-stream-that-a-local-proxy-answers)), capture where the
+  proxy listens too, or judge the link with [`exposure()`](ordering.md).
 - **a reply on the wire, but not the probe it answers:** the capture is blind to
   the way out.
 - **on the wire, but the process reported `could_not_run` or a refused

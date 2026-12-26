@@ -142,11 +142,37 @@ whenever an instrument cannot vouch for the window:
   attempt was not found: a source NAT may have rewritten its port.
 - **The instruments contradict each other.** The receiver logged, or something
   answered, what the capture missed, or the capture saw what the process says it
-  never sent. An answer from a proxy on the same machine counts: capture where it
-  listens too.
+  never sent. An answer from a proxy on the same machine counts, unless you
+  [declare it](#a-stream-that-a-local-proxy-answers).
 
 `between(start, end)` keeps these problems and adds gaps at the edges: a
 slice the stream did not cover from end to end is not conclusive either.
+
+### A stream that a local proxy answers
+
+A transparent proxy completes the TCP handshake on the machine itself, and
+nothing may appear on the outside link. That is the working case, and it looks
+like a capture on the wrong link. Declare it:
+
+```python
+joined = correlate(log, packets, capture=report, answered_locally=True)
+```
+
+An answer the capture did not see is then no contradiction. A packet on the wire
+still counts, the log and the capture must still be complete, and a receiver that
+logged what the capture missed is still a contradiction. The declaration is for
+TCP only, and `answered_locally` and `describe()` of the result carry it.
+
+It turns off the one check that finds a capture on the wrong link, so give the
+test two others:
+
+- **Capture every way out.** A report from `nse.vm.Machine` names the NICs that
+  were not captured (`report.uncaptured`), and with one of them the declared
+  absences stay unknown. For other captures nothing can tell: check it yourself.
+- **Plant a leak on every link you capture**, or send a control that the rules
+  let through there, and require it to be seen. One on another link proves
+  nothing about this one. `nse.seeded_faults` runs such
+  leaks and counts what the test finds.
 
 ---
 

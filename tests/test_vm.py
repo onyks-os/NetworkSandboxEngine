@@ -1256,3 +1256,13 @@ def test_an_image_behind_a_link_in_a_shared_folder_is_refused(tmp_path: Path) ->
     shared.chmod(0o777)
     with pytest.raises(vm.MachineError, match="another user"):
         vm.verify_image(tmp_path / "entry" / "base", digest=digest)
+
+
+def test_a_report_names_the_nics_that_were_not_captured(
+    machine: tuple[vm.Machine, FakeGuest],
+) -> None:
+    m, _guest = machine
+    m.start_capture(1)
+    report, _packets = m.stop_capture()
+    assert report.uncaptured == [f"nic{i}" for i in range(len(m.nics)) if i != 1]
+    assert report.uncaptured
