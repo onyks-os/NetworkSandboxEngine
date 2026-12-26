@@ -132,6 +132,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ### Added
 
+- `make build` gives the same wheel and sdist, byte for byte, from the same
+  source and tools: dates, owner and permissions no longer come from the
+  builder. CI builds twice and compares.
+- CI verifies each published release, after it and weekly: signatures,
+  checksums, build provenance, and that PyPI serves the signed files. After a
+  release it also rebuilds the tag and compares. `scripts/verify-release.sh`
+  does the same for a user.
+- CI checks that the commits of a pull request are signed off, and audits every
+  locked dependency for known vulnerabilities weekly. `make audit` now reads
+  the locks.
 - `nse.vm`: a capture goes on across `swap_network()`. The new link is recorded
   from before the new NIC is plugged, beacons (`unplug`, `swap`) bracket the
   swap, and `stop_capture()` returns one report over every link, on one clock.

@@ -5,13 +5,16 @@
 # v* tag is pushed; these targets exist to rehearse and verify it locally.
 # ---------------------------------------------------------------------------
 
-.PHONY: build dist-check sbom checksums sign release-notes release-check release-dry
+.PHONY: build reproducible dist-check sbom checksums sign release-notes release-check release-dry
 
 DIST_DIR ?= dist
 
 ##@ Release
 
 build: lang-build ## Build the distributable artifacts into dist/
+
+reproducible: ## Build twice and fail unless both builds are identical
+	@bash scripts/check-reproducible.sh $(PYTHON)
 
 dist-check: ## Install dist/ wheel and sdist in clean venvs; check imports, extras, declared API
 	@echo "==> [$(PROJECT_SHORT)] Checking the built distributions outside the checkout..."

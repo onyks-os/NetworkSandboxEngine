@@ -265,6 +265,27 @@ jobs:
         sed -n '/blind-instrument:start/,/blind-instrument:end/p'
         docs/web/reference/benchmarks.md >> "$GITHUB_STEP_SUMMARY"
 
+  # The precondition for comparing a release with a rebuild of its tag.
+  reproducible:
+    name: Two builds give the same bytes
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.12'
+
+    - name: Install the release toolchain by hash
+      run: python -m pip install --require-hashes -r requirements-dev.txt
+
+    - name: Build twice and compare
+      run: bash scripts/check-reproducible.sh python
+
   # An editable install imports from the checkout, so it cannot show what the
   # wheel and sdist contain. These are the artifacts a consumer installs, each
   # in a clean virtualenv outside the checkout, on every supported Python.

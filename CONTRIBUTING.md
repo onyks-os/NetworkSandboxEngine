@@ -156,7 +156,8 @@ For multiple commits in a branch, sign them off at once:
 git rebase --signoff HEAD~<number-of-commits>
 ```
 
-> Pull requests with unsigned commits will not be merged. The DCO check is enforced by CI.
+> Pull requests with unsigned commits will not be merged. CI checks it
+> ([`dco.yml`](.github/workflows/dco.yml)).
 
 <details>
 <summary>Full DCO text</summary>
