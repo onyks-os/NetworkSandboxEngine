@@ -427,7 +427,7 @@ def _upper(protocol: int, payload: bytes, base: dict[str, Any]) -> PacketClass:
         base["icmp_type"] = payload[0]
     elif protocol == 47:
         base["gre_protocol"] = struct.unpack("!H", payload[2:4])[0]
-    elif protocol == 17:
+    elif protocol == 17 and len(payload) >= 8:
         base["trailing"] += max(0, len(payload) - struct.unpack("!H", payload[4:6])[0])
     return PacketClass(kind, carried=_carried(protocol, payload), **base)
 

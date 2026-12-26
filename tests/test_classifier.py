@@ -432,3 +432,12 @@ def test_a_frame_is_read_with_its_own_link_type() -> None:
     assert isinstance(again, Frame)
     assert (bytes(again), again.time, again.nse_index, again.link_type) == (ip, 1.5, 7, 101)
     assert again.sniffed_on == "eth0"
+
+
+@pytest.mark.parametrize("size", [4, 5, 7])
+def test_a_udp_header_cut_short_is_read_as_far_as_it_goes(size: int) -> None:
+    """The ports are there, the length is not."""
+    ip = b"\x45\x00" + (20 + size).to_bytes(2, "big") + b"\x00" * 5 + b"\x11" + b"\x00" * 10
+    shape = classify(b"\x00" * 12 + b"\x08\x00" + ip + b"\x00\x35" * 2 + b"\x00" * (size - 4))
+    assert (shape.kind, shape.destination_port, shape.trailing) == ("udp", 53, 0)
+    assert shape.carried is None
