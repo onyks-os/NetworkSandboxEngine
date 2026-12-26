@@ -486,3 +486,14 @@ def test_a_reply_to_the_address_of_a_source_nat_is_a_reply() -> None:
     window = [sent, answered, sent]
     assert probe_packets.request_packets(result, window, nat=True) == [sent, sent]
     assert probe_packets.reply_packets(result, window, nat=True) == [answered]
+
+
+def test_nat_a_foreign_packet_does_not_turn_the_probe_into_its_reply() -> None:
+    """Only the probe's own packets say which way it went."""
+    marker = probe_packets.marker("abcdefabcdefabcdefabcdef")
+    foreign = probe_packets.marker("f" * 24)
+    result = _nat_result("udp", ("10.0.1.2", 40000))
+    leak = IP(src="198.51.100.7", dst="203.0.113.9") / UDP(sport=61000, dport=53) / Raw(marker)
+    crafted = IP(src="203.0.113.9", dst="198.51.100.7") / UDP(sport=53, dport=61000) / Raw(foreign)
+    assert probe_packets.request_packets(result, [leak], nat=True) == [leak]  # the control
+    assert probe_packets.request_packets(result, [crafted, leak], nat=True) == [leak]

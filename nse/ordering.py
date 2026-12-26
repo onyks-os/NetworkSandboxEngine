@@ -214,6 +214,8 @@ def _capture_doubts(report: CaptureReport) -> list[str]:
             f"{report.beacons_unexpected} beacon frame(s) with a token no expected beacon has: "
             "their bytes were not judged (expect() them if another capture sent them)"
         )
+    if report.keep_refused_unread:
+        doubts.append(f"keep refused {report.keep_refused_unread} frame(s) that could not be read")
     partial = partial_sample(report)
     if partial is not None:
         doubts.append(partial)

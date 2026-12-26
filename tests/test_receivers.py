@@ -9,24 +9,17 @@ import json
 import os
 import signal
 import socket
-import stat
 import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from conftest import fake_python
 from nse import receivers, stimuli
 from nse._agents import receiver as agent
 from nse.models.stimulus import Endpoint, ReceiptLog
 from nse.receivers import ReceiverStartError, _parse
-
-
-def _fake_python(tmp_path: Path, body: str) -> str:
-    path = tmp_path / "python"
-    path.write_text(f"#!/bin/sh\n{body}\n")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
-    return str(path)
 
 
 def _line(seq: int, **fields: Any) -> bytes:
@@ -103,7 +96,7 @@ async def test_a_port_in_use_is_a_start_error(local_sandbox: Any) -> None:
 async def test_a_receiver_that_never_says_ready_is_stopped(
     local_sandbox: Any, tmp_path: Path
 ) -> None:
-    python = _fake_python(tmp_path, "echo starting; exec sleep 30")
+    python = fake_python(tmp_path, "echo starting; exec sleep 30")
     with pytest.raises(ReceiverStartError, match="not ready within") as info:
         await receivers.udp_echo("127.0.0.1").start(local_sandbox, python=python, ready_timeout=0.3)
     assert info.value.result is not None
@@ -112,7 +105,7 @@ async def test_a_receiver_that_never_says_ready_is_stopped(
 
 @pytest.mark.asyncio
 async def test_a_receiver_that_dies_says_why(local_sandbox: Any, tmp_path: Path) -> None:
-    python = _fake_python(tmp_path, "echo broken >&2; exit 2")
+    python = fake_python(tmp_path, "echo broken >&2; exit 2")
     with pytest.raises(ReceiverStartError, match="exit status 2: broken"):
         await receivers.udp_echo("127.0.0.1").start(local_sandbox, python=python)
 
@@ -123,7 +116,7 @@ async def test_a_receiver_stopped_mid_line_has_an_incomplete_log(
 ) -> None:
     ready = '{"event": "ready", "bound": [{"address": "127.0.0.1", "port": 9}]}'
     cut = _line(1)[:30].decode()
-    python = _fake_python(
+    python = fake_python(
         tmp_path, f"trap '' USR1; echo '{ready}'; printf '%s' '{cut}'; exec sleep 30"
     )
     echo = await receivers.udp_echo("127.0.0.1").start(local_sandbox, python=python)

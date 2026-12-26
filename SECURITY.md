@@ -87,7 +87,9 @@ Known, and kept as they are on purpose:
   and an empty network: it gains no privilege. It can still signal processes
   of a later run that uses the same UID, such as a stream: a stream that ended
   before NSE stopped it makes its log incomplete. Use a UID of its own for each
-  untrusted program.
+  untrusted program, and another for an agent you start yourself on another
+  machine (`write_agents()`): only NSE's own launch keeps code with the same UID
+  out of an agent from its first moment.
   Containing it would take a cgroup per sandbox, in root code, on hosts where
   cgroups are not always writable.
 - **`verify_image()` checks a path, which QEMU opens again.** The bytes QEMU

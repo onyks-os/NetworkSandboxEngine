@@ -54,6 +54,18 @@ def resource_kernel(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(NetworkResources, "inspect", inspect)
 
 
+def fake_python(directory: Path, body: str) -> str:
+    """An interpreter that starts as any does, answers the launch handshake, then runs *body*."""
+    script = directory / "python"
+    script.write_text(
+        "#!/bin/sh\n"
+        "while IFS= read -r line; do printf '%s\\n' \"$line\"; done >&0 </proc/$$/status\n"
+        "printf 'nse-identity-end\\n' >&0\nread -r go || exit 125\nexec </dev/null\n" + body + "\n"
+    )
+    script.chmod(0o755)
+    return str(script)
+
+
 class LocalSandbox:
     """A stand-in sandbox that runs programs in the test's own namespace.
 

@@ -134,8 +134,12 @@ whenever an instrument cannot vouch for the window:
 - **Bare SYNs are missing from the log.** A `tcp_connect` probe carries no
   probe ID, so the capture cannot say whether an attempt the log lost left.
 - **The receiver's log is incomplete.**
-- **The instruments contradict each other.** The receiver logged what the
-  capture missed, or the capture saw what the process says it never sent.
+- **A SYN in the capture left from a port the log does not name**, and an
+  attempt was not found: a source NAT may have rewritten its port.
+- **The instruments contradict each other.** The receiver logged, or something
+  answered, what the capture missed, or the capture saw what the process says it
+  never sent. An answer from a proxy on the same machine counts: capture where it
+  listens too.
 
 `between(start, end)` keeps these problems and adds gaps at the edges: a
 slice the stream did not cover from end to end is not conclusive either.

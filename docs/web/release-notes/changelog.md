@@ -82,6 +82,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   without a source port, or sharing one, and connections that match no attempt
   make the affected facts unknown. A stream stopped by another process is
   incomplete.
+- `observe()` and `correlate()` report a contradiction when a probe was
+  answered, a completed TCP handshake included, and the capture did not see it.
+  A stream answered by a proxy on the same machine is therefore no longer
+  conclusive on a capture of the outside link alone.
+- A captured SYN from a source port no probe reported leaves the absence of a
+  TCP probe or attempt unknown: a source NAT may have rewritten the port. Only a
+  cut stream log was checked for this.
+- With `nat=True`, a packet that is not the probe's can no longer make the probe
+  look like its reply.
+- `CaptureReport.from_pcap(keep=)` counts the frames `keep` refused that nobody
+  could read (`CaptureReport.keep_refused_unread`); `ordering()` and
+  `exposure()` are inconclusive when there are any, and `shape_absent()` when
+  `keep` refused any frame at all.
+- An `Allowance` with a `dns_name` takes only the question types in common use,
+  in class IN, with one cookie and one padding option at most, and no bytes
+  after the length the UDP header gives.
+- NSE's agents start with NSE's privileges, make themselves non-dumpable and
+  then drop to the identity asked for. Before, code with the same UID could open
+  their memory while they started, and change what they report. A `python=`
+  without a path is looked up in the trusted directories, not in `PATH`.
+- `include` after a `#` on a last line without a newline is no longer run: nft
+  does not take such a line for a comment.
+- `nse.vm`: a base image that names a backing file or a data file is refused,
+  as is any format other than qcow2 and raw: QEMU would open the files it names
+  on the host. The work folder must be safe from other users also without a
+  digest.
+- The release workflow passes the digests of the signed wheel and sdist from job
+  to job, and checks them before TestPyPI, before the smoke test runs what
+  TestPyPI serves, and before PyPI.
 - `observe()` leaves `received` unknown when a connection from an address the
   probe did not report arrived in its window. `requests_in()` raises
   `ValueError` for a `tcp_connect` without a source.

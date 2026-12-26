@@ -36,7 +36,7 @@ Pushing the tag runs `.github/workflows/release.yml`, which:
    2.2.0. It needs the `DOCS_SITE_TOKEN` secret.
 
 The bytes PyPI receives are the bytes Sigstore signed: nothing is rebuilt between
-steps. A broken distribution is caught on the index nobody depends on, not the
+steps, and each publishing job checks the digests the signing job recorded. A broken distribution is caught on the index nobody depends on, not the
 one TTP's zero-leak suite depends on.
 
 ## Before the first release: Trusted Publishing

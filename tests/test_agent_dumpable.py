@@ -6,13 +6,17 @@ Code with the agent's UID could otherwise reach its stdout or memory through
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 
 import pytest
 
 from nse import _agents
+from nse.core.process import _launch_command
+from nse.models.process import ProcessIdentity
 
+_WHO = ProcessIdentity(uid=os.getuid(), gid=os.getgid())
 AGENTS = ["beacon", "receiver", "shape", "stimulus"]
 
 
@@ -59,3 +63,16 @@ def test_an_agent_already_traced_reports_nothing(name: str) -> None:
     )
     assert done.stdout.startswith("refused")
     assert "is tracing this one" in done.stdout
+
+
+@pytest.mark.parametrize("name", AGENTS)
+def test_an_agent_is_never_an_ordinary_process_of_its_identity(name: str) -> None:
+    """setpriv and sh would leave it open to its UID until the agent's own prctl."""
+    command = _launch_command([sys.executable, "-I", "-S", "-c", _agents.source(name), "{}"], _WHO)
+    assert not any(part.endswith(("/setpriv", "/sh")) for part in command)
+    assert command[0] == sys.executable
+
+
+def test_another_program_keeps_the_ordinary_launch_chain() -> None:
+    for argv in (["sleep", "1"], [sys.executable, "-I", "-S", "-c", "print(1)", "{}"]):
+        assert any(part.endswith("/sh") for part in _launch_command(argv, _WHO))

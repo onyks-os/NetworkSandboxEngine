@@ -254,6 +254,11 @@ def shape_absent(
     partial = partial_sample(capture)
     if partial is not None:
         problems.append(partial)
+    if capture.keep_filter is not None:
+        problems.append(
+            "from_pcap(keep=) refused frames, and nothing says none was of the shape: "
+            "read the file without a keep"
+        )
     if capture.packets_truncated and capture.snaplen_sufficient is not True:
         problems.append(
             f"{capture.packets_truncated} frame(s) were cut, perhaps before the shape's marker: "

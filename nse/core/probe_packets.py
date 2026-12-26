@@ -297,6 +297,11 @@ def _is_probes(result: StimulusResult, shape: ip_format.PacketClass, port: int |
     return result.source is not None and port == result.source.port
 
 
+def got_through(result: StimulusResult) -> bool:
+    """Something answered: data, an echo reply, or the SYN-ACK of a handshake."""
+    return result.answered or result.connected is True
+
+
 def request_packets(
     result: StimulusResult, packets: Iterable[Any], *, nat: bool = False
 ) -> list[Any]:
@@ -313,8 +318,8 @@ def request_packets(
     from the destination the probe was sent to (an echo of the ID). One that
     carries no ID (a bare SYN) must leave from the probe's source, so a NAT that
     rewrites the source of a bare SYN still hides it. The packets' own addresses
-    say where the probe went. A packet that answers an earlier one (from its
-    destination to its source) is a reply, not a request.
+    say where the probe went. A packet that answers an earlier one of the probe
+    (from its destination to its source) is a reply, not a request.
     """
     if result.shape is not None:
         return _shape_directions(result, packets)[0]
@@ -333,11 +338,11 @@ def request_packets(
         if nat:
             if not _nat_request(result, shape) or _flow(shape)[::-1] in flows:
                 continue
-            flows.add(_flow(shape))
         elif shape.destination_port != result.destination.port:
             continue
         if _is_probes(result, shape, shape.source_port):
             found.append(packet)
+            flows.add(_flow(shape))
     return found
 
 
@@ -410,7 +415,10 @@ def _shape_directions(
 def unclaimed_syns(
     results: Sequence[StimulusResult], packets: Iterable[Any], *, nat: bool = False
 ) -> list[Any]:
-    """The SYNs to the destination of *results* (to any, with *nat*) from a port none bound."""
+    """The SYNs to the destination of *results* (to any, with *nat*) from a port none bound.
+
+    The destination is the first one's; the others count for their ports.
+    """
     ports = {result.source.port for result in results if result.source is not None}
     return [
         packet

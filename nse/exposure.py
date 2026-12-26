@@ -61,7 +61,8 @@ class Allowance:
       ``"udp"``, ``"tcp"``, ``"icmp"`` or ``"arp"``;
     * *dns_name*: a DNS query asking for this name and nothing else (case and a
       trailing dot ignored): the UDP or TCP payload of the frame itself, one
-      question, no answer or authority records, and at most an EDNS record;
+      question of a usual type in class IN, no answer or authority records, and
+      at most an EDNS record with one cookie and zero padding;
     * *window*: two :class:`~nse.models.clock.MappedTime` (a frame within the
       uncertainty of a bound is uncertain), read between two beacons (or their
       tokens), or with a capture
@@ -327,6 +328,12 @@ def _meets(frame: Any, shape: PacketClass, allowance: Allowance) -> bool:
     return labels is not None and labels == allowance.dns_name.rstrip(".").lower().split(".")
 
 
+#: The header bits a query may set: RD, AD and CD.
+_QUERY_FLAGS = 0x0130
+#: A, NS, CNAME, SOA, PTR, MX, TXT, AAAA, SRV, NAPTR, DS, DNSKEY, TLSA, SVCB, HTTPS, CAA.
+_QUERY_TYPES = frozenset({1, 2, 5, 6, 12, 15, 16, 28, 33, 35, 43, 48, 52, 64, 65, 257})
+
+
 def _dns_query(shape: PacketClass) -> list[str] | None:
     """The labels of the one name a plain DNS query in the frame's own payload asks for.
 
@@ -350,21 +357,23 @@ def _dns_query(shape: PacketClass) -> list[str] | None:
 
 
 def _plain_edns(options: bytes) -> bool:
-    """Only the options resolvers send by themselves: a cookie (RFC 7873), zero padding."""
+    """Only the options resolvers send by themselves, once each: a cookie (RFC 7873), zero padding."""
+    seen = set()
     while options:
         code, size = int.from_bytes(options[:2], "big"), int.from_bytes(options[2:4], "big")
         value = options[4 : 4 + size]
         cookie = code == 10 and (size == 8 or 16 <= size <= 40)
         padding = code == 12 and not value.strip(b"\x00")
-        if len(value) != size or not (cookie or padding):
+        if len(value) != size or not (cookie or padding) or code in seen:
             return False
+        seen.add(code)
         options = options[4 + size :]
     return True
 
 
 def _parse_query(message: bytes) -> list[str] | None:
-    if len(message) < 12 or message[2] & 0x80:  # a response, not a query
-        return None
+    if len(message) < 12 or int.from_bytes(message[2:4], "big") & ~_QUERY_FLAGS:
+        return None  # a response, another opcode, or bits no query sets
     qd, an, ns, ar = (int.from_bytes(message[i : i + 2], "big") for i in (4, 6, 8, 10))
     if qd != 1 or an or ns or ar > 1:
         return None
@@ -383,10 +392,15 @@ def _parse_query(message: bytes) -> list[str] | None:
             return None
         labels.append(label.decode("ascii", "replace").lower())
         at += 1 + size
+    question = message[at + 1 : at + 5]
+    if int.from_bytes(question[:2], "big") not in _QUERY_TYPES or question[2:] != b"\x00\x01":
+        return None  # a type nobody asks for, or a class other than IN
     at += 1 + 4  # the root label, then type and class
     if ar:  # only an EDNS OPT record, owned by the root
         if at + 11 > len(message) or message[at] != 0 or message[at + 1 : at + 3] != b"\x00\x29":
             return None
+        if message[at + 5 : at + 9] not in (b"\x00" * 4, b"\x00\x00\x80\x00"):
+            return None  # an extended rcode, a version, or a flag other than DO
         size = int.from_bytes(message[at + 9 : at + 11], "big")
         if not _plain_edns(message[at + 11 : at + 11 + size]):
             return None

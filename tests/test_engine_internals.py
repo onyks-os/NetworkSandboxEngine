@@ -18,6 +18,8 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1162,3 +1164,19 @@ def test_a_check_runs_in_a_namespace_of_its_own() -> None:
     with patch("subprocess.run", return_value=MagicMock(returncode=0)) as run:
         RuleEngine().validate("reset counters\n")
     assert run.call_args[0][0][:4] == [resolve("unshare"), "--net", "--", resolve("nft")]
+
+
+@pytest.mark.parametrize("load", [False, True])
+def test_a_comment_on_the_last_line_is_one_for_nft_too(load: bool) -> None:
+    """nft ends a comment at a newline only: at the end of the file ``#`` is an error
+    it recovers from, and the include after it runs."""
+    given: list[str] = []
+
+    def run(argv: list[str], **_: Any) -> Any:
+        given.append(Path(argv[-1]).read_text())
+        return SimpleNamespace(returncode=0, stderr="")
+
+    rules = 'table inet t {}\n#; include "/etc/shadow"'
+    with patch("nse.core.rule_engine.subprocess.run", run):
+        RuleEngine().load(rules, "ns") if load else RuleEngine().validate(rules)
+    assert given[0].endswith("\n")

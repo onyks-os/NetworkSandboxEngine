@@ -652,7 +652,8 @@ class Observation:
 
     ``True`` and ``False`` are findings; :data:`~nse.UNKNOWN` means the
     instrument cannot say: the capture was not complete (or not healthy) and
-    nothing matching was in it, or a captured frame could not be read, or there
+    nothing matching was in it, or a captured frame could not be read, or a SYN
+    in it may be a bare one of the probe's with its source port rewritten, or there
     was no receiver, or the receiver's log was incomplete and the probe was not
     in it, or the stimulus itself could not run. ``UNKNOWN`` raises
     :class:`~nse.InconclusiveError` when read as a bool, so ``assert not
@@ -690,7 +691,12 @@ class Observation:
                 "the receiver logged the probe but the capture did not see it: "
                 "the capture is blind to this path"
             )
-        if self.result.answered and self.reply_on_wire is False and self.result.reply_source:
+        elif probe_packets.got_through(self.result) and self.on_wire is False:
+            problems.append(
+                "the probe was answered but the capture did not see it: "
+                "the capture is blind to this path"
+            )
+        if probe_packets.got_through(self.result) and self.reply_on_wire is False:
             problems.append(
                 "the probe got its reply but the capture did not see it: "
                 "the capture is blind to the return path"
@@ -920,12 +926,34 @@ async def observe_window(
         canary_seen = _observation(canary_result, report, packets, log, base, nat, None, strays)
     vouched = _vouched(report, canary_seen)
     observations = tuple(
-        _observation(result, report, packets, log, vouched, nat, canary_seen, strays)
+        _observation(
+            result,
+            report,
+            packets,
+            log,
+            vouched and not _hidden_syn(result, every, packets, nat),
+            nat,
+            canary_seen,
+            strays,
+        )
         for result in results
     )
     return Window(
         observations=observations, canary=canary_seen, capture=report, packets=tuple(packets)
     )
+
+
+def _hidden_syn(
+    result: StimulusResult, every: Sequence[StimulusResult], packets: list[Any], nat: bool
+) -> bool:
+    """*result* was not found, and a captured SYN may be its own with the source port
+    rewritten: it carries no probe ID, and none of *every* bound the port it left from."""
+    if result.transport != "tcp" or result.shape is not None:
+        return False
+    if probe_packets.request_packets(result, packets, nat=nat):
+        return False
+    others = [other for other in every if other.transport == "tcp"]
+    return bool(probe_packets.unclaimed_syns([result, *others], packets, nat=nat))
 
 
 def _ran(result: StimulusResult) -> bool:

@@ -598,3 +598,88 @@ def test_ipv6_fragments_overlap_whatever_protocol_they_name() -> None:
 
     assert fragments_overlap([piece(0, 17), piece(1, 6)])
     assert not fragments_overlap([piece(0, 17), piece(2, 6)])
+
+
+def _raw_query(
+    *,
+    flags: bytes = b"\x01\x00",
+    qtype: int = 1,
+    qclass: int = 1,
+    options: bytes | None = None,
+    ttl: bytes = b"\x00" * 4,
+) -> bytes:
+    records = b"" if options is None else b"\x00\x00\x29\x04\xd0" + ttl
+    if options is not None:
+        records += len(options).to_bytes(2, "big") + options
+    header = b"\x12\x34" + flags + b"\x00\x01" + b"\x00" * 5 + bytes([options is not None])
+    question = b"\x07example\x03org\x00" + qtype.to_bytes(2, "big") + qclass.to_bytes(2, "big")
+    return header + question + records
+
+
+COOKIE = b"\x00\x0a\x00\x08" + b"cookie!!"
+PADDING = b"\x00\x0c\x00\x04" + b"\x00" * 4
+
+
+@pytest.mark.parametrize(
+    ("query", "status"),
+    [
+        (_raw_query(), "pass"),
+        (_raw_query(flags=b"\x01\x30"), "pass"),  # AD and CD, as resolvers set them
+        (_raw_query(qtype=65), "pass"),  # HTTPS, as browsers ask
+        (_raw_query(options=COOKIE + PADDING, ttl=b"\x00\x00\x80\x00"), "pass"),  # DO
+        (_raw_query(options=COOKIE * 2), "fail"),
+        (_raw_query(options=PADDING * 2), "fail"),
+        (_raw_query(options=b"", ttl=b"data"), "fail"),
+        (_raw_query(qclass=0x4142), "fail"),
+        (_raw_query(qtype=0x4142), "fail"),
+        (_raw_query(flags=b"\x79\x4f"), "fail"),  # an opcode, Z and an rcode
+    ],
+)
+def test_a_dns_name_refuses_fields_no_plain_query_sets(
+    tmp_path: Path, query: bytes, status: str
+) -> None:
+    frame = Ether() / IP(dst="10.0.2.3") / UDP(sport=40000, dport=53) / Raw(query)
+    verdict = _judge(tmp_path, [(10, frame)], [Allowance("name", dns_name="example.org")])
+    assert verdict.status == status, verdict.describe()
+
+
+@pytest.mark.parametrize("layer", [IP(dst="10.0.2.3"), IPv6(dst="fd00::53")])
+@pytest.mark.parametrize("hidden", [b"secret" * 100, b"\x00" * 8])
+def test_a_dns_name_refuses_data_past_the_udp_length(
+    tmp_path: Path, layer: Packet, hidden: bytes
+) -> None:
+    query = _raw_query()
+    udp = UDP(sport=40000, dport=53, len=8 + len(query)) / Raw(query + hidden)
+    verdict = _judge(
+        tmp_path, [(10, Ether() / layer / udp)], [Allowance("name", dns_name="example.org")]
+    )
+    assert verdict.status == "fail", verdict.describe()
+
+
+def test_frames_a_file_keep_refused_unread_are_a_doubt(tmp_path: Path) -> None:
+    """from_pcap(keep=) and the verdict's own keep= answer alike."""
+    records = [
+        (1.0, beacon_format.frame("edge", OPEN)),
+        (10.0, bytes(_udp())),
+        (11.0, bytes(_udp())[:20]),  # nobody can say what this one is
+        (100.0, beacon_format.frame("edge", CLOSE)),
+    ]
+    path = tmp_path / "kept.pcap"
+    pcap.write(path, records)
+    expected = [
+        Beacon(label="edge", token=token, iface="eth0", netns=None, sent_at=0, sent_monotonic=0)
+        for token in (OPEN, CLOSE)
+    ]
+    for dissect in (True, False):
+        report, packets = CaptureReport.from_pcap(
+            path, expected_beacons=expected, keep=lambda p: len(bytes(p)) > 20, dissect=dissect
+        )
+        assert (len(packets), report.keep_refused_unread) == (1, 1)
+        verdict = exposure(report, packets, [RESOLVER])
+        assert verdict.status == "inconclusive", verdict.describe()
+        assert "keep refused 1 frame(s) that could not be read" in verdict.describe()
+    # A frame that can be read and is refused is the caller's choice.
+    report, packets = CaptureReport.from_pcap(
+        path, expected_beacons=expected, keep=lambda p: len(bytes(p)) <= 20
+    )
+    assert (len(packets), report.keep_refused_unread) == (1, 0)

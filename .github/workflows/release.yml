@@ -194,6 +194,8 @@ jobs:
       contents: write      # create the GitHub Release and upload assets
       id-token: write      # Sigstore keyless signing and the provenance, via OIDC
       attestations: write  # store the build provenance
+    outputs:
+      sha256sums: ${{ steps.digests.outputs.sha256sums }}
 
     steps:
       - name: Download the build
@@ -247,6 +249,18 @@ jobs:
           cp dist/*.whl dist/*.tar.gz dist_publish/
           ls -la dist_publish/
 
+      # An artifact is found by its name, which another job of this run can take
+      # over. A job's outputs cannot be changed from outside it, so the digests of
+      # the signed files travel there, and every later job checks them.
+      - name: Record the digests of the signed distributions
+        id: digests
+        run: |
+          {
+            echo "sha256sums<<END_OF_DIGESTS"
+            (cd dist_publish && sha256sum -- *)
+            echo "END_OF_DIGESTS"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Upload the distributions as a workflow artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -278,6 +292,13 @@ jobs:
           name: python-distributions
           path: dist/
 
+      - name: Check that they are the signed ones, and nothing else
+        env:
+          SHA256SUMS: ${{ needs.release.outputs.sha256sums }}
+        run: |
+          test -n "$SHA256SUMS"
+          diff <(echo "$SHA256SUMS") <(cd dist && sha256sum -- *)
+
       - name: Publish to TestPyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
@@ -288,7 +309,7 @@ jobs:
 
   verify-testpypi:
     name: Install from TestPyPI and smoke test
-    needs: publish-testpypi
+    needs: [release, publish-testpypi]
     runs-on: ubuntu-latest
 
     steps:
@@ -311,15 +332,21 @@ jobs:
       # rather than sleeping for a guessed interval. --no-cache-dir: otherwise pip
       # keeps re-reading the index page it cached on the first attempt, and the
       # new version never appears (v2.5.0 gave up after 5 minutes this way).
+      # What it serves is checked against the signed files before any of it runs.
       - name: Install the published version from TestPyPI
+        env:
+          SHA256SUMS: ${{ needs.release.outputs.sha256sums }}
         run: |
+          test -n "$SHA256SUMS"
           version="${GITHUB_REF_NAME#v}"
           echo "Waiting for network-sandbox-engine==$version to appear on TestPyPI..."
           for attempt in $(seq 1 40); do
-            if pip install --no-cache-dir --no-deps \
+            if pip download --no-cache-dir --no-deps --only-binary :all: --dest served \
                  --index-url https://test.pypi.org/simple/ \
                  "network-sandbox-engine==$version"; then
-              echo "Installed on attempt $attempt."
+              echo "Served on attempt $attempt."
+              (cd served && echo "$SHA256SUMS" | sha256sum --check --strict --ignore-missing)
+              pip install --no-index --no-deps served/*.whl
               pip check
               exit 0
             fi
@@ -345,7 +372,7 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI
-    needs: verify-testpypi
+    needs: [release, verify-testpypi]
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -359,6 +386,13 @@ jobs:
         with:
           name: python-distributions
           path: dist/
+
+      - name: Check that they are the signed ones, and nothing else
+        env:
+          SHA256SUMS: ${{ needs.release.outputs.sha256sums }}
+        run: |
+          test -n "$SHA256SUMS"
+          diff <(echo "$SHA256SUMS") <(cd dist && sha256sum -- *)
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

@@ -22,6 +22,16 @@ Launch chain
    application. On a mismatch the application never starts: there is no
    fallback to root.
 
+One of NSE's own agents takes a shorter chain. After ``setpriv``, code with the
+same UID could open the memory of the probe or of the starting interpreter, and
+forge the report NSE reads. So the interpreter starts with NSE's privileges, makes
+itself non-dumpable, applies the identity itself and runs the agent without another
+``exec`` (:mod:`nse._agents.launch`)::
+
+    <namespace prefix> python -I -S -c LAUNCH <identity> <agent> <plan>
+
+The handshake is the same.
+
 The handshake runs over the chain's stdin, one end of a socketpair: the probe
 writes the report to descriptor 0 and reads the answer from it, then starts the
 application with stdin on ``/dev/null``. Only descriptors 0-2 are involved, so it
@@ -48,6 +58,7 @@ import asyncio
 import contextlib
 import ctypes
 import errno
+import json
 import logging
 import os
 import pwd
@@ -59,6 +70,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Literal, Union
 
+from nse import _agents
 from nse.core.async_work import run_blocking
 from nse.core.paths import resolve
 from nse.models.process import (
@@ -434,6 +446,28 @@ def _setpriv_args(identity: ProcessIdentity) -> list[str]:
     return args
 
 
+def _launch_command(args: Sequence[str], identity: ProcessIdentity) -> list[str]:
+    """The chain that applies *identity*, reports it, and then runs *args*."""
+    if not _agents.is_agent(args):
+        launcher = [resolve("setpriv"), *_setpriv_args(identity), "--"]
+        chain = [resolve("sh"), "-c", _PROBE, _LAUNCHER, *args]
+        return [*launcher, *chain] if identity.requested else chain
+    caps = identity.capabilities
+    plan = {
+        "uid": identity.uid,
+        "gid": identity.gid,
+        "groups": identity.effective_groups,
+        "capabilities": None if caps is None else sorted(map(CAPABILITIES.index, caps)),
+        "last_cap": _cap_last_cap(),
+        "no_new_privileges": identity.no_new_privileges,
+    }
+    # It starts with NSE's privileges, so its name is not looked up in $PATH.
+    python = args[0] if "/" in args[0] else resolve(args[0])
+    if not os.access(python, os.X_OK):
+        raise ProcessStartError(f"program {python!r} not found", "program_not_found")
+    return [python, *args[1:4], _agents.source("launch"), json.dumps(plan), *args[4:]]
+
+
 def _cap_last_cap() -> int:
     return int(Path("/proc/sys/kernel/cap_last_cap").read_text())
 
@@ -765,7 +799,7 @@ async def spawn_process(  # noqa: C901 - #68: may not grow; refactor only where 
     _check_kernel_supports(requested)
     if max_output_bytes < 0:
         raise ValueError("max_output_bytes must be non-negative")
-    launcher = [resolve("setpriv"), *_setpriv_args(requested), "--"] if requested.requested else []
+    launch = _launch_command(args, requested)
 
     fds: list[int] = []  # every descriptor opened here, closed on any failure
     handshake, chain_end = socket.socketpair()
@@ -773,7 +807,7 @@ async def spawn_process(  # noqa: C901 - #68: may not grow; refactor only where 
         handshake.setblocking(False)
         out_fd, out_path, out_read = _open_output(stdout, fds)
         err_fd, err_path, err_read = _open_output(stderr, fds)
-        command = [*prefix, *launcher, resolve("sh"), "-c", _PROBE, _LAUNCHER, *args]
+        command = [*prefix, *launch]
         creating = asyncio.ensure_future(
             asyncio.create_subprocess_exec(
                 *command,

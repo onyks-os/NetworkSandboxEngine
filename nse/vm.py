@@ -158,8 +158,25 @@ def _refuse_shared(path: Path) -> None:
             writers = 0
         if writers or status.st_uid not in trusted:
             raise MachineError(
-                f"{where} can be changed by another user, so the check of {path} would not hold"
+                f"{where} can be changed by another user, so {path} cannot be relied on"
             )
+
+
+def _refuse_other_files(image: str | os.PathLike[str], info: dict[str, Any]) -> None:
+    """Refuse an image that names other files: QEMU would open them, and the guest read them.
+
+    A digest does not help, because it covers the image alone. In formats other
+    than these two the names are in places ``qemu-img info`` does not show.
+    """
+    if info["format"] not in ("raw", "qcow2"):
+        raise MachineError(
+            f"{image} has format {info['format']}, which can name other files: "
+            "only qcow2 and raw are accepted"
+        )
+    names = {**info, **info.get("format-specific", {}).get("data", {})}
+    for key in ("backing-filename", "full-backing-filename", "data-file"):
+        if names.get(key):
+            raise MachineError(f"{image} names another file ({key} {names[key]!r}): refused")
 
 
 def _private_group(status: os.stat_result) -> bool:
@@ -403,12 +420,12 @@ class Machine:
             verify_image(self.image, digest=self.digest, checksums=self.checksums)
         qemu_img = _tool("qemu-img")
         info = json.loads(_run([qemu_img, "info", "--output=json", str(self.image)]))
+        _refuse_other_files(self.image, info)
         size = info["virtual-size"] if self.disk_size is None else self.disk_size
         if size < info["virtual-size"]:  # the guest would lose the end of its disk
             raise ValueError(f"disk_size {size} is below the image's {info['virtual-size']} bytes")
         self.work.mkdir(parents=True, exist_ok=True)
-        if self.digest is not None or self.checksums is not None:
-            _refuse_shared(self.work)  # the overlay says which image QEMU opens
+        _refuse_shared(self.work)  # the overlay says which image QEMU opens, and logs are written
         self._control = Path(tempfile.mkdtemp(prefix="nse-vm-"))  # short: AF_UNIX paths
         disk = self.work / "disk.qcow2"
         disk.unlink(missing_ok=True)

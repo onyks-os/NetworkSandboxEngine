@@ -336,8 +336,10 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         if packets is not None and stream.attempts
         else None
     )
-    capture_doubts = _capture_doubts(stream, packets, capture, nat)
-    problems += capture_doubts + _unrecognisable(stream, packets, nat)
+    floors = _floors(stream, clock)
+    hidden = _unnamed_syns(stream, packets, index, floors, nat)
+    capture_doubts = _capture_doubts(stream, packets, capture, nat) + hidden
+    problems += capture_doubts + _unrecognisable(stream, packets)
     capture_conclusive = (
         capture is not None
         and capture.instrument_healthy
@@ -368,7 +370,6 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
 
     fates: list[Fate] = []
     contradictions: list[str] = []
-    floors = _floors(stream, clock)
     seen = _unlogged_packets(stream, packets, index, problems, floors)
     receipted = {
         seq
@@ -397,19 +398,7 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
                 received = True
             elif receipts.complete and not strays:
                 received = False
-        if received is True and on_wire is False:
-            contradictions.append(
-                f"seq {seq}: the receiver logged it but the capture did not see it: "
-                "the capture is blind to this path"
-            )
-        if on_wire is True and (
-            result.outcome == "could_not_run"
-            or (result.outcome == "refused" and result.stage == "send")
-        ):
-            contradictions.append(
-                f"seq {seq}: the capture saw it although the process reported "
-                f"{result.outcome}: the probe's report is wrong"
-            )
+        contradictions += _contradictions(seq, result, on_wire, received)
         fates.append(
             Fate(
                 seq=seq,
@@ -441,6 +430,30 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         contradictions=tuple(contradictions),
         cut=stream.cut,
     )
+
+
+def _contradictions(seq: int, result: StimulusResult, on_wire: Fact, received: Fact) -> list[str]:
+    """What the instruments say of one attempt that cannot all be true."""
+    found = []
+    if received is True and on_wire is False:
+        found.append(
+            f"seq {seq}: the receiver logged it but the capture did not see it: "
+            "the capture is blind to this path"
+        )
+    elif probe_packets.got_through(result) and on_wire is False:
+        found.append(
+            f"seq {seq}: it was answered but the capture did not see it: "
+            "the capture is blind to this path"
+        )
+    if on_wire is True and (
+        result.outcome == "could_not_run"
+        or (result.outcome == "refused" and result.stage == "send")
+    ):
+        found.append(
+            f"seq {seq}: the capture saw it although the process reported "
+            f"{result.outcome}: the probe's report is wrong"
+        )
+    return found
 
 
 def _capture_doubts(
@@ -475,7 +488,7 @@ def _recognisable(result: StimulusResult) -> bool:
     return result.outcome == "could_not_run"  # it sent none
 
 
-def _unrecognisable(stream: StreamLog, packets: Iterable[Any] | None, nat: bool) -> list[str]:
+def _unrecognisable(stream: StreamLog, packets: Iterable[Any] | None) -> list[str]:
     """Problems when attempts of a TCP stream could not be told in the capture."""
     if packets is None or not stream.attempts or stream.attempts[0].result.transport != "tcp":
         return []
@@ -493,14 +506,37 @@ def _unrecognisable(stream: StreamLog, packets: Iterable[Any] | None, nat: bool)
             f"{unknown} attempt(s) report no source port, and a bare SYN carries no probe ID: "
             "the capture cannot say whether they left"
         )
-    if stream.cut is not None:
-        syns = probe_packets.unclaimed_syns(results, packets, nat=nat)
-        if syns:
-            problems.append(
-                f"{len(syns)} SYN(s) in the capture match no logged attempt: the stream may have "
-                "gone on after its last logged one"
-            )
     return problems
+
+
+def _unnamed_syns(
+    stream: StreamLog,
+    packets: Iterable[Any] | None,
+    index: probe_packets.RequestIndex | None,
+    floors: dict[int, float],
+    nat: bool,
+) -> list[str]:
+    """Doubts about SYNs from a source port the log does not name: whose are they?
+
+    A bare SYN is known only by the port the log gives, and a NAT or a false log
+    makes that wrong. When every attempt was found they are somebody else's,
+    unless the log was cut and the stream went on.
+    """
+    if packets is None or index is None or stream.attempts[0].result.transport != "tcp":
+        return []
+    results = [attempt.result for attempt in stream.attempts]
+    missing = any(r.outcome != "could_not_run" and not index.requests(r) for r in results)
+    if stream.cut is None and not missing:
+        return []
+    syns = _after(
+        probe_packets.unclaimed_syns(results, packets, nat=nat), min(floors.values(), default=None)
+    )
+    if not syns:
+        return []
+    return [
+        f"{len(syns)} SYN(s) in the capture match no logged attempt: a source NAT may hide whose "
+        "they are, the log may be wrong, or the stream may have gone on after its last logged one"
+    ]
 
 
 @functools.cache
