@@ -526,3 +526,89 @@ def test_a_later_fragment_or_a_cut_frame_may_hide_the_probe() -> None:
     assert probe_packets.may_hide(result, [IP(other), IP(whole)]) == 0
     assert probe_packets.may_hide(_result(transport="tcp"), [cut]) == 0  # another protocol
     assert probe_packets.may_be_request(result, IP(bytes(later)))
+
+
+def test_every_frame_that_may_hide_the_probe_is_counted() -> None:
+    from nse import stimuli
+
+    marker = probe_packets.marker(PROBE)
+    result = _result(payload=marker)
+    base = IP(src="10.0.1.2", dst="192.0.2.1", id=7)
+    sibling = PROBE[:16] + "0000beef"
+
+    def later(data: bytes) -> Any:
+        header = IP(src="10.0.1.2", dst="192.0.2.1", id=7, frag=2, proto=17)
+        return IP(bytes(header / Raw(data)))
+
+    def cut(data: bytes, keep: int) -> Any:
+        return IP(bytes(base / UDP(sport=40000, dport=53) / Raw(data))[: 28 + keep])
+
+    packets = [
+        b"\x00" * 9,
+        IP(bytes(base / ICMP())),  # another transport does not end the count
+        b"\x00" * 9,
+        later(b"tail"),
+        later(probe_packets.marker("f" * 24)),  # another's
+        later(marker),
+        cut(marker, len(marker) - 1),  # past a STUN ID's place, before the marker's end
+        cut(marker, 3),
+        later(b"more"),
+    ]
+    assert probe_packets.may_hide(result, packets) == 7
+    streams = [later(probe_packets.marker(sibling))]
+    assert probe_packets.may_hide(result, streams) == 0
+    assert probe_packets.may_hide(result, streams, prefix=PROBE[:16]) == 1
+    stun = bytes.fromhex(stimuli.stun_binding("192.0.2.1", 53).plan(PROBE)["payload"])
+    assert probe_packets.may_hide(_result(payload=stun), [cut(stun, 19)]) == 1
+    assert probe_packets.may_hide(_result(payload=b""), [cut(b"data", 2)]) == 0
+
+
+def test_nat_only_the_probes_own_address_makes_a_bare_syn_its() -> None:
+    result = _nat_result("tcp", ("10.0.1.2", 41000), payload=b"")
+
+    def syn(source: str) -> Any:
+        return IP(src=source, dst="192.0.2.9") / TCP(sport=41000, dport=5353, flags="S")
+
+    mine, others = syn("10.0.1.2"), syn("10.0.1.77")
+    assert probe_packets.request_packets(result, [others, mine], nat=True) == [mine]
+
+
+def test_nat_what_comes_back_to_the_probe_is_no_request() -> None:
+    """An echo from the rewritten destination, its request not captured."""
+    marker = probe_packets.marker("abcdefabcdefabcdefabcdef")
+    result = _nat_result("udp", ("10.0.1.2", 40000))
+    echo = IP(src="192.0.2.9", dst="10.0.1.2") / UDP(sport=5353, dport=40000) / Raw(marker)
+    assert probe_packets.request_packets(result, [echo], nat=True) == []
+    assert probe_packets.reply_packets(result, [echo], nat=True) == [echo]
+    elsewhere = IP(src="192.0.2.9", dst="10.0.1.77") / UDP(sport=5353, dport=40000) / Raw(b"x")
+    assert probe_packets.reply_packets(result, [elsewhere], nat=True) == []
+
+
+def test_a_shapes_echo_is_a_reply_wherever_a_nat_sent_it() -> None:
+    from nse.models.stimulus import ShapeSpec
+
+    result = _nat_result(
+        "udp", ("10.0.1.2", 40000), shape=ShapeSpec(name="fragments", fragments=("first",))
+    )
+    marker = Raw(result.payload)
+
+    def frame(source: str, to: str) -> Any:
+        return IP(src=source, dst=to) / UDP(sport=1, dport=2) / marker
+
+    straight = frame("192.0.2.9", "10.0.1.2")  # to the probe's own address
+    sent, back = frame("203.0.113.5", "198.51.100.7"), frame("198.51.100.7", "203.0.113.5")
+    assert probe_packets.request_packets(result, [straight]) == []
+    assert probe_packets.request_packets(result, [sent, back]) == [sent]
+    assert probe_packets.reply_packets(result, [straight, sent, back]) == [straight, back]
+
+
+def test_unclaimed_syns_go_to_the_destination_or_with_nat_anywhere() -> None:
+    result = _nat_result("tcp", ("10.0.1.2", 41000), payload=b"")
+
+    def syn(to: str, port: int, flags: str = "S") -> Any:
+        return IP(src="10.0.1.2", dst=to) / TCP(sport=port, dport=53, flags=flags)
+
+    there, elsewhere = syn("10.0.1.1", 50000), syn("192.0.2.9", 50001)
+    packets = [there, elsewhere, syn("10.0.1.1", 41000), syn("10.0.1.1", 50002, "SA")]
+    assert probe_packets.unclaimed_syns([result], packets) == [there]
+    assert probe_packets.unclaimed_syns([result], packets, nat=True) == [there, elsewhere]

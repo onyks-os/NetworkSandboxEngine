@@ -214,6 +214,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 - ClusterFuzzLite fuzzes the parsers of untrusted bytes with Atheris, guided by
   coverage: 2 minutes on a pull request that touches the package, 15 minutes
   weekly. The Hypothesis fuzzing stays.
+- The weekly mutation gate also covers `exposure()`, `ordering()` and the
+  stream log, each in a job of its own next to the others.
 
 ### Changed
 

@@ -18,6 +18,14 @@ nse.classifier.x_check_shape :: classes = tuple(classify(p, link_type=link_type)
 nse.classifier.x_check_shape :: classes = tuple(classify(p, link_type=link_type) for p in found) => classes = tuple(classify(p, link_type=None) for p in found)
 nse.classifier.x_check_shape :: if found and not any(c.unparsed for c in classes): => if found or not any(c.unparsed for c in classes):
 nse.classifier.x_check_shape :: problems.append("none of its packets is in the capture") => problems.append("XXnone of its packets is in the captureXX")
+nse.classifier.x_shape_absent :: "addresses, and no packet of the shape is: they may be the shape itself behind a NAT" => "XXaddresses, and no packet of the shape is: they may be the shape itself behind a NATXX"
+nse.classifier.x_shape_absent :: "from_pcap(keep=) refused frames, and nothing says none was of the shape: " => "XXfrom_pcap(keep=) refused frames, and nothing says none was of the shape: XX"
+nse.classifier.x_shape_absent :: "packets with the shape's marker are in the capture, known as replies only by their " => "PACKETS WITH THE SHAPE'S MARKER ARE IN THE CAPTURE, KNOWN AS REPLIES ONLY BY THEIR "
+nse.classifier.x_shape_absent :: "packets with the shape's marker are in the capture, known as replies only by their " => "XXpackets with the shape's marker are in the capture, known as replies only by their XX"
+nse.classifier.x_shape_absent :: "read the file without a keep" => "READ THE FILE WITHOUT A KEEP"
+nse.classifier.x_shape_absent :: "read the file without a keep" => "XXread the file without a keepXX"
+nse.classifier.x_shape_absent :: "say how many bytes it needs with required_bytes" => "SAY HOW MANY BYTES IT NEEDS WITH REQUIRED_BYTES"
+nse.classifier.x_shape_absent :: "say how many bytes it needs with required_bytes" => "XXsay how many bytes it needs with required_bytesXX"
 nse.classifier.x_shape_absent :: "the capture is not healthy: " + "; ".join(capture.errors or ["see its report"]) => "the capture is not healthy: " + "; ".join(capture.errors or ["XXsee its reportXX"])
 nse.classifier.x_shape_absent :: "the capture is not healthy: " + "; ".join(capture.errors or ["see its report"]) => "the capture is not healthy: " + "XX; XX".join(capture.errors or ["see its report"])
 nse.classifier.x_shape_absent :: absent=None if problems else True, found=(), problems=tuple(problems), control=control => absent=None if problems else True, found=(), problems=tuple(problems), control=None
@@ -38,21 +46,29 @@ nse.classifier.xǁShapeCheckǁdescribe :: seen = "; ".join(c.describe() for c in
 nse.classifier.xǁShapeCheckǁdescribe :: shape = self.result.shape.describe() if self.result.shape else self.result.kind => shape = None
 nse.classifier.xǁShapeCheckǁdescribe :: shape = self.result.shape.describe() if self.result.shape else self.result.kind => shape = self.result.shape.describe() if (self.result.shape) and False else self.result.kind
 nse.classifier.xǁShapeCheckǁdescribe :: shape = self.result.shape.describe() if self.result.shape else self.result.kind => shape = self.result.shape.describe() if (self.result.shape) or True else self.result.kind
-nse.core.probe_packets.x__carried_probe :: return None if shape.carried is None else extract_probe_id(shape.carried) => return None if (shape.carried is None) and False else extract_probe_id(shape.carried)
+nse.core.probe_packets.x__carried_ids :: return () if shape.carried is None else probe_ids(shape.carried) => return () if (shape.carried is None) and False else probe_ids(shape.carried)
+nse.core.probe_packets.x__from_endpoint :: return endpoint.address in ("", "0.0.0.0", "::") or address == endpoint.address => return endpoint.address in ("", "0.0.0.0", "XX::XX") or address == endpoint.address
+nse.core.probe_packets.x__from_endpoint :: return endpoint.address in ("", "0.0.0.0", "::") or address == endpoint.address => return endpoint.address in ("", "XX0.0.0.0XX", "::") or address == endpoint.address
+nse.core.probe_packets.x__from_endpoint :: return endpoint.address in ("", "0.0.0.0", "::") or address == endpoint.address => return endpoint.address in ("XXXX", "0.0.0.0", "::") or address == endpoint.address
+nse.core.probe_packets.x__reach :: return 20 if probe_ids(payload) else 0 # STUN: the transaction ID => return 20 if probe_ids(payload) else 1 # STUN: the transaction ID
+nse.core.probe_packets.x__reach :: return 20 if probe_ids(payload) else 0 # STUN: the transaction ID => return 21 if probe_ids(payload) else 0 # STUN: the transaction ID
 nse.core.probe_packets.x__read_name :: for _ in range(128): # bounded: a pointer loop is a malformed message => for _ in range(129): # bounded: a pointer loop is a malformed message
 nse.core.probe_packets.x__read_name :: labels.append(message[offset + 1 : offset + 1 + length].decode("ascii", "replace")) => labels.append(message[offset + 1 : offset + 1 + length].decode("ASCII", "replace"))
 nse.core.probe_packets.x__read_name :: raise ValueError("DNS name compression loop") => raise ValueError("DNS NAME COMPRESSION LOOP")
 nse.core.probe_packets.x__read_name :: raise ValueError("DNS name compression loop") => raise ValueError("XXDNS name compression loopXX")
 nse.core.probe_packets.x__read_name :: raise ValueError("DNS name compression loop") => raise ValueError("dns name compression loop")
 nse.core.probe_packets.x__read_name :: raise ValueError("DNS name compression loop") => raise ValueError(None)
+nse.core.probe_packets.x__shape_directions :: ends[0] is not None => ends[1] is not None
 nse.core.probe_packets.x_checksum :: if len(data) % 2: => if len(data) / 2:
 nse.core.probe_packets.x_checksum :: total = sum(int.from_bytes(data[i : i + 2], "big") for i in range(0, len(data), 2)) => total = sum(int.from_bytes(data[i : i + 2], ) for i in range(0, len(data), 2))
 nse.core.probe_packets.x_extract_probe_id :: and int.from_bytes(data[0:2], "big") in (0x0001, 0x0101) => and int.from_bytes(data[0:2], ) in (0x0001, 0x0101)
 nse.core.probe_packets.x_extract_probe_id :: and int.from_bytes(data[4:8], "big") == STUN_COOKIE => and int.from_bytes(data[4:8], ) == STUN_COOKIE
-nse.core.probe_packets.x_extract_probe_id :: return found.group(1).decode("ascii") => return found.group(1).decode("ASCII")
 nse.core.probe_packets.x_icmp_echo :: header = bytes([kind, 0]) + b"\x00\x00" + identifier.to_bytes(2, "big") + b"\x00\x01" => header = bytes([kind, 0]) + b"\x00\x00" + identifier.to_bytes(2, ) + b"\x00\x01"
 nse.core.probe_packets.x_icmp_echo :: return header[:2] + total.to_bytes(2, "big") + header[4:] + data => return header[:2] + total.to_bytes(2, ) + header[4:] + data
 nse.core.probe_packets.x_marker :: return MARKER + probe_id.encode("ascii") => return MARKER + probe_id.encode("ASCII")
+nse.core.probe_packets.x_may_be_request :: def may_be_request(result: StimulusResult, packet: Any, *, nat: bool = False) -> bool: => def may_be_request(result: StimulusResult, packet: Any, *, nat: bool = True) -> bool:
+nse.core.probe_packets.x_may_hide :: elif shape.cut and len(shape.carried) < reach: => elif shape.cut and len(shape.carried) <= reach:
+nse.core.probe_packets.x_may_hide :: ids = probe_ids(bytes(packet)) if reach else () => ids = probe_ids(bytes(packet)) if (reach) or True else ()
 nse.core.probe_packets.x_parse_dns :: ancount = int.from_bytes(message[6:8], "big") => ancount = int.from_bytes(message[6:8], )
 nse.core.probe_packets.x_parse_dns :: ancount = int.from_bytes(message[6:8], "big") => ancount = int.from_bytes(message[7:8], "big")
 nse.core.probe_packets.x_parse_dns :: length = int.from_bytes(message[offset + 8 : offset + 10], "big") => length = int.from_bytes(message[offset + 8 : offset + 10], )
@@ -83,22 +99,33 @@ nse.core.probe_packets.x_parse_stun_mapped_address :: value = message[offset + 4
 nse.core.probe_packets.x_parse_stun_mapped_address :: while offset + 4 <= min(end, len(message)): => while offset + 4 < min(end, len(message)):
 nse.core.probe_packets.x_parse_stun_mapped_address :: while offset + 4 <= min(end, len(message)): => while offset + 5 <= min(end, len(message)):
 nse.core.probe_packets.x_probe_ids_anywhere :: ids = {m.group(1).decode("ascii") for m in _MARKER_RE.finditer(data)} => ids = {m.group(1).decode("ASCII") for m in _MARKER_RE.finditer(data)}
-nse.core.probe_packets.x_probe_ids_anywhere :: ids |= {m.group(1).decode("ascii") for m in _DNS_LABEL_RE.finditer(data)} => ids |= {m.group(1).decode("ASCII") for m in _DNS_LABEL_RE.finditer(data)}
+nse.core.probe_packets.x_probe_ids_anywhere :: ids |= {m.group(1).decode("ascii").lower() for m in _DNS_LABEL_RE.finditer(data)} => ids |= {m.group(1).decode("ASCII").lower() for m in _DNS_LABEL_RE.finditer(data)}
 nse.core.probe_packets.x_quic_initial :: header_fixed = b"\xc3" + (1).to_bytes(4, "big") + b"\x08" + dcid + b"\x00" + b"\x00" => header_fixed = b"\xc3" + (1).to_bytes(4, ) + b"\x08" + dcid + b"\x00" + b"\x00"
 nse.core.probe_packets.x_quic_initial :: return header_fixed + (0x4000 | length).to_bytes(2, "big") + b"\x00\x00\x00\x00" + payload => return header_fixed + (0x4000 | length).to_bytes(2, ) + b"\x00\x00\x00\x00" + payload
 nse.core.probe_packets.x_request_packets :: continue => break
 nse.core.probe_packets.x_shape_packets :: data = packet if isinstance(packet, bytes) else bytes(packet) => data = packet if (isinstance(packet, bytes)) and False else bytes(packet)
 nse.core.probe_packets.x_stun_binding_request :: return b"\x00\x01\x00\x00" + STUN_COOKIE.to_bytes(4, "big") + bytes.fromhex(probe_id) => return b"\x00\x01\x00\x00" + STUN_COOKIE.to_bytes(4, ) + bytes.fromhex(probe_id)
+nse.core.probe_packets.x_unclaimed_syns :: and "A" not in (shape.tcp_flags or "") => and "A" not in (shape.tcp_flags or "XXXX")
+nse.core.probe_packets.x_unclaimed_syns :: and "S" in (shape.tcp_flags or "") => and "S" in (shape.tcp_flags or "XXXX")
 nse.core.probe_packets.xǁRequestIndexǁ__init__ :: if template.transport != "icmp" and shape.source_port is not None: => if template.transport != "ICMP" and shape.source_port is not None:
 nse.core.probe_packets.xǁRequestIndexǁ__init__ :: if template.transport != "icmp" and shape.source_port is not None: => if template.transport != "XXicmpXX" and shape.source_port is not None:
 nse.core.probe_packets.xǁRequestIndexǁ__init__ :: if template.transport != "icmp" and shape.source_port is not None: => if template.transport != "icmp" or shape.source_port is not None:
+nse.core.rule_engine.x__checked :: [{"message": "include is not allowed: give the rules themselves, not a file"}] => [{"MESSAGE": "include is not allowed: give the rules themselves, not a file"}]
+nse.core.rule_engine.x__checked :: [{"message": "include is not allowed: give the rules themselves, not a file"}] => [{"XXmessageXX": "include is not allowed: give the rules themselves, not a file"}]
+nse.core.rule_engine.x__checked :: [{"message": "include is not allowed: give the rules themselves, not a file"}] => [{"message": "XXinclude is not allowed: give the rules themselves, not a fileXX"}]
+nse.core.rule_engine.x__checked :: raise RuleValidationError([{"message": "quoted text may not hold a line break"}]) => raise RuleValidationError([{"MESSAGE": "quoted text may not hold a line break"}])
+nse.core.rule_engine.x__checked :: raise RuleValidationError([{"message": "quoted text may not hold a line break"}]) => raise RuleValidationError([{"XXmessageXX": "quoted text may not hold a line break"}])
+nse.core.rule_engine.x__checked :: raise RuleValidationError([{"message": "quoted text may not hold a line break"}]) => raise RuleValidationError([{"message": "XXquoted text may not hold a line breakXX"}])
+nse.core.rule_engine.x__checked :: statements = _OPAQUE_RE.sub(lambda m: '""' if m[0][0] == '"' else " ", rules) => statements = _OPAQUE_RE.sub(lambda m: '""' if (m[0][0] == '"') and False else " ", rules)
+nse.core.rule_engine.x__checked :: statements = _OPAQUE_RE.sub(lambda m: '""' if m[0][0] == '"' else " ", rules) => statements = _OPAQUE_RE.sub(lambda m: '""' if (m[0][0] == '"') or True else " ", rules)
+nse.core.rule_engine.x__checked :: statements = _OPAQUE_RE.sub(lambda m: '""' if m[0][0] == '"' else " ", rules) => statements = _OPAQUE_RE.sub(lambda m: '""' if m[0][0] != '"' else " ", rules)
+nse.core.rule_engine.x__checked :: statements = _OPAQUE_RE.sub(lambda m: '""' if m[0][0] == '"' else " ", rules) => statements = _OPAQUE_RE.sub(lambda m: '""' if m[0][0] == 'XX"XX' else " ", rules)
+nse.core.rule_engine.x__checked :: statements = _OPAQUE_RE.sub(lambda m: '""' if m[0][0] == '"' else " ", rules) => statements = _OPAQUE_RE.sub(lambda m: '""' if m[0][1] == '"' else " ", rules)
+nse.core.rule_engine.x__checked :: statements = _OPAQUE_RE.sub(lambda m: '""' if m[0][0] == '"' else " ", rules) => statements = _OPAQUE_RE.sub(lambda m: None, rules)
 nse.core.rule_engine.x__parse_nft_errors :: continue => break
 nse.core.rule_engine.x__refuse_include :: [{"message": "include is not allowed: give the rules themselves, not a file"}] => [{"MESSAGE": "include is not allowed: give the rules themselves, not a file"}]
 nse.core.rule_engine.x__refuse_include :: [{"message": "include is not allowed: give the rules themselves, not a file"}] => [{"XXmessageXX": "include is not allowed: give the rules themselves, not a file"}]
 nse.core.rule_engine.x__refuse_include :: [{"message": "include is not allowed: give the rules themselves, not a file"}] => [{"message": "XXinclude is not allowed: give the rules themselves, not a fileXX"}]
-nse.core.rule_engine.x__refuse_include :: uncommented = "\n".join(line.split("#", 1)[0] for line in rules.splitlines()) => uncommented = "\n".join(line.rsplit("#", 1)[0] for line in rules.splitlines())
-nse.core.rule_engine.x__refuse_include :: uncommented = "\n".join(line.split("#", 1)[0] for line in rules.splitlines()) => uncommented = "\n".join(line.split("#", )[0] for line in rules.splitlines())
-nse.core.rule_engine.x__refuse_include :: uncommented = "\n".join(line.split("#", 1)[0] for line in rules.splitlines()) => uncommented = "\n".join(line.split("#", 2)[0] for line in rules.splitlines())
 nse.core.rule_engine.xǁRuleEngineǁflush :: capture_output=True, => 
 nse.core.rule_engine.xǁRuleEngineǁflush :: capture_output=True, => capture_output=False,
 nse.core.rule_engine.xǁRuleEngineǁflush :: capture_output=True, => capture_output=None,
@@ -135,12 +162,10 @@ nse.core.rule_engine.xǁRuleEngineǁload :: text=True, => text=None,
 nse.core.rule_engine.xǁRuleEngineǁload :: timeout=30.0, ; ) => )
 nse.core.rule_engine.xǁRuleEngineǁload :: timeout=30.0, => timeout=31.0,
 nse.core.rule_engine.xǁRuleEngineǁload :: timeout=30.0, => timeout=None,
-nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("nft"), "--check", "-f", path], => 
-nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("nft"), "--check", "-f", path], => None,
-nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("nft"), "--check", "-f", path], => [resolve("nft"), "--CHECK", "-f", path],
-nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("nft"), "--check", "-f", path], => [resolve("nft"), "--check", "-F", path],
-nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("nft"), "--check", "-f", path], => [resolve("nft"), "--check", "XX-fXX", path],
-nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("nft"), "--check", "-f", path], => [resolve("nft"), "XX--checkXX", "-f", path],
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("unshare"), "--net", "--", resolve("nft"), "--check", "-f", path], => [resolve("unshare"), "--net", "--", resolve("nft"), "--CHECK", "-f", path],
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("unshare"), "--net", "--", resolve("nft"), "--check", "-f", path], => [resolve("unshare"), "--net", "--", resolve("nft"), "--check", "-F", path],
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("unshare"), "--net", "--", resolve("nft"), "--check", "-f", path], => [resolve("unshare"), "--net", "--", resolve("nft"), "--check", "XX-fXX", path],
+nse.core.rule_engine.xǁRuleEngineǁvalidate :: [resolve("unshare"), "--net", "--", resolve("nft"), "--check", "-f", path], => [resolve("unshare"), "--net", "--", resolve("nft"), "XX--checkXX", "-f", path],
 nse.core.rule_engine.xǁRuleEngineǁvalidate :: capture_output=True, => 
 nse.core.rule_engine.xǁRuleEngineǁvalidate :: capture_output=True, => capture_output=False,
 nse.core.rule_engine.xǁRuleEngineǁvalidate :: capture_output=True, => capture_output=None,
@@ -182,11 +207,6 @@ nse.core.sniffer.x__linktype :: errno.EOPNOTSUPP, f"PCAP output is not supported
 nse.core.sniffer.x__open_socket :: free = getattr(common, "free_filter", None) => free = getattr(common, "free_filter", )
 nse.core.sniffer.x__open_socket :: program = common.compile_filter(bpf, iface) => program = common.compile_filter(bpf, None)
 nse.core.sniffer.x__open_socket :: raise OSError(errno.ENODEV, f"interface {iface!r} does not exist") from exc => raise OSError(errno.ENODEV, None) from exc
-nse.core.sniffer.x__raw_bytes :: original = getattr(packet, "original", None) => original = None
-nse.core.sniffer.x__raw_bytes :: original = getattr(packet, "original", None) => original = getattr(None, "original", None)
-nse.core.sniffer.x__raw_bytes :: original = getattr(packet, "original", None) => original = getattr(packet, "ORIGINAL", None)
-nse.core.sniffer.x__raw_bytes :: original = getattr(packet, "original", None) => original = getattr(packet, "XXoriginalXX", None)
-nse.core.sniffer.x__raw_bytes :: original = getattr(packet, "original", None) => original = getattr(packet, "original", )
 nse.core.sniffer.x__read_stats :: packets, drops = struct.unpack("II", raw[:8]) => packets, drops = struct.unpack("II", raw[:9])
 nse.core.sniffer.x__read_stats :: packets, drops = struct.unpack("II", raw[:8]) => packets, drops = struct.unpack("ii", raw[:8])
 nse.core.sniffer.xǁPCAPAsserterǁ__init__ :: if required_bytes is not None and required_bytes < 1: => if required_bytes is not None and required_bytes < 2:
@@ -213,7 +233,6 @@ nse.core.sniffer.xǁPCAPAsserterǁ_finalize :: self.state = "finished" => self.s
 nse.core.sniffer.xǁPCAPAsserterǁ_finalize :: self.state = "finished" => self.state = "XXfinishedXX"
 nse.core.sniffer.xǁPCAPAsserterǁ_finalize :: self.state = "finished" => self.state = None
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: backend_version=str(scapy_version), => backend_version=str(None),
-nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: beacons_unexpected=unexpected + thread.beacons_over, => beacons_unexpected=unexpected - thread.beacons_over,
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: else "counters not read before the capture ended" => else "COUNTERS NOT READ BEFORE THE CAPTURE ENDED"
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: else "counters not read before the capture ended" => else "XXcounters not read before the capture endedXX"
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: errors.append("capture loop ended before stop was requested") => errors.append("CAPTURE LOOP ENDED BEFORE STOP WAS REQUESTED")
@@ -226,14 +245,17 @@ nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: f"{thread.beacons_over} beacon fr
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if alive and self._start_outcome is not None: => if alive and self._start_outcome is None:
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if alive and self._start_outcome is not None: => if alive or self._start_outcome is not None:
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if not errors: # pragma: no cover - the loop only exits early by raising => if errors: # pragma: no cover - the loop only exits early by raising
-nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if thread.hardware_type is None => if (thread.hardware_type is None) and False
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if thread.start_error is not None: => if thread.start_error is None:
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: if thread.started_at is None => if (thread.started_at is None) or True
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: stats_unavailable_reason=None if kernel else reason, => stats_unavailable_reason=None if (kernel) and False else reason,
 nse.core.sniffer.xǁPCAPAsserterǁ_shutdown :: stopped_at=None if alive else thread.stopped_at, => stopped_at=None if (alive) and False else thread.stopped_at,
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "beacon you send by other means; stop_report() returns the report", => "BEACON YOU SEND BY OTHER MEANS; STOP_REPORT() RETURNS THE REPORT",
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "beacon you send by other means; stop_report() returns the report", => "XXbeacon you send by other means; stop_report() returns the reportXX",
 nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "capture on %s: returning %d of %d packet(s) observed (%s mode, limits %s); " => "XXcapture on %s: returning %d of %d packet(s) observed (%s mode, limits %s); XX"
 nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "no drop counters; stop_report() returns the report", => "NO DROP COUNTERS; STOP_REPORT() RETURNS THE REPORT",
 nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "no drop counters; stop_report() returns the report", => "XXno drop counters; stop_report() returns the reportXX",
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "this process sent, which stop() would leave out of the packets: expect() every " => "THIS PROCESS SENT, WHICH STOP() WOULD LEAVE OUT OF THE PACKETS: EXPECT() EVERY "
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "this process sent, which stop() would leave out of the packets: expect() every " => "XXthis process sent, which stop() would leave out of the packets: expect() every XX"
 nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "use stop_report() for the counters", => "USE STOP_REPORT() FOR THE COUNTERS",
 nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: "use stop_report() for the counters", => "XXuse stop_report() for the countersXX",
 nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: + ", ".join(_gaps(report)) => + "XX, XX".join(_gaps(report))
@@ -247,6 +269,8 @@ nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: beacons += len(report.beacons_seen
 nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: if report.packets_stored < report.packets_observed - beacons: => if report.packets_stored < report.packets_observed + beacons:
 nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: if report.packets_stored < report.packets_observed - beacons: => if report.packets_stored <= report.packets_observed - beacons:
 nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: report = await self.stop_report(timeout) => report = await self.stop_report(None)
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: report, ; ) => )
+nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: report, => None,
 nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: report.limits_reached, => None,
 nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: report.output_mode, => None,
 nse.core.sniffer.xǁPCAPAsserterǁ_vouched :: self.iface, => None,
@@ -280,8 +304,6 @@ nse.core.sniffer.xǁPCAPAsserterǁstop :: beacons += len(report.beacons_seen) =>
 nse.core.sniffer.xǁPCAPAsserterǁstop :: beacons += len(report.beacons_seen) => beacons = len(report.beacons_seen)
 nse.core.sniffer.xǁPCAPAsserterǁstop :: if report.packets_stored < report.packets_observed - beacons: => if report.packets_stored < report.packets_observed + beacons:
 nse.core.sniffer.xǁPCAPAsserterǁstop :: if report.packets_stored < report.packets_observed - beacons: => if report.packets_stored <= report.packets_observed - beacons:
-nse.core.sniffer.xǁPCAPAsserterǁstop :: if report.packets_stored < report.packets_observed - len(report.beacons_seen): => if report.packets_stored < report.packets_observed + len(report.beacons_seen):
-nse.core.sniffer.xǁPCAPAsserterǁstop :: if report.packets_stored < report.packets_observed - len(report.beacons_seen): => if report.packets_stored <= report.packets_observed - len(report.beacons_seen):
 nse.core.sniffer.xǁPCAPAsserterǁstop :: report = await self.stop_report(timeout) => report = await self.stop_report(None)
 nse.core.sniffer.xǁPCAPAsserterǁstop :: report.limits_reached, => None,
 nse.core.sniffer.xǁPCAPAsserterǁstop :: report.output_mode, => None,
@@ -356,13 +378,13 @@ nse.core.sniffer.xǁ_PcapFileǁ__init__ :: header = struct.pack("<IHHiIII", _PCA
 nse.core.sniffer.xǁ_PcapFileǁ__init__ :: header = struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 4, 0, 0, _PCAP_SNAPLEN, linktype) => header = struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 4, 1, 0, _PCAP_SNAPLEN, linktype)
 nse.core.sniffer.xǁ_PcapFileǁ__init__ :: header = struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 4, 0, 0, _PCAP_SNAPLEN, linktype) => header = struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 5, 0, 0, _PCAP_SNAPLEN, linktype)
 nse.core.sniffer.xǁ_PcapFileǁ__init__ :: header = struct.pack("<IHHiIII", _PCAP_MAGIC, 2, 4, 0, 0, _PCAP_SNAPLEN, linktype) => header = struct.pack("<IHHiIII", _PCAP_MAGIC, 3, 4, 0, 0, _PCAP_SNAPLEN, linktype)
+nse.core.sniffer.xǁ_PcapFileǁ__init__ :: path, "xb", buffering=_WRITE_BUFFER, opener=lambda p, f: os.open(p, f, 0o600) => path, "xb", opener=lambda p, f: os.open(p, f, 0o600)
 nse.core.sniffer.xǁ_PcapFileǁ__init__ :: raise _OutputError(exc.errno, f"cannot create PCAP file {path!r}: {exc}") from exc => raise _OutputError(None, f"cannot create PCAP file {path!r}: {exc}") from exc
 nse.core.sniffer.xǁ_PcapFileǁ__init__ :: raise _OutputError(exc.errno, f"cannot create PCAP file {path!r}: {exc}") from exc => raise _OutputError(exc.errno, ) from exc
 nse.core.sniffer.xǁ_PcapFileǁ__init__ :: raise _OutputError(exc.errno, f"cannot create PCAP file {path!r}: {exc}") from exc => raise _OutputError(exc.errno, None) from exc
 nse.core.sniffer.xǁ_PcapFileǁ__init__ :: raise _OutputError(exc.errno, f"cannot create PCAP file {path!r}: {exc}") from exc => raise _OutputError(f"cannot create PCAP file {path!r}: {exc}") from exc
 nse.core.sniffer.xǁ_PcapFileǁ__init__ :: raise _OutputError(exc.errno, f"cannot write PCAP header to {path!r}: {exc}") from exc => raise _OutputError(None, f"cannot write PCAP header to {path!r}: {exc}") from exc
 nse.core.sniffer.xǁ_PcapFileǁ__init__ :: raise _OutputError(exc.errno, f"cannot write PCAP header to {path!r}: {exc}") from exc => raise _OutputError(f"cannot write PCAP header to {path!r}: {exc}") from exc
-nse.core.sniffer.xǁ_PcapFileǁ__init__ :: self._file = open(path, "xb", buffering=_WRITE_BUFFER) # noqa: SIM115 - closed in close() => self._file = open(path, "xb", ) # noqa: SIM115 - closed in close()
 nse.core.sniffer.xǁ_PcapFileǁ__init__ :: self.dirty = False => self.dirty = None
 nse.core.sniffer.xǁ_PcapFileǁ__init__ :: self.dirty = False => self.dirty = True
 nse.core.sniffer.xǁ_PcapFileǁ__init__ :: self.path = path => self.path = None
@@ -370,26 +392,124 @@ nse.core.sniffer.xǁ_PcapFileǁ__init__ :: with contextlib.suppress(OSError): =>
 nse.core.sniffer.xǁ_PcapFileǁflush :: self.dirty = False => self.dirty = None
 nse.core.sniffer.xǁ_PcapFileǁflush :: self.dirty = False => self.dirty = True
 nse.core.sniffer.xǁ_PcapFileǁwrite :: self._file.write(struct.pack("<IIII", seconds, micros, length, length)) => self._file.write(struct.pack("<iiii", seconds, micros, length, length))
+nse.exposure.x__captured :: return float(getattr(frame, "time", 0.0)) => return float(getattr(frame, "time", ))
+nse.exposure.x__captured :: return float(getattr(frame, "time", 0.0)) => return float(getattr(frame, "time", 1.0))
+nse.exposure.x__captured :: return float(getattr(frame, "time", 0.0)) => return float(getattr(frame, "time", None))
+nse.exposure.x__datagrams :: if not runs or abs(_captured(frame) - _captured(runs[-1][-1][0])) > _REASSEMBLY: => if not runs or abs(_captured(frame) - _captured(runs[-1][-1][0])) >= _REASSEMBLY:
+nse.exposure.x__datagrams :: if shape.unparsed or shape.fragment is None: => if shape.unparsed and shape.fragment is None:
+nse.exposure.x__dns_query :: if len(message) < 2 or int.from_bytes(message[:2], "big") != len(message) - 2: => if len(message) < 2 or int.from_bytes(message[:2], ) != len(message) - 2:
+nse.exposure.x__dns_query :: if len(message) < 2 or int.from_bytes(message[:2], "big") != len(message) - 2: => if len(message) < 3 or int.from_bytes(message[:2], "big") != len(message) - 2:
+nse.exposure.x__dns_query :: if len(message) < 2 or int.from_bytes(message[:2], "big") != len(message) - 2: => if len(message) <= 2 or int.from_bytes(message[:2], "big") != len(message) - 2:
+nse.exposure.x__edge :: if any(abs(float(f.time) - bound.time) < bound.uncertainty for bound in bounds) => if any(abs(float(f.time) - bound.time) <= bound.uncertainty for bound in bounds)
+nse.exposure.x__endpoints :: if not 0 <= port <= 65535: => if not 0 < port <= 65535:
+nse.exposure.x__endpoints :: if not 0 <= port <= 65535: => if not 0 <= port < 65535:
+nse.exposure.x__endpoints :: if not 0 <= port <= 65535: => if not 0 <= port <= 65536:
+nse.exposure.x__endpoints :: if not 0 <= port <= 65535: => if not 1 <= port <= 65535:
+nse.exposure.x__endpoints :: raise ValueError(f"allowance {reason!r}: endpoints are (address, port) pairs, at least one") => raise ValueError(None)
+nse.exposure.x__endpoints :: raise ValueError(f"allowance {reason!r}: port {port} is out of range") => raise ValueError(None)
+nse.exposure.x__follow_first :: match = None => match = ""
+nse.exposure.x__match :: could = False => could = None
+nse.exposure.x__match :: for allowance, inside, edge in zip(allowances, placed, edges, strict=True): => for allowance, inside, edge in zip(allowances, placed, edges, ):
+nse.exposure.x__match :: for allowance, inside, edge in zip(allowances, placed, edges, strict=True): => for allowance, inside, edge in zip(allowances, placed, edges, strict=False):
+nse.exposure.x__match :: for allowance, inside, edge in zip(allowances, placed, edges, strict=True): => for allowance, inside, edge in zip(allowances, placed, edges, strict=None):
+nse.exposure.x__match :: if not _meets(frame, shape, allowance): => if not _meets(None, shape, allowance):
+nse.exposure.x__meets :: if allowance.dns_name is None or (shape.cut and shape.kind in ("udp", "tcp")): => if allowance.dns_name is None or (shape.cut and shape.kind in ("udp", "TCP")):
+nse.exposure.x__meets :: if allowance.dns_name is None or (shape.cut and shape.kind in ("udp", "tcp")): => if allowance.dns_name is None or (shape.cut and shape.kind in ("udp", "XXtcpXX")):
+nse.exposure.x__meets :: return labels is not None and labels == allowance.dns_name.rstrip(".").lower().split(".") => return labels is not None and labels == allowance.dns_name.rstrip("XX.XX").lower().split(".")
+nse.exposure.x__parse_query :: if at + 11 > len(message) or message[at] != 0 or message[at + 1 : at + 3] != b"\x00\x29": => if at - 11 > len(message) or message[at] != 0 or message[at + 1 : at + 3] != b"\x00\x29":
+nse.exposure.x__parse_query :: if b"." in label: => if b"XX.XX" in label:
+nse.exposure.x__parse_query :: if int.from_bytes(question[:2], "big") not in _QUERY_TYPES or question[2:] != b"\x00\x01": => if int.from_bytes(question[:2], ) not in _QUERY_TYPES or question[2:] != b"\x00\x01":
+nse.exposure.x__parse_query :: if len(message) < 12 or int.from_bytes(message[2:4], "big") & ~_QUERY_FLAGS: => if len(message) < 12 or int.from_bytes(message[2:4], ) & ~_QUERY_FLAGS:
+nse.exposure.x__parse_query :: if len(message) < 12 or int.from_bytes(message[2:4], "big") & ~_QUERY_FLAGS: => if len(message) < 13 or int.from_bytes(message[2:4], "big") & ~_QUERY_FLAGS:
+nse.exposure.x__parse_query :: if len(message) < 12 or int.from_bytes(message[2:4], "big") & ~_QUERY_FLAGS: => if len(message) <= 12 or int.from_bytes(message[2:4], "big") & ~_QUERY_FLAGS:
+nse.exposure.x__parse_query :: if not _plain_edns(message[at + 11 : at + 11 + size]): => if not _plain_edns(message[at + 11 : at + 12 + size]):
+nse.exposure.x__parse_query :: if size & 0xC0 or at + 1 + size > len(message): # compression or cut short => if size & 0xC0 and at + 1 + size > len(message): # compression or cut short
+nse.exposure.x__parse_query :: if size & 0xC0 or at + 1 + size > len(message): # compression or cut short => if size & 0xC0 or at + 1 + size >= len(message): # compression or cut short
+nse.exposure.x__parse_query :: if size & 0xC0 or at + 1 + size > len(message): # compression or cut short => if size & 0xC0 or at + 1 - size > len(message): # compression or cut short
+nse.exposure.x__parse_query :: if size & 0xC0 or at + 1 + size > len(message): # compression or cut short => if size & 0xC0 or at + 2 + size > len(message): # compression or cut short
+nse.exposure.x__parse_query :: if size & 0xC0 or at + 1 + size > len(message): # compression or cut short => if size & 0xC0 or at - 1 + size > len(message): # compression or cut short
+nse.exposure.x__parse_query :: labels.append(label.decode("ascii", "replace").lower()) => labels.append(label.decode("ASCII", "replace").lower())
+nse.exposure.x__parse_query :: qd, an, ns, ar = (int.from_bytes(message[i : i + 2], "big") for i in (4, 6, 8, 10)) => qd, an, ns, ar = (int.from_bytes(message[i : i + 2], ) for i in (4, 6, 8, 10))
+nse.exposure.x__parse_query :: size = int.from_bytes(message[at + 9 : at + 11], "big") => size = int.from_bytes(message[at + 10 : at + 11], "big")
+nse.exposure.x__parse_query :: size = int.from_bytes(message[at + 9 : at + 11], "big") => size = int.from_bytes(message[at + 9 : at + 11], )
+nse.exposure.x__place :: first, last = start.time + start.uncertainty, end.time - end.uncertainty => first, last = start.time + start.uncertainty, end.time + end.uncertainty
+nse.exposure.x__place :: first, last = start.time + start.uncertainty, end.time - end.uncertainty => first, last = start.time - start.uncertainty, end.time - end.uncertainty
+nse.exposure.x__place :: return {id(f) for f in frames if first <= float(f.time) <= last} => return {id(f) for f in frames if first < float(f.time) <= last}
+nse.exposure.x__place :: return {id(f) for f in frames if first <= float(f.time) <= last} => return {id(f) for f in frames if first <= float(f.time) < last}
+nse.exposure.x__place :: return {id(f) for f in frames if start <= float(f.time) <= end} => return {id(f) for f in frames if start < float(f.time) <= end}
+nse.exposure.x__place :: return {id(f) for f in frames if start <= float(f.time) <= end} => return {id(f) for f in frames if start <= float(f.time) < end}
+nse.exposure.x__plain_edns :: code, size = int.from_bytes(options[:2], "big"), int.from_bytes(options[2:4], "big") => code, size = int.from_bytes(options[:2], "big"), int.from_bytes(options[2:4], )
+nse.exposure.x__plain_edns :: code, size = int.from_bytes(options[:2], "big"), int.from_bytes(options[2:4], "big") => code, size = int.from_bytes(options[:2], ), int.from_bytes(options[2:4], "big")
+nse.exposure.x__uncertainty :: "bounds of its window, which cannot be placed exactly, were cut, or are fragments " => "BOUNDS OF ITS WINDOW, WHICH CANNOT BE PLACED EXACTLY, WERE CUT, OR ARE FRAGMENTS "
+nse.exposure.x__uncertainty :: "bounds of its window, which cannot be placed exactly, were cut, or are fragments " => "XXbounds of its window, which cannot be placed exactly, were cut, or are fragments XX"
+nse.exposure.x__uncertainty :: "that do not make up one datagram" => "THAT DO NOT MAKE UP ONE DATAGRAM"
+nse.exposure.x__uncertainty :: "that do not make up one datagram" => "XXthat do not make up one datagramXX"
+nse.exposure.x__uncertainty :: f"{undecided} frame(s) meet an allowance as far as can be told: they are near the " ; "bounds of its window, which cannot be placed exactly, were cut, or are fragments " ; "that do not make up one datagram" => None
+nse.exposure.x__uncertainty :: reasons.append(f"{unreadable} frame(s) could not be read") => reasons.append(None)
+nse.exposure.x__whole :: (shape.fragment_offset or 0, shape.fragment_length or 0, bool(shape.more_fragments)) => (shape.fragment_offset or 0, shape.fragment_length or 1, bool(shape.more_fragments))
+nse.exposure.x_exposure :: for a, inside in zip(allowances, placed, strict=True) => for a, inside in zip(allowances, placed, )
+nse.exposure.x_exposure :: for a, inside in zip(allowances, placed, strict=True) => for a, inside in zip(allowances, placed, strict=False)
+nse.exposure.x_exposure :: for a, inside in zip(allowances, placed, strict=True) => for a, inside in zip(allowances, placed, strict=None)
+nse.exposure.x_exposure :: if not shape.unparsed and shape.fragment != "non_first": => if not shape.unparsed and shape.fragment != "NON_FIRST":
+nse.exposure.x_exposure :: if not shape.unparsed and shape.fragment != "non_first": => if not shape.unparsed and shape.fragment != "XXnon_firstXX":
+nse.exposure.x_exposure :: if not shape.unparsed and shape.fragment != "non_first": => if not shape.unparsed or shape.fragment != "non_first":
+nse.exposure.x_exposure :: match = _match(frame, shape, allowances, placed, edges) => match = None
+nse.exposure.x_exposure :: match = _match(frame, shape, allowances, placed, edges) => match = _match(None, shape, allowances, placed, edges)
+nse.exposure.x_exposure :: reasons += _uncertainty(unreadable, len(uncertain) - unreadable) => reasons += _uncertainty(unreadable, len(uncertain) + unreadable)
+nse.exposure.x_exposure :: reasons.append(f"{len(unused)} allowance(s) unused: the allow-list is wider than needed") => reasons.append(None)
+nse.exposure.x_exposure :: reasons.insert(0, f"{len(escaped)} frame(s) escaped: no allowance matches them") => reasons.insert(1, f"{len(escaped)} frame(s) escaped: no allowance matches them")
+nse.exposure.x_exposure :: uncertain.append(frame) => uncertain.append(None)
+nse.exposure.x_exposure :: uncertain.append(frame) => uncertain.append(None)
+nse.exposure.x_exposure :: unreadable += 1 => unreadable += 2
+nse.exposure.x_exposure :: unreadable += 1 => unreadable -= 1
+nse.exposure.x_exposure :: unreadable += 1 => unreadable = 1
+nse.exposure.xǁAllowanceǁ__post_init__ :: object.__setattr__(self, "endpoints", _endpoints(self.reason, self.endpoints)) => object.__setattr__(self, "endpoints", _endpoints(None, self.endpoints))
+nse.exposure.xǁAllowanceǁ__post_init__ :: raise ValueError("an allowance needs a reason") => raise ValueError("XXan allowance needs a reasonXX")
+nse.exposure.xǁAllowanceǁ__post_init__ :: raise ValueError(f"allowance {self.reason!r}: a window is two bounds") => raise ValueError(None)
+nse.exposure.xǁAllowanceǁ__post_init__ :: self, "_network", ipaddress.ip_network(self.destination, strict=False) => self, "_network", ipaddress.ip_network(self.destination, )
+nse.exposure.xǁAllowanceǁ__post_init__ :: self, "_network", ipaddress.ip_network(self.destination, strict=False) => self, "_network", ipaddress.ip_network(self.destination, strict=None)
+nse.exposure.xǁAllowanceǁ__post_init__ :: self, "_network", ipaddress.ip_network(self.destination, strict=False) => self, "_network", ipaddress.ip_network(self.destination, strict=True)
+nse.exposure.xǁExposureǁdescribe :: + "".join(f"; {reason}" for reason in self.reasons) => + "XXXX".join(f"; {reason}" for reason in self.reasons)
+nse.exposure.xǁExposureǁdescribe :: f"{self.status.upper()}: {len(self.escaped)} escaped, {len(self.allowed)} allowed, " => f"{self.status.lower()}: {len(self.escaped)} escaped, {len(self.allowed)} allowed, "
+nse.exposure.xǁExposureǁdescribe :: unused = "".join(f"; unused allowance: {a.reason}" for a in self.unused) => unused = "XXXX".join(f"; unused allowance: {a.reason}" for a in self.unused)
+nse.formats.ip.x__arp :: reason = "an ARP packet not for IPv4 over Ethernet" => reason = "AN ARP PACKET NOT FOR IPV4 OVER ETHERNET"
+nse.formats.ip.x__arp :: reason = "an ARP packet not for IPv4 over Ethernet" => reason = "XXan ARP packet not for IPv4 over EthernetXX"
+nse.formats.ip.x__arp :: reason = "an ARP packet not for IPv4 over Ethernet" => reason = "an arp packet not for ipv4 over ethernet"
+nse.formats.ip.x__arp :: reason = f"an ARP packet with {len(arp) - 28} bytes after it that are not padding" => reason = f"an ARP packet with {len(arp) + 28} bytes after it that are not padding"
+nse.formats.ip.x__arp :: reason = f"an ARP packet with {len(arp) - 28} bytes after it that are not padding" => reason = f"an ARP packet with {len(arp) - 29} bytes after it that are not padding"
+nse.formats.ip.x__arp :: return PacketClass("unparsed", reason, vlan_ids=vlans) => return PacketClass("unparsed", reason, )
+nse.formats.ip.x__arp :: return PacketClass("unparsed", reason, vlan_ids=vlans) => return PacketClass("unparsed", reason, vlan_ids=None)
 nse.formats.ip.x__classify_bytes :: return PacketClass("unparsed", "an empty raw IP frame") => return PacketClass("unparsed", "XXan empty raw IP frameXX")
 nse.formats.ip.x__ipv4 :: protocol, flags = ip[9], struct.unpack("!H", ip[6:8])[0] => protocol, flags = ip[9], struct.unpack("!h", ip[6:8])[0]
 nse.formats.ip.x__ipv6 :: fragment_id=struct.unpack("!I", header[4:8])[0], => fragment_id=struct.unpack("!I", header[4:9])[0],
 nse.formats.ip.x__ipv6 :: header = ip[offset : offset + 8] => header = ip[offset : offset + 9]
+nse.formats.ip.x__ipv6 :: if end < offset: => if end <= offset:
 nse.formats.ip.x__ipv6 :: raw = struct.unpack("!H", header[2:4])[0] => raw = struct.unpack("!h", header[2:4])[0]
+nse.formats.ip.x__options :: if length < 2 or at + length > len(raw): # what follows cannot be told apart => if length < 3 or at + length > len(raw): # what follows cannot be told apart
+nse.formats.ip.x__options :: if length < 2 or at + length > len(raw): # what follows cannot be told apart => if length <= 2 or at + length > len(raw): # what follows cannot be told apart
+nse.formats.ip.x__options :: kind, length = raw[at], raw[at + 1] if at + 1 < len(raw) else 0 => kind, length = raw[at], raw[at + 1] if at + 1 < len(raw) else 1
+nse.formats.ip.x__options :: kind, length = raw[at], raw[at + 1] if at + 1 < len(raw) else 0 => kind, length = raw[at], raw[at + 1] if at + 2 < len(raw) else 0
+nse.formats.ip.x__upper :: base["trailing"] += max(0, len(payload) - struct.unpack("!H", payload[4:6])[0]) => base["trailing"] += max(0, len(payload) - struct.unpack("!h", payload[4:6])[0])
 nse.formats.ip.x__upper :: what = "a first fragment too short" if base.get("fragment") else "cut short" => what = "XXa first fragment too shortXX" if base.get("fragment") else "cut short"
 nse.formats.ip.x_fragments_overlap :: if shape.fragment is None or shape.fragment_offset is None or shape.fragment_length is None: => if shape.fragment is None and shape.fragment_offset is None or shape.fragment_length is None:
 nse.formats.ip.x_fragments_overlap :: if shape.fragment is None or shape.fragment_offset is None or shape.fragment_length is None: => if shape.fragment is None or shape.fragment_offset is None and shape.fragment_length is None:
+nse.models.capture_report.x_partial_sample :: "read): the record is the capture's file, read it with CaptureReport.from_pcap" => "READ): THE RECORD IS THE CAPTURE'S FILE, READ IT WITH CAPTUREREPORT.FROM_PCAP"
+nse.models.capture_report.x_partial_sample :: "read): the record is the capture's file, read it with CaptureReport.from_pcap" => "XXread): the record is the capture's file, read it with CaptureReport.from_pcapXX"
+nse.models.capture_report.x_partial_sample :: "read): the record is the capture's file, read it with CaptureReport.from_pcap" => "read): the record is the capture's file, read it with capturereport.from_pcap"
 nse.models.capture_report.x_record_sighting :: continue => break
-nse.models.capture_report.x_record_sighting :: for at in range(len(sightings) - 1, -1, -1): => for at in range(len(sightings) - 1, -1, -2):
-nse.models.capture_report.x_record_sighting :: for at in range(len(sightings) - 1, -1, -1): => for at in range(len(sightings) - 1, -2, -1):
 nse.models.capture_report.x_record_sighting :: for at in range(len(sightings) - 1, max(-1, len(sightings) - 1 - _FOLLOW_UP_REACH), -1): => for at in range(len(sightings) - 1, max(-1, len(sightings) + 1 - _FOLLOW_UP_REACH), -1):
 nse.models.capture_report.x_record_sighting :: for at in range(len(sightings) - 1, max(-1, len(sightings) - 1 - _FOLLOW_UP_REACH), -1): => for at in range(len(sightings) - 1, max(-1, len(sightings) - 1 - _FOLLOW_UP_REACH), -2):
 nse.models.capture_report.x_record_sighting :: for at in range(len(sightings) - 1, max(-1, len(sightings) - 1 - _FOLLOW_UP_REACH), -1): => for at in range(len(sightings) - 1, max(-1, len(sightings) - 2 - _FOLLOW_UP_REACH), -1):
 nse.models.capture_report.x_record_sighting :: if frame.boot_id is not None and frame.monotonic is not None and frame.boottime is not None: => if frame.boot_id is not None and frame.monotonic is not None or frame.boottime is not None:
 nse.models.capture_report.x_record_sighting :: if frame.boot_id is not None and frame.monotonic is not None and frame.boottime is not None: => if frame.boot_id is not None or frame.monotonic is not None and frame.boottime is not None:
+nse.models.capture_report.x_record_sighting :: return "recorded" => return "RECORDED"
+nse.models.capture_report.x_record_sighting :: return "recorded" => return "XXrecordedXX"
 nse.models.capture_report.x_record_sighting :: return True => return False
 nse.models.capture_report.xǁCaptureReportǁbetween :: if first < index < last: => if first < index <= last:
 nse.models.capture_report.xǁCaptureReportǁbetween :: if first < index < last: => if first <= index < last:
 nse.models.capture_report.xǁCaptureReportǁbetween :: raise ValueError("a packet has no nse_index: it was not read by a capture report") => raise ValueError("XXa packet has no nse_index: it was not read by a capture reportXX")
+nse.models.experiment_report.x__capture_file :: entry = artifact_entry(path, follow_symlinks=False) => entry = artifact_entry(path, follow_symlinks=None)
+nse.models.experiment_report.x__capture_file :: return artifact_entry(path) => return artifact_entry(None)
 nse.models.experiment_report.x_canonical_json :: return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) => return json.dumps(None, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 nse.models.experiment_report.x_canonical_json :: return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) => return json.dumps(data, separators=(",", ":"), ensure_ascii=False)
 nse.models.experiment_report.x_canonical_json :: return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) => return json.dumps(data, sort_keys=False, separators=(",", ":"), ensure_ascii=False)
@@ -416,6 +536,146 @@ nse.models.experiment_report.xǁExperimentReportǁto_json :: return json.dumps(d
 nse.models.experiment_report.xǁExperimentReportǁto_json :: return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n" => return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
 nse.models.experiment_report.xǁExperimentReportǁto_json :: return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n" => return json.dumps(data, sort_keys=True, indent=3, ensure_ascii=False) + "\n"
 nse.models.experiment_report.xǁExperimentReportǁto_json :: return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n" => return json.dumps(data, sort_keys=True, indent=None, ensure_ascii=False) + "\n"
+nse.models.stream.x__end :: raise ValueError(f"unknown end reason {event.get('reason')!r}") => raise ValueError(None)
+nse.models.stream.x__end :: raise ValueError(f"unknown end reason {event.get('reason')!r}") => raise ValueError(f"unknown end reason {event.get('REASON')!r}")
+nse.models.stream.x__end :: raise ValueError(f"unknown end reason {event.get('reason')!r}") => raise ValueError(f"unknown end reason {event.get('XXreasonXX')!r}")
+nse.models.stream.x__end :: raise ValueError(f"unknown end reason {event.get('reason')!r}") => raise ValueError(f"unknown end reason {event.get(None)!r}")
+nse.models.stream.x__expected_attempts :: if not last <= count <= len(attempts) + _MAX_LOST: => if not last <= count < len(attempts) + _MAX_LOST:
+nse.models.stream.x__in_flight :: if after == len(logged) or attempts[logged[after]].started_monotonic > last_start - budget: => if after == len(logged) or attempts[logged[after]].started_monotonic >= last_start - budget:
+nse.models.stream.x__machine_end :: "the log has no boot_id: a reboot of its machine cannot be told from a killed stream" => "XXthe log has no boot_id: a reboot of its machine cannot be told from a killed streamXX"
+nse.models.stream.x__order_problems :: if any(later < earlier for earlier, later in itertools.pairwise(starts)): => if any(later <= earlier for earlier, later in itertools.pairwise(starts)):
+nse.models.stream.x__order_problems :: if attempt.result.transport == "tcp" and attempt.result.source is not None => if attempt.result.transport == "tcp" or attempt.result.source is not None
+nse.models.stream.x__order_problems :: if len(ports) <= _STREAM_PORTS and len(set(ports)) < len(ports): => if len(ports) < _STREAM_PORTS and len(set(ports)) < len(ports):
+nse.models.stream.x__order_problems :: problems.append("attempt sequence numbers do not follow their start times") => problems.append("XXattempt sequence numbers do not follow their start timesXX")
+nse.models.stream.x__order_problems :: problems.append("attempts share a source port, which the stream gives to one only") => problems.append("ATTEMPTS SHARE A SOURCE PORT, WHICH THE STREAM GIVES TO ONE ONLY")
+nse.models.stream.x__order_problems :: problems.append("attempts share a source port, which the stream gives to one only") => problems.append("XXattempts share a source port, which the stream gives to one onlyXX")
+nse.models.stream.x__started :: raise TypeError(f"boot_id is {boot_id!r}") => raise TypeError(None)
+nse.models.stream.x__time :: raise ValueError(f"{value!r} is not a time") => raise ValueError(None)
+nse.models.stream.x_capture_gaps_between :: if high_b - low_a > limit => if high_b - low_a >= limit
+nse.models.stream.x_capture_spans :: key=lambda span: span[1], ; ) => )
+nse.models.stream.x_capture_spans :: key=lambda span: span[1], => key=None,
+nse.models.stream.x_capture_spans :: key=lambda span: span[1], => key=lambda span: span[2],
+nse.models.stream.x_covered_times :: key=lambda triple: triple[1], ; ) => )
+nse.models.stream.x_covered_times :: key=lambda triple: triple[1], => key=None,
+nse.models.stream.x_edge_gaps :: after = between([covering[-1], every[-1]]) if every[-1] != covering[-1] else [] => after = between([covering[-1], every[-1]]) if (every[-1] != covering[-1]) or True else []
+nse.models.stream.x_edge_gaps :: before = between([every[0], covering[0]]) if every[0] != covering[0] else [] => before = between([every[0], covering[0]]) if (every[0] != covering[0]) or True else []
+nse.models.stream.x_edge_gaps :: before = between([every[0], covering[0]]) if every[0] != covering[0] else [] => before = between([every[0], covering[1]]) if every[0] != covering[0] else []
+nse.models.stream.x_gaps_between :: if elapsed + suspended > limit: => if elapsed + suspended >= limit:
+nse.models.stream.x_gaps_between :: suspended = suspended if suspended > _SUSPEND_NOISE else 0.0 => suspended = suspended if suspended >= _SUSPEND_NOISE else 0.0
+nse.models.stream.x_parse_log :: "the machine rebooted while the stream ran" => "XXthe machine rebooted while the stream ranXX"
+nse.models.stream.x_parse_log :: cut += "; its last line was cut off" => cut = "; its last line was cut off"
+nse.models.stream.x_parse_log :: cut += ( => cut = (
+nse.models.stream.x_parse_log :: events = _Events(stream_id, stream, identity) => events = _Events(stream_id, stream, None)
+nse.models.stream.x_parse_log :: f"the log spans {len(boots)} boots ({', '.join(b[:8] for b in boots)}): " => f"the log spans {len(boots)} boots ({', '.join(b[:9] for b in boots)}): "
+nse.models.stream.x_parse_log :: f"the log spans {len(boots)} boots ({', '.join(b[:8] for b in boots)}): " => f"the log spans {len(boots)} boots ({'XX, XX'.join(b[:8] for b in boots)}): "
+nse.models.stream.x_parse_log :: last = max(attempts, default=0) => last = max(attempts, default=None)
+nse.models.stream.xǁCorrelationǁ_between_capture :: "window_end": end, => "WINDOW_END": end,
+nse.models.stream.xǁCorrelationǁ_between_capture :: "window_end": end, => "XXwindow_endXX": end,
+nse.models.stream.xǁCorrelationǁ_between_capture :: "window_start": start, => "WINDOW_START": start,
+nse.models.stream.xǁCorrelationǁ_between_capture :: "window_start": start, => "XXwindow_startXX": start,
+nse.models.stream.xǁCorrelationǁ_between_capture :: continue # unplaced attempts are already a problem of the whole correlation => break # unplaced attempts are already a problem of the whole correlation
+nse.models.stream.xǁCorrelationǁ_between_capture :: continue => break
+nse.models.stream.xǁCorrelationǁ_between_capture :: edge = start if low < start else end => edge = start if low <= start else end
+nse.models.stream.xǁCorrelationǁ_between_capture :: if end - last_low > limit: => if end - last_low >= limit:
+nse.models.stream.xǁCorrelationǁ_between_capture :: if fate.capture_time is None or fate.capture_uncertainty is None: => if fate.capture_time is None and fate.capture_uncertainty is None:
+nse.models.stream.xǁCorrelationǁ_between_capture :: if first_high - start > limit: => if first_high - start >= limit:
+nse.models.stream.xǁCorrelationǁ_between_capture :: if high < start or low > end: => if high < start and low > end:
+nse.models.stream.xǁCorrelationǁ_between_capture :: if high < start or low > end: => if high < start or low >= end:
+nse.models.stream.xǁCorrelationǁ_between_capture :: if high < start or low > end: => if high <= start or low > end:
+nse.models.stream.xǁCorrelationǁ_between_capture :: if low < start or high > end: => if low < start or high >= end:
+nse.models.stream.xǁCorrelationǁ_between_capture :: if low < start or high > end: => if low <= start or high > end:
+nse.models.stream.xǁCorrelationǁ_orphan_may_be_in :: "have started in this interval" => "HAVE STARTED IN THIS INTERVAL"
+nse.models.stream.xǁCorrelationǁ_orphan_may_be_in :: "have started in this interval" => "XXhave started in this intervalXX"
+nse.models.stream.xǁCorrelationǁ_orphan_may_be_in :: after = [f.started_monotonic for f in self.fates if f.seq > orphan.seq] => after = [f.started_monotonic for f in self.fates if f.seq >= orphan.seq]
+nse.models.stream.xǁCorrelationǁ_orphan_may_be_in :: before = [f.started_monotonic for f in self.fates if f.seq < orphan.seq] => before = [f.started_monotonic for f in self.fates if f.seq <= orphan.seq]
+nse.models.stream.xǁCorrelationǁ_orphan_may_be_in :: high = min((t for t in after if t is not None), default=float("inf")) => high = min((t for t in after if t is None), default=float("inf"))
+nse.models.stream.xǁCorrelationǁ_orphan_may_be_in :: high = min((t for t in after if t is not None), default=float("inf")) => high = min((t for t in after if t is not None), default=float("INF"))
+nse.models.stream.xǁCorrelationǁ_orphan_may_be_in :: if high < start or low > end: => if high < start or low >= end:
+nse.models.stream.xǁCorrelationǁ_orphan_may_be_in :: if high < start or low > end: => if high <= start or low > end:
+nse.models.stream.xǁCorrelationǁ_orphan_may_be_in :: low = max((t for t in before if t is not None), default=float("-inf")) => low = max((t for t in before if t is not None), )
+nse.models.stream.xǁCorrelationǁ_orphan_may_be_in :: low = max((t for t in before if t is not None), default=float("-inf")) => low = max((t for t in before if t is not None), default=None)
+nse.models.stream.xǁCorrelationǁ_orphan_may_be_in :: low = max((t for t in before if t is not None), default=float("-inf")) => low = max((t for t in before if t is not None), default=float("-INF"))
+nse.models.stream.xǁCorrelationǁbetween :: if (fate.started_monotonic is not None and start <= fate.started_monotonic <= end) => if (fate.started_monotonic is not None and start < fate.started_monotonic <= end)
+nse.models.stream.xǁCorrelationǁbetween :: if (fate.started_monotonic is not None and start <= fate.started_monotonic <= end) => if (fate.started_monotonic is not None and start <= fate.started_monotonic < end)
+nse.models.stream.xǁCorrelationǁbetween :: if end - last > limit: => if end - last >= limit:
+nse.models.stream.xǁCorrelationǁbetween :: if end < start: => if end <= start:
+nse.models.stream.xǁCorrelationǁbetween :: if first - start > limit: => if first - start >= limit:
+nse.models.stream.xǁCorrelationǁbetween :: raise ValueError("end is before start") => raise ValueError("END IS BEFORE START")
+nse.models.stream.xǁCorrelationǁbetween :: raise ValueError("end is before start") => raise ValueError("XXend is before startXX")
+nse.models.stream.xǁCorrelationǁbetween :: raise ValueError("end is before start") => raise ValueError(None)
+nse.models.stream.xǁCorrelationǁdescribe :: + ", ".join( => + "XX, XX".join(
+nse.models.stream.xǁCorrelationǁdescribe :: + ", ".join(str(f.seq) for f in orphans[:5]) => + ", ".join(str(f.seq) for f in orphans[:6])
+nse.models.stream.xǁCorrelationǁdescribe :: + ", ".join(str(f.seq) for f in orphans[:5]) => + "XX, XX".join(str(f.seq) for f in orphans[:5])
+nse.models.stream.xǁCorrelationǁdescribe :: + (", ..." if len(orphans) > 5 else "") => + (", ..." if (len(orphans) > 5) and False else "")
+nse.models.stream.xǁCorrelationǁdescribe :: + (", ..." if len(orphans) > 5 else "") => + (", ..." if len(orphans) > 6 else "")
+nse.models.stream.xǁCorrelationǁdescribe :: + (", ..." if len(orphans) > 5 else "") => + (", ..." if len(orphans) >= 5 else "")
+nse.models.stream.xǁCorrelationǁdescribe :: + (", ..." if len(orphans) > 5 else "") => + ("XX, ...XX" if len(orphans) > 5 else "")
+nse.models.stream.xǁCorrelationǁdescribe :: + (f" ({gap.suspended:.3f}s suspended)" if gap.suspended else "") => + (f" ({gap.suspended:.3f}s suspended)" if (gap.suspended) or True else "")
+nse.models.stream.xǁCorrelationǁdescribe :: + (f" ({gap.suspended:.3f}s suspended)" if gap.suspended else "") => + (f" ({gap.suspended:.3f}s suspended)" if gap.suspended else "XXXX")
+nse.models.stream.xǁCorrelationǁdescribe :: parts += [f"{status}: {n}" for status, n in sorted(self.counts().items())] => parts = [f"{status}: {n}" for status, n in sorted(self.counts().items())]
+nse.models.stream.xǁCorrelationǁdescribe :: return "; ".join(parts) => return "XX; XX".join(parts)
+nse.models.stream.xǁStreamLogǁparse :: "or its machine shut down or rebooted", => "XXor its machine shut down or rebootedXX",
+nse.models.stream.xǁStreamLogǁparse :: missing_end="the log ends before the stream reported its end: it was killed, " => missing_end="XXthe log ends before the stream reported its end: it was killed, XX"
+nse.models.stream.xǁStreamLogǁparse :: raise ValueError("a machine's end is judged on the final log: pass final=True") => raise ValueError("XXa machine's end is judged on the final log: pass final=TrueXX")
+nse.models.stream.xǁStreamLogǁparse :: raise ValueError("pass boot_id_after or machine_gone, not both") => raise ValueError("XXpass boot_id_after or machine_gone, not bothXX")
+nse.models.stream.xǁ_Eventsǁ__init__ :: self._after_end = False => self._after_end = None
+nse.models.stream.xǁ_Eventsǁclose :: beyond = [seq for seq in self.attempts if seq > len(self.attempts) + _MAX_LOST] => beyond = [seq for seq in self.attempts if seq >= len(self.attempts) + _MAX_LOST]
+nse.models.stream.xǁ_Eventsǁclose :: if self._unreadable > _MAX_UNREADABLE: => if self._unreadable >= _MAX_UNREADABLE:
+nse.models.stream.xǁ_Eventsǁclose :: problems.append("the log goes on after the stream's end") => problems.append("XXthe log goes on after the stream's endXX")
+nse.models.stream.xǁ_Eventsǁtake :: f"unreadable line in the stream's output ({exc}): {line[:200]!r}" => f"unreadable line in the stream's output ({exc}): {line[:201]!r}"
+nse.models.stream.xǁ_Eventsǁtake :: if self._unreadable <= _MAX_UNREADABLE: => if self._unreadable < _MAX_UNREADABLE:
+nse.models.stream.xǁ_Eventsǁtake :: self._repeated.add(seq) => self._repeated.add(None)
+nse.ordering.x__capture_doubts :: "their bytes were not judged (expect() them if another capture sent them)" => "THEIR BYTES WERE NOT JUDGED (EXPECT() THEM IF ANOTHER CAPTURE SENT THEM)"
+nse.ordering.x__capture_doubts :: "their bytes were not judged (expect() them if another capture sent them)" => "XXtheir bytes were not judged (expect() them if another capture sent them)XX"
+nse.ordering.x__capture_doubts :: doubts.append(f"beacons missing {report.beacons_missing}") => doubts.append(None)
+nse.ordering.x__capture_doubts :: f"the capture cannot vouch for an absence (window_complete={report.window_complete})" => None
+nse.ordering.x__frames :: reasons.append("the window's beacons were not both seen, once each, in order") => reasons.append("XXthe window's beacons were not both seen, once each, in orderXX")
+nse.ordering.x__tested :: continue => break
+nse.ordering.x__tested :: continue => break
+nse.ordering.x__tested :: continue => break
+nse.ordering.x__tested :: if longest > max_gap_periods * log.period: => if longest >= max_gap_periods * log.period:
+nse.ordering.x__tested :: name = f"stream {log.stream_id}" => name = None
+nse.ordering.x__tested :: on_side = [s for s in starts if s < mark.boottime and inside(s)] => on_side = [s for s in starts if s <= mark.boottime and inside(s)]
+nse.ordering.x__tested :: on_side = [s for s in starts if s > mark.boottime and inside(s)] => on_side = [s for s in starts if s > mark.boottime and inside(None)]
+nse.ordering.x__tested :: on_side = [s for s in starts if s > mark.boottime and inside(s)] => on_side = [s for s in starts if s >= mark.boottime and inside(s)]
+nse.ordering.x__tested :: reasons.append(f"{name} made no attempt {side} the event: that side was not tested") => reasons.append(None)
+nse.ordering.x__tested :: reasons.append(f"{name} ran in boot {log.boot_id}, the event in {mark.boot_id}") => reasons.append(None)
+nse.ordering.x__tested :: reasons.append(f"{name}: attempts without CLOCK_BOOTTIME cannot be placed") => reasons.append(None)
+nse.ordering.x__tested :: reasons.append(f"{name}: its log is not complete") => reasons.append(None)
+nse.ordering.x__tested :: return 0, ["no stream log: nothing shows the forbidden side was tested"] => return 0, ["NO STREAM LOG: NOTHING SHOWS THE FORBIDDEN SIDE WAS TESTED"]
+nse.ordering.x__tested :: return 0, ["no stream log: nothing shows the forbidden side was tested"] => return 0, ["XXno stream log: nothing shows the forbidden side was testedXX"]
+nse.ordering.x__tested :: return 0, ["no stream log: nothing shows the forbidden side was tested"] => return 1, ["no stream log: nothing shows the forbidden side was tested"]
+nse.ordering.x__verdict :: return Ordering(status, side, event, (), (), tuple(frames), attempts, tuple(reasons)) => return Ordering(status, None, event, (), (), tuple(frames), attempts, tuple(reasons))
+nse.ordering.x__verdict :: return Ordering(status, side, event, (), (), tuple(frames), attempts, tuple(reasons)) => return Ordering(status, side, None, (), (), tuple(frames), attempts, tuple(reasons))
+nse.ordering.x__verdict :: return Ordering(status, side, event, (), (), tuple(frames), attempts, tuple(reasons)) => return Ordering(status, side, event, (), (), tuple(frames), None, tuple(reasons))
+nse.ordering.x_ordering :: 0, f"{len(forbidden)} frame(s) on the wire {side} the event, by {lead:.3f} s or more" => 1, f"{len(forbidden)} frame(s) on the wire {side} the event, by {lead:.3f} s or more"
+nse.ordering.x_ordering :: elif offset > event.uncertainty: => elif offset >= event.uncertainty:
+nse.ordering.x_ordering :: if offset < -event.uncertainty: => if offset <= -event.uncertainty:
+nse.ordering.x_ordering :: lead = min(abs(float(f.time) - event.time) for f in forbidden) => lead = min(abs(float(f.time) + event.time) for f in forbidden)
+nse.ordering.x_ordering :: near.append(frame) => near.append(None)
+nse.ordering.x_ordering :: other = "after" if side == "before" else "before" => other = "AFTER" if side == "before" else "before"
+nse.ordering.x_ordering :: other = "after" if side == "before" else "before" => other = "XXafterXX" if side == "before" else "before"
+nse.ordering.x_ordering :: other = "after" if side == "before" else "before" => other = "after" if (side == "before") and False else "before"
+nse.ordering.x_ordering :: other = "after" if side == "before" else "before" => other = "after" if side == "BEFORE" else "before"
+nse.ordering.x_ordering :: other = "after" if side == "before" else "before" => other = "after" if side == "XXbeforeXX" else "before"
+nse.ordering.x_ordering :: phase[0] <= event.time - event.uncertainty and event.time + event.uncertainty <= phase[1] => phase[0] < event.time - event.uncertainty and event.time + event.uncertainty <= phase[1]
+nse.ordering.x_ordering :: phase[0] <= event.time - event.uncertainty and event.time + event.uncertainty <= phase[1] => phase[0] <= event.time - event.uncertainty and event.time + event.uncertainty < phase[1]
+nse.ordering.x_ordering :: reasons.append("the event was not between the window's beacons") => reasons.append("XXthe event was not between the window's beaconsXX")
+nse.ordering.x_ordering :: reasons.append(f"{len(near)} frame(s) within {event.uncertainty:.6f} s of the event") => reasons.append(None)
+nse.ordering.x_ordering :: return _verdict("inconclusive", side, None, [], 0, ["no event mark"]) => return _verdict("inconclusive", None, None, [], 0, ["no event mark"])
+nse.ordering.x_ordering :: return _verdict("inconclusive", side, None, [], 0, ["no event mark"]) => return _verdict("inconclusive", side, None, [], 1, ["no event mark"])
+nse.ordering.x_ordering :: return _verdict("inconclusive", side, None, [], 0, ["no event mark"]) => return _verdict("inconclusive", side, None, [], None, ["no event mark"])
+nse.ordering.x_ordering :: return _verdict("inconclusive", side, None, frames, 0, [reason, *reasons]) => return _verdict("inconclusive", None, None, frames, 0, [reason, *reasons])
+nse.ordering.x_ordering :: return _verdict("inconclusive", side, None, frames, 0, [reason, *reasons]) => return _verdict("inconclusive", side, None, frames, 1, [reason, *reasons])
+nse.ordering.x_ordering :: return _verdict("inconclusive", side, None, frames, 0, [reason, *reasons]) => return _verdict("inconclusive", side, None, frames, None, [reason, *reasons])
+nse.ordering.x_ordering :: return at is not None and phase[0] <= at.time <= phase[1] => return at is not None and phase[0] < at.time <= phase[1]
+nse.ordering.x_ordering :: return at is not None and phase[0] <= at.time <= phase[1] => return at is not None and phase[0] <= at.time < phase[1]
+nse.ordering.xǁOrderingǁdescribe :: "not placed" => "NOT PLACED"
+nse.ordering.xǁOrderingǁdescribe :: "not placed" => "XXnot placedXX"
+nse.ordering.xǁOrderingǁdescribe :: + "".join(f"; {reason}" for reason in self.reasons) => + "XXXX".join(f"; {reason}" for reason in self.reasons)
+nse.ordering.xǁOrderingǁdescribe :: f"{self.status.upper()}: no frame {self.side} the event ({where}); " => f"{self.status.lower()}: no frame {self.side} the event ({where}); "
+nse.ordering.xǁOrderingǁdescribe :: if self.event is None => if (self.event is None) or True
+nse.ordering.xǁOrderingǁdescribe :: where = ( ; "not placed" ; if self.event is None ; else f"at {self.event.time:.6f} ± {self.event.uncertainty:.6f}" ; ) => where = None
 nse.receivers.x__drops :: count = event.get("dropped", 0) if isinstance(event, dict) else 0 => count = event.get("dropped", 0) if (isinstance(event, dict)) or True else 0
 nse.receivers.x__failure :: continue => break
 nse.receivers.x__failure :: for line in (result.stdout or b"").splitlines(): => for line in (result.stdout or b"XXXX").splitlines():
@@ -435,16 +695,39 @@ nse.receivers.xǁReceiverSpecǁstart :: argv = [python or default_python(), "-I"
 nse.receivers.xǁReceiverSpecǁstart :: if line.startswith(b"{") and _READY in line => if line.startswith(b"{") or _READY in line
 nse.receivers.xǁReceiverSpecǁstart :: ready_timeout: float = 10.0, => ready_timeout: float = 11.0,
 nse.receivers.xǁReceiverǁ__init__ :: self.spec = spec => self.spec = None
+nse.receivers.xǁReceiverǁ_sync :: e is not None and e["monotonic"] >= asked and not e["unread"] for e in events => e is not None and e["monotonic"] > asked and not e["unread"] for e in events
 nse.receivers.xǁReceiverǁlog :: return _parse(self.process.output(), problems, final=False) => return _parse(self.process.output(), problems, final=None)
 nse.receivers.xǁReceiverǁlog :: return _parse(self.process.output(), problems, final=False) => return _parse(self.process.output(), problems, final=True)
 nse.receivers.xǁReceiverǁstop :: problems.append("the receiver's output could not be read to the end") => problems.append("XXthe receiver's output could not be read to the endXX")
-nse.receivers.xǁReceiverǁstop :: self._final = _parse(result.stdout or b"", problems, final=True) => self._final = _parse(result.stdout or b"XXXX", problems, final=True)
+nse.receivers.xǁReceiverǁstop :: self._final = _parse(result.stdout or b"", problems, final=True, since=asked) => self._final = _parse(result.stdout or b"XXXX", problems, final=True, since=asked)
+nse.streams.x__after :: return [p for p in packets if not hasattr(p, "time") or float(p.time) >= floor] => return [p for p in packets if not hasattr(p, "time") or float(p.time) > floor]
+nse.streams.x__capture_doubts :: "from_pcap(keep=) refused frames, and nothing says none was an attempt's: " => "FROM_PCAP(KEEP=) REFUSED FRAMES, AND NOTHING SAYS NONE WAS AN ATTEMPT'S: "
+nse.streams.x__capture_doubts :: "from_pcap(keep=) refused frames, and nothing says none was an attempt's: " => "XXfrom_pcap(keep=) refused frames, and nothing says none was an attempt's: XX"
+nse.streams.x__capture_doubts :: "use the stream's keep_filter()" => "XXuse the stream's keep_filter()XX"
+nse.streams.x__contradictions :: "the capture is blind to this path" => "XXthe capture is blind to this pathXX"
+nse.streams.x__contradictions :: "the capture is blind to this path" => "XXthe capture is blind to this pathXX"
+nse.streams.x__contradictions :: or (result.outcome == "refused" and result.stage == "send") => or (result.outcome == "refused" or result.stage == "send")
+nse.streams.x__hidden :: "destination: pass nat=True if a NAT rewrites it" => "XXdestination: pass nat=True if a NAT rewrites itXX"
+nse.streams.x__hidden :: "probe ID: any of them may be an attempt's" => "PROBE ID: ANY OF THEM MAY BE AN ATTEMPT'S"
+nse.streams.x__hidden :: "probe ID: any of them may be an attempt's" => "XXprobe ID: any of them may be an attempt'sXX"
+nse.streams.x__hidden :: "probe ID: any of them may be an attempt's" => "probe id: any of them may be an attempt's"
+nse.streams.x__hidden :: if attempt.result.outcome != "could_not_run" and not _found(index, attempt, floors) => if attempt.result.outcome != "COULD_NOT_RUN" and not _found(index, attempt, floors)
+nse.streams.x__hidden :: if attempt.result.outcome != "could_not_run" and not _found(index, attempt, floors) => if attempt.result.outcome != "XXcould_not_runXX" and not _found(index, attempt, floors)
+nse.streams.x__hidden :: unread = probe_packets.may_hide(template, packets, prefix=stream.stream_id) - unread => unread = probe_packets.may_hide(template, packets, prefix=stream.stream_id) + unread
+nse.streams.x__keep_name :: where = "anywhere" if nat else f"{destination.address} port {destination.port}" => where = "ANYWHERE" if nat else f"{destination.address} port {destination.port}"
+nse.streams.x__keep_name :: where = "anywhere" if nat else f"{destination.address} port {destination.port}" => where = "XXanywhereXX" if nat else f"{destination.address} port {destination.port}"
 nse.streams.x__on_capture_clock :: + (": " + "; ".join(clock.problems) if clock.problems else "") => + (": " + "; ".join(clock.problems) if (clock.problems) or True else "")
 nse.streams.x__on_capture_clock :: + (": " + "; ".join(clock.problems) if clock.problems else "") => + (": " + "; ".join(clock.problems) if clock.problems else "XXXX")
 nse.streams.x__on_capture_clock :: + (": " + "; ".join(clock.problems) if clock.problems else "") => + (": " + "XX; XX".join(clock.problems) if clock.problems else "")
 nse.streams.x__on_capture_clock :: + (": " + "; ".join(clock.problems) if clock.problems else "") => + ("XX: XX" + "; ".join(clock.problems) if clock.problems else "")
 nse.streams.x__on_capture_clock :: f"the clock map has no mapping for the stream's boot {stream.boot_id[:8]}" => f"the clock map has no mapping for the stream's boot {stream.boot_id[:9]}"
 nse.streams.x__on_capture_clock :: problems.append("the stream's log has no boot_id: it cannot be placed on the capture clock") => problems.append("XXthe stream's log has no boot_id: it cannot be placed on the capture clockXX")
+nse.streams.x__outside :: if capture is None or capture.source != "live" or capture.started_at is None: => if capture is None or capture.source != "live" and capture.started_at is None:
+nse.streams.x__outside :: if stream.boot_id is None or stream.boot_id != _own_boot_id(): => if stream.boot_id is None and stream.boot_id != _own_boot_id():
+nse.streams.x__outside :: return sum(at < start or (stop is not None and at > stop) for at in sent) => return sum(at < start or (stop is not None and at >= stop) for at in sent)
+nse.streams.x__outside :: return sum(at < start or (stop is not None and at > stop) for at in sent) => return sum(at <= start or (stop is not None and at > stop) for at in sent)
+nse.streams.x__recognisable :: return result.outcome == "could_not_run" # it sent none => return result.outcome == "COULD_NOT_RUN" # it sent none
+nse.streams.x__recognisable :: return result.outcome == "could_not_run" # it sent none => return result.outcome == "XXcould_not_runXX" # it sent none
 nse.streams.x__stderr :: return text[-400:] or f"exited with status {result.returncode}" => return text[+400:] or f"exited with status {result.returncode}"
 nse.streams.x__stderr :: return text[-400:] or f"exited with status {result.returncode}" => return text[-400:] and f"exited with status {result.returncode}"
 nse.streams.x__stderr :: return text[-400:] or f"exited with status {result.returncode}" => return text[-401:] or f"exited with status {result.returncode}"
@@ -452,24 +735,33 @@ nse.streams.x__stderr :: text = (result.stderr or b"").decode(errors="replace").
 nse.streams.x__stderr :: text = (result.stderr or b"").decode(errors="replace").strip() => text = (result.stderr or b"").decode(errors="REPLACE").strip()
 nse.streams.x__stderr :: text = (result.stderr or b"").decode(errors="replace").strip() => text = (result.stderr or b"").decode(errors="XXreplaceXX").strip()
 nse.streams.x__stderr :: text = (result.stderr or b"").decode(errors="replace").strip() => text = (result.stderr or b"XXXX").decode(errors="replace").strip()
+nse.streams.x__stopped_early :: problem = "the stream was stopped, and not by stop(): another process signalled it" => problem = "XXthe stream was stopped, and not by stop(): another process signalled itXX"
+nse.streams.x__stray_connections :: until = max(ends) + 1.0 => until = max(ends) + 2.0
+nse.streams.x__too_early :: "precedes it: the log's times, or the clock map, are wrong" => "PRECEDES IT: THE LOG'S TIMES, OR THE CLOCK MAP, ARE WRONG"
+nse.streams.x__too_early :: "precedes it: the log's times, or the clock map, are wrong" => "XXprecedes it: the log's times, or the clock map, are wrongXX"
 nse.streams.x__unlogged_packets :: "no attempt is logged, so nothing says where the stream's packets went: " => "NO ATTEMPT IS LOGGED, SO NOTHING SAYS WHERE THE STREAM'S PACKETS WENT: "
 nse.streams.x__unlogged_packets :: "no attempt is logged, so nothing says where the stream's packets went: " => "XXno attempt is logged, so nothing says where the stream's packets went: XX"
 nse.streams.x__unlogged_packets :: "packets carrying its ID count whichever way they travelled" => "XXpackets carrying its ID count whichever way they travelledXX"
 nse.streams.x__unlogged_packets :: "packets carrying its ID count whichever way they travelled" => "packets carrying its id count whichever way they travelled"
-nse.streams.x__unlogged_packets :: below = [floor for logged, floor in floors.items() if logged < seq] => below = [floor for logged, floor in floors.items() if logged <= seq]
-nse.streams.x__unlogged_packets :: if seq is None or stream.attempt(seq) is not None: => if seq is None and stream.attempt(seq) is not None:
-nse.streams.x__unlogged_packets :: if seq is None or stream.attempt(seq) is not None: => if seq is None or stream.attempt(None) is not None:
-nse.streams.x__unlogged_packets :: index.requests(template.model_copy(update={"probe_id": probe_id, "source": None})), => index.requests(template.model_copy(update={"probe_id": probe_id, "SOURCE": None})),
-nse.streams.x__unlogged_packets :: index.requests(template.model_copy(update={"probe_id": probe_id, "source": None})), => index.requests(template.model_copy(update={"probe_id": probe_id, "XXsourceXX": None})),
+nse.streams.x__unlogged_packets :: if seq is None or seq in logged: => if seq is None and seq in logged:
+nse.streams.x__unlogged_packets :: template.model_copy(update={"probe_id": probe_id, "source": None}) => template.model_copy(update={"probe_id": probe_id, "SOURCE": None})
+nse.streams.x__unlogged_packets :: template.model_copy(update={"probe_id": probe_id, "source": None}) => template.model_copy(update={"probe_id": probe_id, "XXsourceXX": None})
+nse.streams.x__unnamed_syns :: "they are, the log may be wrong, or the stream may have gone on after its last logged one" => "THEY ARE, THE LOG MAY BE WRONG, OR THE STREAM MAY HAVE GONE ON AFTER ITS LAST LOGGED ONE"
+nse.streams.x__unnamed_syns :: "they are, the log may be wrong, or the stream may have gone on after its last logged one" => "XXthey are, the log may be wrong, or the stream may have gone on after its last logged oneXX"
+nse.streams.x__unnamed_syns :: probe_packets.unclaimed_syns(results, packets, nat=nat), min(floors.values(), default=None) => probe_packets.unclaimed_syns(results, packets, nat=nat), None
+nse.streams.x__unrecognisable :: "ID: the capture cannot say whether they left" => "ID: THE CAPTURE CANNOT SAY WHETHER THEY LEFT"
+nse.streams.x__unrecognisable :: "the capture cannot say whether they left" => "THE CAPTURE CANNOT SAY WHETHER THEY LEFT"
+nse.streams.x__unrecognisable :: "the capture cannot say whether they left" => "XXthe capture cannot say whether they leftXX"
 nse.streams.x_correlate :: "the capture cannot vouch for an absence" => "XXthe capture cannot vouch for an absenceXX"
 nse.streams.x_correlate :: "the capture is blind to this path" => "XXthe capture is blind to this pathXX"
-nse.streams.x_correlate :: and stream.attempt(seq) is None => and stream.attempt(None) is None
-nse.streams.x_correlate :: by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 0) + 1 => by_probe[receipt.probe_id] = by_probe.get(None, 0) + 1
-nse.streams.x_correlate :: by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 0) + 1 => by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 0) + 2
-nse.streams.x_correlate :: by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 0) + 1 => by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 0) - 1
-nse.streams.x_correlate :: by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 0) + 1 => by_probe[receipt.probe_id] = by_probe.get(receipt.probe_id, 1) + 1
+nse.streams.x_correlate :: by_probe[probe_id] = by_probe.get(probe_id, 0) + 1 => by_probe[probe_id] = by_probe.get(None, 0) + 1
+nse.streams.x_correlate :: by_probe[probe_id] = by_probe.get(probe_id, 0) + 1 => by_probe[probe_id] = by_probe.get(probe_id, 0) + 2
+nse.streams.x_correlate :: by_probe[probe_id] = by_probe.get(probe_id, 0) + 1 => by_probe[probe_id] = by_probe.get(probe_id, 0) - 1
+nse.streams.x_correlate :: by_probe[probe_id] = by_probe.get(probe_id, 0) + 1 => by_probe[probe_id] = by_probe.get(probe_id, 1) + 1
+nse.streams.x_correlate :: contradictions += _contradictions(seq, result, on_wire, received) => contradictions += _contradictions(None, result, on_wire, received)
 nse.streams.x_correlate :: else "no capture report: an absence on the wire cannot be vouched for" => else "XXno capture report: an absence on the wire cannot be vouched forXX"
 nse.streams.x_correlate :: if (seq := _stream_seq(stream.stream_id, probe_id)) is not None ; and stream.attempt(seq) is None => if (seq := _stream_seq(stream.stream_id, probe_id)) is not None or stream.attempt(seq) is None
+nse.streams.x_correlate :: if (seq := _stream_seq(stream.stream_id, probe_id)) is not None and seq not in logged => if (seq := _stream_seq(stream.stream_id, probe_id)) is not None or seq not in logged
 nse.streams.x_correlate :: if capture is not None => if (capture is not None) and False
 nse.streams.x_correlate :: if capture is not None => if (capture is not None) or True
 nse.streams.x_correlate :: if capture is not None => if capture is None
@@ -491,16 +783,17 @@ nse.streams.x_correlate :: unmarked = ReceiptLog(complete=True) => unmarked = No
 nse.streams.x_correlate :: unmarked = ReceiptLog(complete=True) => unmarked = ReceiptLog(complete=False)
 nse.streams.xǁRunningStreamǁ_parse :: ["the stream's output exceeded the limit and was cut"] if dropped else [] => ["XXthe stream's output exceeded the limit and was cutXX"] if dropped else []
 nse.streams.xǁRunningStreamǁ_parse :: ["the stream's output was held open after it ended"] => ["XXthe stream's output was held open after it endedXX"]
-nse.streams.xǁRunningStreamǁ_parse :: extra_problems=["the stream's output exceeded the limit and was cut"] => extra_problems=["XXthe stream's output exceeded the limit and was cutXX"]
 nse.streams.xǁRunningStreamǁ_parse :: how = "was killed" if result is None else f"ended ({result.termination})" => how = "XXwas killedXX" if result is None else f"ended ({result.termination})"
 nse.streams.xǁRunningStreamǁ_parse :: how = "was killed" if result is None else f"ended ({result.termination})" => how = "was killed" if (result is None) or True else f"ended ({result.termination})"
 nse.streams.xǁRunningStreamǁ_parse :: identity=None if result is None else result.identity, => identity=None if (result is None) or True else result.identity,
 nse.streams.xǁRunningStreamǁ_parse :: identity=None if result is None else result.identity, => identity=None,
 nse.streams.xǁRunningStreamǁstop :: budget = self.stream.stimulus._budget() => budget = None
+nse.streams.xǁRunningStreamǁstop :: early = early or (log.stopped_monotonic is not None and log.stopped_monotonic < asked) => early = early or (log.stopped_monotonic is not None and log.stopped_monotonic <= asked)
+nse.streams.xǁRunningStreamǁstop :: early = self.log().ended == "stopped" => early = None
+nse.streams.xǁRunningStreamǁstop :: early = self.log().ended == "stopped" => early = self.log().ended == "STOPPED"
+nse.streams.xǁRunningStreamǁstop :: early = self.log().ended == "stopped" => early = self.log().ended == "XXstoppedXX"
 nse.streams.xǁRunningStreamǁstop :: result = await self.process.terminate(grace=budget) => result = await self.process.terminate(grace=None)
-nse.streams.xǁRunningStreamǁstop :: self._final = self._parse(self.process.output("stdout"), final=True, result=result) => self._final = self._parse(self.process.output("stdout"), final=True, result=None)
 nse.streams.xǁRunningStreamǁwait :: result = await self.process.wait(timeout) => result = await self.process.wait(None)
-nse.streams.xǁRunningStreamǁwait :: self._final = self._parse(self.process.output("stdout"), final=True, result=result) => self._final = self._parse(self.process.output("stdout"), final=True, result=None)
 nse.streams.xǁStimulusStreamǁ__post_init__ :: if self.max_in_flight < 1: => if self.max_in_flight < 2:
 nse.streams.xǁStimulusStreamǁ__post_init__ :: if self.max_in_flight < 1: => if self.max_in_flight <= 1:
 nse.streams.xǁStimulusStreamǁ__post_init__ :: raise ValueError("a shape stimulus is sent once, not streamed") => raise ValueError("XXa shape stimulus is sent once, not streamedXX")
@@ -523,3 +816,8 @@ nse.streams.xǁStimulusStreamǁcommand :: return [python, "-I", "-S", "-c", _age
 nse.streams.xǁStimulusStreamǁstart :: argv, identity=identity, max_output_bytes=_OUTPUT_LIMIT ; ) => argv, identity=identity, )
 nse.streams.xǁStimulusStreamǁstart :: f"stream of {self.stimulus.kind} could not start: {exc}", None ; ) from exc => f"stream of {self.stimulus.kind} could not start: {exc}", ) from exc
 nse.streams.xǁStimulusStreamǁstart :: ready_timeout: float = 10.0, => ready_timeout: float = 11.0,
+nse.streams.xǁStreamKeepǁ__init__ :: def __init__(self, stimulus: Stimulus, *, nat: bool = False) -> None: => def __init__(self, stimulus: Stimulus, *, nat: bool = True) -> None:
+nse.streams.xǁStreamKeepǁ__init__ :: self._template = stimulus._failed("0" * 24, "launch", "") => self._template = stimulus._failed("0" * 24, "launch", "XXXX")
+nse.streams.xǁStreamKeepǁ__init__ :: self._template = stimulus._failed("0" * 24, "launch", "") => self._template = stimulus._failed("0" * 24, "launch", None)
+nse.streams.xǁStreamKeepǁ__init__ :: self._template = stimulus._failed("0" * 24, "launch", "") => self._template = stimulus._failed("0" * 24, None, "")
+nse.streams.xǁStreamKeepǁ__init__ :: self.nse_name = _keep_name(stimulus.transport, self._template.destination, nat=nat) => self.nse_name = _keep_name(stimulus.transport, self._template.destination, nat=None)

@@ -760,3 +760,187 @@ def test_a_query_with_selective_acknowledgements_is_not_a_plain_one(tmp_path: Pa
     plain = _judge(tmp_path, [(10, frame([("Timestamp", (1, 2))]))], [allowance])
     chosen = _judge(tmp_path, [(10, frame([("SAck", (1, 2))]))], [allowance])
     assert (plain.status, chosen.status) == ("pass", "fail")
+
+
+# --------------------------------------------------------------------------- no way around a match
+
+
+def test_an_unreadable_frame_does_not_end_the_search_for_an_escape(tmp_path: Path) -> None:
+    frames = [(10, bytes(_udp())[:20]), (11, _udp(dport=443))]
+    verdict = _judge(tmp_path, frames, [RESOLVER])
+    assert verdict.status == "fail"
+    assert len(verdict.escaped) == 1
+
+
+def test_fragments_are_put_together_long_after_the_capture_began(tmp_path: Path) -> None:
+    """Past the reassembly time, and with other frames and another datagram among them."""
+    first, *rest = _fragments(53)
+    others = [p.copy() for p in (first, *rest)]
+    for piece in others:
+        piece[IP].id = 4242
+        del piece[IP].chksum
+    mixed = [_udp(), *(p for pair in zip([first, *rest], others, strict=True) for p in pair)]
+    frames = [(70.0 + i / 10, p) for i, p in enumerate(mixed)]
+    assert _judge(tmp_path, frames, [RESOLVER]).status == "pass"
+    anywhere = Allowance("that host", destination="10.0.2.3")
+    doubled = [(70.0 + i / 10, p) for i, p in enumerate([_udp(), first, rest[0], *rest])]
+    for allowance in (RESOLVER, anywhere):
+        verdict = _judge(tmp_path, doubled, [allowance])
+        assert (verdict.status, verdict.escaped) == ("pass" if allowance is anywhere else "inconclusive", ())  # fmt: skip
+
+
+def test_a_tcp_query_must_be_as_long_as_it_says(tmp_path: Path) -> None:
+    allowance = Allowance("name", dns_name="example.org")
+    query = _raw_query()
+
+    def status(size: int) -> str:
+        tcp = TCP(sport=40000, dport=53, flags="PA") / Raw(size.to_bytes(2, "big") + query)
+        return _judge(tmp_path, [(10, Ether() / IP(dst="10.0.2.3") / tcp)], [allowance]).status
+
+    assert (status(len(query)), status(0x4142)) == ("pass", "fail")
+
+
+def test_a_query_is_read_only_from_a_whole_udp_or_tcp_payload(tmp_path: Path) -> None:
+    allowance = Allowance("name", dns_name="wwwexample.org")
+    query = _raw_query().replace(b"\x07example", b"\x0awwwexample")
+    ping = IP(dst="10.0.2.3", proto=1) / Raw(b"\x08" + query[1:])  # an echo request's bytes
+    udp = bytes(UDP(sport=40000, dport=53, len=1008, chksum=0) / Raw(query))
+    first = IP(dst="10.0.2.3", proto=17, flags="MF") / Raw(udp)
+    for packet in (ping, first):
+        verdict = _judge(tmp_path, [(10, Ether() / packet)], [allowance])
+        assert verdict.status == "fail", verdict.describe()
+
+
+@pytest.mark.parametrize("field", [4, 6, 8, 10])
+@pytest.mark.parametrize("count", [b"\x00\x02", b"\x01\x00", b"\x01\x01"])
+def test_a_query_with_other_counts_is_not_a_plain_one(
+    tmp_path: Path, field: int, count: bytes
+) -> None:
+    query = _raw_query()
+    query = query[:field] + count + query[field + 2 :]
+    frame = Ether() / IP(dst="10.0.2.3") / UDP(sport=40000, dport=53) / Raw(query)
+    verdict = _judge(tmp_path, [(10, frame)], [Allowance("name", dns_name="example.org")])
+    assert verdict.status == "fail", verdict.describe()
+
+
+@pytest.mark.parametrize(
+    ("record", "status"),
+    [
+        (b"\x00\x00\x29", "pass"),
+        (b"\x41\x00\x29", "fail"),  # not owned by the root
+        (b"\x00\x00\x01", "fail"),  # not an EDNS record
+    ],
+)
+def test_the_only_record_of_a_query_is_the_roots_edns(
+    tmp_path: Path, record: bytes, status: str
+) -> None:
+    query = _raw_query(options=b"").replace(b"\x00\x00\x29", record)
+    frame = Ether() / IP(dst="10.0.2.3") / UDP(sport=40000, dport=53) / Raw(query)
+    verdict = _judge(tmp_path, [(10, frame)], [Allowance("name", dns_name="example.org")])
+    assert verdict.status == status, verdict.describe()
+
+
+@pytest.mark.parametrize(
+    ("options", "status"),
+    [
+        (b"\x00\x0a\x00\x10" + b"c" * 16, "pass"),
+        (b"\x00\x0a\x00\x28" + b"c" * 40, "pass"),
+        (b"\x00\x0a\x00\x29" + b"c" * 41, "fail"),
+        (b"\x00\x0a\x01\x08" + b"c" * 8, "fail"),  # says 264 bytes, holds 8
+        (b"\x00\x0c\x00\x02XX", "fail"),
+    ],
+)
+def test_edns_options_are_held_to_their_sizes(tmp_path: Path, options: bytes, status: str) -> None:
+    frame = Ether() / IP(dst="10.0.2.3") / UDP(sport=40000, dport=53)
+    frame /= Raw(_raw_query(options=options))
+    verdict = _judge(tmp_path, [(10, frame)], [Allowance("name", dns_name="example.org")])
+    assert verdict.status == status, verdict.describe()
+
+
+@pytest.mark.parametrize("question", [b"\x07example", b"\x03\xff\xfeA\x00\x00\x01\x00\x01"])
+def test_a_query_that_ends_in_its_name_or_is_not_ascii_escapes(
+    tmp_path: Path, question: bytes
+) -> None:
+    frame = Ether() / IP(dst="10.0.2.3") / UDP(sport=40000, dport=53)
+    frame /= Raw(_raw_query()[:12] + question)
+    verdict = _judge(tmp_path, [(10, frame)], [Allowance("name", dns_name="example")])
+    assert verdict.status == "fail"
+
+
+def test_a_sampled_capture_is_not_a_pass(tmp_path: Path) -> None:
+    report, packets = _capture(tmp_path, [(10, _udp())])
+    assert exposure(report, packets, [RESOLVER]).status == "pass"
+    sampled = report.model_copy(
+        update={"output_mode": "file", "limits_reached": ["max_stored_packets"]}
+    )
+    verdict = exposure(sampled, packets, [RESOLVER])
+    assert verdict.status == "inconclusive"
+    assert "are a sample" in verdict.describe()
+
+
+def test_bytes_that_are_no_padding_are_seen_whatever_they_are(tmp_path: Path) -> None:
+    """In an ARP packet, after a datagram, after both of its lengths, in its options."""
+    from nse.formats.ip import classify
+
+    arp = bytes(Ether() / ARP(pdst="10.0.2.2"))
+    for extra in (b"X" * 4, b"\x01"):
+        assert classify(arp + extra).unparsed
+    datagram = bytes(_udp())
+    assert classify(datagram + b"XX").trailing == 2
+    assert classify(bytes(Ether() / IP(dst="10.0.2.3") / UDP(len=4))).trailing == 4
+    inside = bytes(Ether() / IP(dst="10.0.2.3") / UDP(len=8) / Raw(b"ab"))
+    assert classify(inside + b"cd").trailing == 4
+
+
+@pytest.mark.parametrize(
+    ("options", "read"),
+    [
+        (b"\x01\xfd\x03x", (253,)),  # after a no-operation
+        (b"\x00\x41\x00\x00", (0,)),  # right after the end of the list
+        (b"\x00XX\x00", (0,)),
+        (b"\x01\x01\x01\x02", (2, 0)),  # a kind with no room for its length
+    ],
+)
+def test_tcp_options_are_read_to_the_last_byte(options: bytes, read: tuple[int, ...]) -> None:
+    from nse.formats.ip import classify
+
+    header = struct.pack("!HHIIBBHHH", 1, 53, 0, 0, 6 << 4, 2, 0, 0, 0)
+    frame = bytes(Ether() / IP(dst="10.0.2.3", proto=6) / Raw(header + options))
+    assert classify(frame).tcp_options == read
+
+
+def test_ipv4_fragments_of_two_protocols_do_not_overlap() -> None:
+    from nse.formats.ip import classify, fragments_overlap
+
+    def piece(protocol: int, offset: int) -> Any:
+        packet = IP(dst="10.0.2.3", id=7, frag=offset, flags="MF", proto=protocol)
+        return classify(bytes(Ether() / packet / Raw(bytes(16))))
+
+    assert fragments_overlap([piece(17, 4), piece(17, 5)])
+    assert not fragments_overlap([piece(17, 4), piece(6, 5)])
+
+
+def test_a_query_that_counts_more_records_than_it_holds_is_not_a_plain_one(tmp_path: Path) -> None:
+    query = _raw_query(options=b"")
+    query = query[:10] + b"\x00\x02" + query[12:]
+    frame = Ether() / IP(dst="10.0.2.3") / UDP(sport=40000, dport=53) / Raw(query)
+    verdict = _judge(tmp_path, [(10, frame)], [Allowance("name", dns_name="example.org")])
+    assert verdict.status == "fail"
+
+
+def test_a_follow_up_from_another_boot_is_stray() -> None:
+    from nse.models.capture_report import record_sighting
+
+    sightings: list[Any] = []
+    first, other = "6f1c2b3a-4d5e-4f60-8a9b-0c1d2e3f4a5b", "7f1c2b3a-4d5e-4f60-8a9b-0c1d2e3f4a5b"
+    frames = [
+        beacon_format.clocked_frame("edge", OPEN, first, 1, 1),
+        beacon_format.clocked_frame("", OPEN, other, 2, 2, follow_up=True),
+        beacon_format.clocked_frame("", OPEN, first, 2, 2, follow_up=True),
+    ]
+    outcomes = []
+    for index, raw in enumerate(frames):
+        frame = beacon_format.decode(raw)
+        assert frame is not None
+        outcomes.append(record_sighting(sightings, frame, 1.0, index))
+    assert outcomes == ["recorded", "stray", "recorded"]

@@ -583,3 +583,13 @@ def test_a_shape_known_only_as_a_reply_is_not_absent() -> None:
     verdict = shape_absent(result, [turned], control=control, capture=CAPTURE_OK)  # type: ignore[arg-type]
     assert verdict.absent is None
     assert "behind a NAT" in verdict.describe()
+
+
+def test_a_shape_a_cut_frame_may_hide_is_not_absent() -> None:
+    stimulus = stimuli.tcp_flags(HOST[4], 80, "FPU")
+    result, check = _sent(stimulus), check_shape(_sent(stimulus), _wire(stimulus))
+    for truncated, sufficient, absent in ((0, None, True), (1, True, True), (1, False, None), (1, None, None)):  # fmt: skip
+        fields = {**vars(CAPTURE_OK), "packets_truncated": truncated}
+        capture = SimpleNamespace(**{**fields, "snaplen_sufficient": sufficient})
+        verdict = shape_absent(result, [], control=check, capture=capture)  # type: ignore[arg-type]
+        assert verdict.absent is absent, (truncated, sufficient)

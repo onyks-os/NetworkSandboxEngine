@@ -380,3 +380,39 @@ def test_an_event_outside_the_window_decides_nothing(tmp_path: Path, run: Run) -
     verdict = ordering(report, packets, run.mark, [run.log], clock=clock, window=(LATE, CLOSE))
     assert "the event was not between the window's beacons" in verdict.describe()
     assert verdict.status == "inconclusive"
+
+
+def test_beacons_place_the_window_as_their_tokens_do(tmp_path: Path, run: Run) -> None:
+    report, packets, clock = _opened_at(tmp_path, run, run.mark.boottime + 0.01)
+    window = tuple(b for b in report.beacons_expected if b.token in (LATE, CLOSE))
+    assert len(window) == 2
+    verdict = ordering(report, packets, run.mark, [run.log], clock=clock, window=window)
+    assert "the event was not between the window's beacons" in verdict.describe()
+
+
+@pytest.mark.parametrize("edge", ["opens", "closes"])
+def test_an_event_at_the_edge_of_the_window_is_not_in_it(
+    tmp_path: Path, run: Run, edge: str
+) -> None:
+    """The beacon was captured within the uncertainty of the event: either came first."""
+    at = run.mark.boottime + (-FORK / 4 if edge == "opens" else FORK / 4) - FORK / 2
+    report, packets, clock = _opened_at(tmp_path, run, at)
+    event = clock.to_capture(run.mark.boot_id, run.mark.boottime)
+    [beacon] = [s for s in report.beacons_seen if s.token == LATE]
+    assert event is not None
+    assert (beacon.seen_at < event.time) == (edge == "opens")
+    assert abs(beacon.seen_at - event.time) < event.uncertainty
+    window = (LATE, CLOSE) if edge == "opens" else (OPEN, LATE)
+    verdict = ordering(report, packets, run.mark, [run.log], clock=clock, window=window)
+    assert "the event was not between the window's beacons" in verdict.describe()
+
+
+def test_a_sound_stream_does_not_vouch_for_another(tmp_path: Path, run: Run) -> None:
+    late = [_frame(run, s) for s in _seqs(run, after=True)]
+    report, packets, clock = _capture(tmp_path, run, late)
+    broken = run.log.model_copy(update={"complete": False})
+    both = ordering(report, packets, run.mark, [broken, run.log], clock=clock)
+    assert both.status == "inconclusive", both.describe()
+    sound = ordering(report, packets, run.mark, [run.log, run.log], clock=clock)
+    assert sound.status == "pass"
+    assert sound.attempts == 2 * len(_seqs(run, after=False))

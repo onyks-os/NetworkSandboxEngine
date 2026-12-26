@@ -50,7 +50,6 @@ NOT_YET_USED = {
     "nse.formats.beacon.MIN_FRAME",
     "nse.formats.beacon.VERSION",
     "nse.formats.pcap.PcapContents",
-    "nse.receivers.Receiver",
     "nse.seeded_faults.Outcome",
     "nse.seeded_faults.SeededReport",
     "nse.seeded_faults.SeededResult",
