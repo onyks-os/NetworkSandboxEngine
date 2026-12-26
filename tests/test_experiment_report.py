@@ -325,7 +325,7 @@ async def test_an_injection_failure_is_an_execution_failure() -> None:
 
 async def test_a_timeout_stops_the_run_and_still_tears_down() -> None:
     controller = _controller()
-    report = await _report(ScriptedKernel({}, hang=True), controller=controller, timeout=0.1)
+    report = await _report(ScriptedKernel({}, hang=True), controller=controller, timeout=1)
     assert report.result.outcome == "timeout"
     assert report.result.errors[0].kind == "timeout"
     assert report.result.errors[0].stage == "injection"

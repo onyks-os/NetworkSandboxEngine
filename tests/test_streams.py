@@ -298,8 +298,6 @@ def _running(stdout: bytes, dropped: bool = False) -> RunningStream:
 
 
 def _line(seq: int, **extra: Any) -> bytes:
-    import json
-
     event = {
         "event": "attempt",
         "seq": seq,
