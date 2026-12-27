@@ -18,6 +18,7 @@ import re
 import shlex
 import shutil
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -30,6 +31,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 
 from nse import TerminalEvent, _agents, stimuli, vm
 from nse._agents.beacon import heartbeat_token
@@ -951,11 +953,14 @@ def test_run_process_kills_past_its_timeout(machine: tuple[vm.Machine, FakeGuest
     assert sleeper.wait(5) == -9
 
 
-def test_run_process_never_falls_back_to_root(machine: tuple[vm.Machine, FakeGuest]) -> None:
+def test_run_process_never_falls_back_to_root(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
     m, guest = machine
     if os.getuid() == 0:
         pytest.skip("as root, setpriv can apply any identity")
     before = len(guest.processes)
+    monkeypatch.setattr(m, "agent_context", lambda: None)
     with pytest.raises(ProcessStartError) as caught:
         asyncio.run(m.run_process(["true"], identity=ProcessIdentity(uid=0, gid=0)))
     assert caught.value.reason == "identity_unsupported"
@@ -1483,3 +1488,141 @@ def test_a_plug_that_fails_leaves_no_nic(
     assert not m._running
     with pytest.raises(ValueError, match="has no nic2"):
         m.block(2)
+
+
+def test_copied_files_have_the_mode_asked_for_whatever_the_umask(
+    machine: tuple[vm.Machine, FakeGuest], tmp_path: Path
+) -> None:
+    m, _guest = machine
+    (tmp_path / "in").write_bytes(b"x")
+    guest = tmp_path / "guest-fs"
+    umask = os.umask(0o077)  # Fedora's guest agent has it
+    try:
+        m.copy_from_host(tmp_path / "in", str(guest / "a" / "b" / "plain"))
+        m.copy_from_host(tmp_path / "in", str(guest / "a" / "program"), mode=0o755)
+        (guest / "a" / "open").write_bytes(b"longer than before")
+        (guest / "a" / "open").chmod(0o666)
+        m.copy_from_host(tmp_path / "in", str(guest / "a" / "open"))
+        with pytest.raises(ValueError, match="mode"):
+            m.copy_from_host(tmp_path / "in", str(guest / "x"), mode=-1)
+    finally:
+        os.umask(umask)
+    assert [stat.S_IMODE(p.stat().st_mode) for p in (guest, guest / "a", guest / "a" / "b")] == [
+        0o755
+    ] * 3
+    modes = {
+        p: stat.S_IMODE((guest / "a" / p).stat().st_mode) for p in ("b/plain", "program", "open")
+    }
+    assert modes == {"b/plain": 0o644, "program": 0o755, "open": 0o644}
+    assert (guest / "a" / "open").read_bytes() == b"x"
+
+
+@pytest.mark.parametrize(
+    ("command", "lost"),
+    [
+        ("guest-exec", TimeoutError("no reply")),
+        ("guest-exec-status", TimeoutError("no reply")),
+        ("guest-exec-status", vm.MachineError("guest agent guest-exec-status: no such PID")),
+        ("guest-exec-status", ConnectionResetError("reset")),
+    ],
+)
+def test_waiting_survives_an_agent_that_restarts_but_execute_does_not(
+    machine: tuple[vm.Machine, FakeGuest],
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    lost: Exception,
+) -> None:
+    m, _guest = machine
+    monkeypatch.setattr(vm.time, "sleep", lambda _s: None)
+    real, losses = m._agent, [0]
+
+    def agent(name: str, *args: Any, **options: Any) -> Any:
+        if name == command and losses[0]:
+            losses[0] -= 1
+            raise lost
+        return real(name, *args, **options)
+
+    monkeypatch.setattr(m, "_agent", agent)
+    for call, asked in ((m.wait_until_succeeds, "echo ok"), (m.wait_until_fails, "false")):
+        losses[0] = 2
+        assert call(asked, 30) in ("ok\n", "")
+        assert losses[0] == 0
+    losses[0] = 1
+    with pytest.raises((TimeoutError, vm.MachineError, OSError)):
+        m.execute("true")
+    losses[0] = 10**6
+    with pytest.raises(TimeoutError):
+        m.wait_until_succeeds("true", 0.2)
+
+
+def test_waiting_does_not_retry_a_command_the_agent_refuses(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, _guest = machine
+    real = m._agent
+
+    def agent(name: str, *args: Any, **options: Any) -> Any:
+        if name == "guest-exec":
+            raise vm.MachineError("guest-exec has been disabled")
+        return real(name, *args, **options)
+
+    monkeypatch.setattr(m, "_agent", agent)
+    with pytest.raises(vm.MachineError, match="disabled"):
+        m.wait_until_succeeds("true", 30)
+
+
+CONFINED = "system_u:system_r:virt_qemu_ga_t:s0"
+
+
+def _selinux(m: vm.Machine, monkeypatch: pytest.MonkeyPatch, context: str) -> None:
+    real = m._exec
+
+    def execute(command: str, *args: Any, **options: Any) -> tuple[int, str, str]:
+        if command == "id -Z":
+            return (0, context + "\n", "") if context else (1, "", "id: no SELinux")
+        return real(command, *args, **options)
+
+    monkeypatch.setattr(m, "_exec", execute)
+
+
+def test_a_denied_command_names_the_domain_that_confines_the_agent(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, _guest = machine
+    _selinux(m, monkeypatch, CONFINED)
+    assert m.agent_context() == CONFINED
+    denied = "echo 'mkdir: Permission denied' >&2; exit 1"
+    with pytest.raises(vm.MachineError, match=r"(?s)Permission denied.*virt_qemu_ga_t.*UNCONFINED"):
+        m.succeed(denied)
+    with pytest.raises(TimeoutError, match="virt_qemu_ga_t"):
+        m.wait_until_succeeds(denied, 0.1)
+    with pytest.raises(vm.MachineError) as other:
+        m.succeed("echo 'no such file' >&2; exit 1")
+    assert "virt_qemu_ga_t" not in str(other.value)
+    monkeypatch.setattr(
+        beacons,
+        "agent_report",
+        lambda out: (_ for _ in ()).throw(ValueError("PermissionError(13, 'Permission denied')")),
+    )
+    with pytest.raises(vm.MachineError, match=r"beacon 'start' not sent.*virt_qemu_ga_t"):
+        m.start_capture()
+
+
+@pytest.mark.parametrize("context", ["", "unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023"])
+def test_a_denied_command_blames_no_domain_that_confines_nothing(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch, context: str
+) -> None:
+    m, _guest = machine
+    _selinux(m, monkeypatch, context)
+    assert m.agent_context() == (context or None)
+    with pytest.raises(vm.MachineError) as denied:
+        m.succeed("echo 'Permission denied' >&2; exit 1")
+    assert "SELinux" not in str(denied.value)
+
+
+def test_the_selinux_recipe_is_cloud_config_that_restarts_the_agent_once() -> None:
+    config = yaml.safe_load("#cloud-config\n" + vm.UNCONFINED_AGENT + "packages: [nftables]\n")
+    [script] = config["bootcmd"]
+    assert script.splitlines()[0].endswith("&& exit 0")
+    assert "setenforce" not in script
+    assert subprocess.run(["sh", "-n", "-c", script], check=False).returncode == 0

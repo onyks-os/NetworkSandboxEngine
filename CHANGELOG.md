@@ -6,6 +6,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- `nse.vm` on guests with SELinux enforcing, such as Fedora, where the guest agent
+  is confined and no capture could start. `vm.UNCONFINED_AGENT` is the cloud-config
+  that lifts it, with SELinux still enforcing. `Machine.agent_context()` is the
+  context commands run in, and an error it may explain names it.
+- `Machine.copy_from_host(mode=)`.
+
+### Changed
+
+- `Machine.wait_until_succeeds()` and `wait_until_fails()` try again when the guest
+  agent restarts under the command, while time is left. `execute()` still raises.
+
+### Security
+
+- `Machine.copy_from_host()` left files that any user of the guest could change.
+  They now have mode 0644, or `mode=`; a file that existed gets it too. Missing
+  directories are created with mode 0755, whatever the agent's umask.
+
+### Maintenance
+
+- A Fedora guest is tested in CI, next to the Debian one.
+
 ## [3.4.0] - 2026-12-27
 
 For tests of a transparent proxy, and of machines with several ways out.

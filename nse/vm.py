@@ -34,7 +34,7 @@ that saw nothing; :meth:`Machine.mark` adds more, and their clocks give a
 
 Needs QEMU with KVM, ``qemu-img``, ``genisoimage`` or ``xorriso`` for a seed,
 and in the guest ``qemu-guest-agent`` with ``guest-exec`` allowed, plus
-``python3`` for beacons. Only the standard library and NSE are imported, and
+``python3`` for beacons; with SELinux enforcing, also :data:`UNCONFINED_AGENT`. Only the standard library and NSE are imported, and
 nothing needs root on the host.
 """
 
@@ -48,6 +48,7 @@ import json
 import logging
 import os
 import pwd
+import re
 import resource
 import secrets
 import shlex
@@ -93,11 +94,35 @@ _CHUNK = 1 << 20  # bytes per guest-file read or write
 _MAX_REPLY = 64 << 20
 
 
+#: cloud-config for a guest with SELinux enforcing, such as Fedora, to put in
+#: ``user_data``. The policy confines the guest agent, and with it every command NSE
+#: sends: no beacon can leave. This runs the agent in the domain of an administrator's
+#: login; SELinux stays enforcing. An executable with the agent's own label cannot
+#: enter that domain, hence the ``chcon``. cloud-init runs ``bootcmd`` at every boot,
+#: and only the first may restart the agent: use :meth:`Machine.wait_until_succeeds`
+#: for the first command after it.
+UNCONFINED_AGENT = """\
+bootcmd:
+  - |
+    [ -e /etc/systemd/system/qemu-guest-agent.service.d/unconfined.conf ] && exit 0
+    mkdir -p /etc/systemd/system/qemu-guest-agent.service.d
+    printf '[Service]\\nSELinuxContext=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023\\nUMask=0022\\n' \\
+        > /etc/systemd/system/qemu-guest-agent.service.d/unconfined.conf
+    chcon -t bin_t /usr/bin/qemu-ga
+    systemctl daemon-reload
+    systemctl try-restart qemu-guest-agent
+"""
+_DENIED = re.compile("permission denied|access denied|operation not permitted", re.IGNORECASE)
+
 _STRONG_DIGESTS = frozenset({"sha256", "sha384", "sha512", "sha3_256", "sha3_384", "sha3_512"})
 
 
 class MachineError(RuntimeError):
     """QEMU, its monitor or the guest agent refused, or a guest command failed."""
+
+
+class _AgentLostError(MachineError):
+    """The agent no longer knows a command it started: it restarted."""
 
 
 def verify_image(
@@ -629,6 +654,9 @@ class Machine:
     ) -> tuple[int, str]:
         """Run *command* with ``/bin/sh -c`` as root; its status and stdout.
 
+        Root as the guest agent has it: SELinux may confine the agent, see
+        :meth:`agent_context` and :data:`UNCONFINED_AGENT`.
+
         With *check_return* false, returns ``(-1, "")`` without waiting. Past
         *timeout* the command is killed and ``TimeoutError`` raised; it covers
         the wait for a guest agent that answered before, not the guest's boot.
@@ -664,7 +692,10 @@ class Machine:
         deadline = None if timeout is None else time.monotonic() + timeout
         delay = 0.05
         while True:
-            status: dict[str, Any] = self._agent("guest-exec-status", {"pid": pid})
+            try:
+                status: dict[str, Any] = self._agent("guest-exec-status", {"pid": pid})
+            except MachineError as exc:
+                raise _AgentLostError(str(exc)) from None
             if status.get("exited"):
                 return status
             if deadline is not None and time.monotonic() > deadline:
@@ -745,10 +776,32 @@ class Machine:
         if status is None or status.get("exitcode") != 0:
             detail = "" if status is None else _err(status).decode(errors="replace").strip()
             raise ProcessStartError(
-                f"{self.name}: identity {requested} cannot be applied: {detail[-2000:]}",
+                f"{self.name}: identity {requested} cannot be applied: {detail[-2000:]}"
+                + self._confined(detail),
                 "identity_unsupported",
             )
         return _verified(base64.b64decode(status.get("out-data", "")), requested, self.name)
+
+    def agent_context(self) -> str | None:
+        """The SELinux context the guest's commands run in (``id -Z``); None without SELinux."""
+        status, out, _err = self._exec("id -Z", timeout=60)
+        return out.strip() if status == 0 else None
+
+    def _confined(self, error: str) -> str:
+        """What to add to *error*, when SELinux may be why the guest refused."""
+        if not _DENIED.search(error):
+            return ""
+        try:
+            context = self.agent_context() or ""
+        except (MachineError, OSError):
+            return ""
+        domain = context.split(":")[2] if context.count(":") >= 2 else ""
+        if not domain or "unconfined" in domain:
+            return ""
+        return (
+            f" (SELinux runs the guest agent, and its commands, in the domain {domain}, "
+            "which may be why: see nse.vm.UNCONFINED_AGENT)"
+        )
 
     def succeed(self, *commands: str, timeout: float | None = None) -> str:
         """Run each command; their stdout, or ``MachineError`` at the first that fails."""
@@ -756,7 +809,9 @@ class Machine:
         for command in commands:
             status, out, err = self._exec(command, timeout=timeout)
             if status != 0:
-                raise MachineError(f"{self.name}: {command!r} exited {status}: {err[-2000:]}")
+                raise MachineError(
+                    f"{self.name}: {command!r} exited {status}: {err[-2000:]}{self._confined(err)}"
+                )
             output += out
         return output
 
@@ -771,22 +826,36 @@ class Machine:
         return output
 
     def wait_until_succeeds(self, command: str, timeout: float = 900) -> str:
+        """Run *command* until it exits 0; its stdout, or ``TimeoutError`` past *timeout*.
+
+        It may run again after it did succeed: a try whose reply is lost, because
+        the guest agent restarted, counts as failed. :meth:`execute` raises instead.
+        """
         return self._retry(command, True, timeout)
 
     def wait_until_fails(self, command: str, timeout: float = 900) -> str:
+        """Run *command* until it does not exit 0, as :meth:`wait_until_succeeds` does."""
         return self._retry(command, False, timeout)
 
     def _retry(self, command: str, success: bool, timeout: float) -> str:
         deadline = time.monotonic() + timeout
         while True:
             left = max(deadline - time.monotonic(), 1)
-            status, out, err = self._exec(command, timeout=left)
-            if (status == 0) == success:
-                return out
-            if time.monotonic() > deadline:
-                raise TimeoutError(
-                    f"{self.name}: {command!r} still exits {status} after {timeout}s: {err[-2000:]}"
-                )
+            try:
+                status, out, err = self._exec(command, timeout=left)
+            except (OSError, _AgentLostError) as exc:  # TimeoutError is an OSError
+                if time.monotonic() > deadline:
+                    raise TimeoutError(
+                        f"{self.name}: {command!r}: no status after {timeout}s: {exc}"
+                    ) from exc
+            else:
+                if (status == 0) == success:
+                    return out
+                if time.monotonic() > deadline:
+                    raise TimeoutError(
+                        f"{self.name}: {command!r} still exits {status} after {timeout}s: "
+                        f"{err[-2000:]}{self._confined(err)}"
+                    )
             time.sleep(1)
 
     def wait_for_unit(self, unit: str, timeout: float = 900) -> None:
@@ -810,14 +879,27 @@ class Machine:
         self.wait_until_succeeds(f"ss -Htln 'sport = :{int(port)}' | grep -q .", timeout)
 
     def copy_from_host(
-        self, source: str | os.PathLike[str], target: str, *, timeout: float = 900
+        self,
+        source: str | os.PathLike[str],
+        target: str,
+        *,
+        mode: int = 0o644,
+        timeout: float = 900,
     ) -> None:
-        """Copy one host file to *target* in the guest, creating its directory;
-        ``TimeoutError`` past *timeout*."""
+        """Copy one host file to *target* in the guest; ``TimeoutError`` past *timeout*.
+
+        The file gets *mode*, before its content; directories that are missing are
+        created with mode 0755.
+        """
+        if not 0 <= mode <= 0o7777:
+            raise ValueError(f"mode must be in 0-0o7777, got {mode}")
         self._ready(None)
         deadline = time.monotonic() + timeout
+        directory, file = shlex.quote(os.path.dirname(target) or "."), shlex.quote(target)
+        # The agent makes new files writable by everyone, and leaves the mode of others.
         self.succeed(
-            f"mkdir -p {shlex.quote(os.path.dirname(target) or '.')}", timeout=min(timeout, 60)
+            f"umask 022 && mkdir -p -- {directory} && : > {file} && chmod {mode:o} -- {file}",
+            timeout=min(timeout, 60),
         )
         handle = self._agent("guest-file-open", {"path": target, "mode": "wb"})
         try:
@@ -1176,6 +1258,7 @@ class Machine:
         except ValueError as exc:
             raise MachineError(
                 f"{self.name}: beacon {label!r} not sent ({status}): {exc} {err[-500:]}"
+                + self._confined(f"{exc} {err}")
             ) from None
         if (beacon.token, beacon.label, beacon.iface) != (token, label, iface):
             # The guest chose the beacon: it would place the window where it likes.

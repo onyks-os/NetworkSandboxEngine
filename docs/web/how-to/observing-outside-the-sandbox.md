@@ -286,6 +286,31 @@ the event), or a frame follows the event. Even a complete window claims only
 With several captures, `power_off_captures()` ends them all and returns the
 results by NIC.
 
+**A guest with SELinux enforcing.** `nse.vm` sends its commands through the QEMU
+guest agent. On Fedora the policy confines the agent, and every command with it,
+in the domain `virt_qemu_ga_t`. Commands do run as root there, but no beacon can
+be sent, so no capture can start. Creating files under `/usr/local`,
+`systemd-run` and changing user are refused too. The error then names the domain,
+and `machine.agent_context()` returns the whole context. `vm.UNCONFINED_AGENT`
+is the cloud-config that lifts it, for the agent only:
+
+```python
+machine = vm.Machine(
+    "client", image, workdir, digest=digest,
+    user_data="#cloud-config\n" + vm.UNCONFINED_AGENT + "packages: [nftables]\n",
+)
+machine.start()
+machine.wait_until_succeeds("cloud-init status --wait")
+```
+
+SELinux stays enforcing, and commands run as they do from an administrator's
+login. The recipe acts at the first boot only, where it restarts the agent. A
+command that is running then loses its reply: `execute()` and `succeed()` raise,
+because it may have run. `wait_until_succeeds()` tries again. If your
+configuration has a `bootcmd` of its own, add the recipe's entry to it: YAML
+keeps only one. Do not make SELinux permissive instead: the result would not
+describe the system people use.
+
 **Which packets lie between two beacons.** Every packet `from_pcap` or a live
 capture returns carries `nse_index`, its frame's place in the capture (from
 0), the same count as a sighting's `index`.
