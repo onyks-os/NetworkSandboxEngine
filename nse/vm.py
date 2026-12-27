@@ -73,7 +73,13 @@ from nse.core.paths import resolve, resolve_optional, way
 from nse.core.process import ProcessStartError, _setpriv_args
 from nse.formats import beacon as beacon_format
 from nse.formats import pcap
-from nse.models.capture_report import Beacon, CaptureReport, TerminalEvent
+from nse.models.capture_report import (
+    Beacon,
+    BeaconSighting,
+    CaptureReport,
+    TerminalEvent,
+    record_sighting,
+)
 from nse.models.process import EffectiveIdentity, ProcessIdentity, ProcessResult
 
 __all__ = ["Machine", "MachineError", "verify_image"]
@@ -112,6 +118,7 @@ bootcmd:
     systemctl daemon-reload
     systemctl try-restart qemu-guest-agent
 """
+_SURVIVE = "-p SurviveFinalKillSignal=yes"
 _DENIED = re.compile("permission denied|access denied|operation not permitted", re.IGNORECASE)
 
 _STRONG_DIGESTS = frozenset({"sha256", "sha384", "sha512", "sha3_256", "sha3_384", "sha3_512"})
@@ -1372,11 +1379,11 @@ class Machine:
             raise MachineError(f"{self.name}: no capture is running")
         if not 0 < heartbeat < max_gap:
             raise ValueError("a heartbeat is shorter than max_gap, and longer than 0")
-        beating = []
+        beating, survive = [], self._can_survive_final_kill()
         for nic, capture in sorted(self._running.items()):
             seed, iface = secrets.token_hex(16), self.guest_interface(nic)
             began, launched = time.monotonic(), time.time()
-            self._start_heartbeats(iface, seed, heartbeat, capture.path)
+            self._start_heartbeats(iface, seed, heartbeat, capture.path, survive=survive)
             beating.append((capture, seed, began, launched, time.time() - launched))
         self._agent("guest-shutdown", {"mode": "powerdown"}, reply=False)
         event = self.wait_for_qmp_event("SHUTDOWN", timeout)
@@ -1393,16 +1400,26 @@ class Machine:
                 clock_error=clock_error,
                 interval=heartbeat,
                 max_gap=max_gap,
+                survive=survive,
             )
             results[capture.nic] = report.model_copy(update={"terminal": terminal}), packets
         return results
 
-    def _start_heartbeats(self, iface: str, seed: str, interval: float, path: Path) -> None:
+    def _can_survive_final_kill(self) -> bool:
+        """The guest's systemd has ``SurviveFinalKillSignal`` (255 and later)."""
+        probe = f"systemd-run --quiet --wait --collect {_SURVIVE} true"
+        return self._exec(probe, timeout=60)[0] == 0
+
+    def _start_heartbeats(
+        self, iface: str, seed: str, interval: float, path: Path, *, survive: bool
+    ) -> None:
         plan = {"iface": iface, "label": "heartbeat", "seed": seed, "interval": interval}
         beat = shlex.join(["python3", "-I", "-S", "-c", _agents.source("beacon"), json.dumps(plan)])
         # Without default dependencies systemd does not stop the unit at shutdown: it
-        # lives until the final kill, after every service and its rules are gone.
-        unit = f"systemd-run --quiet --collect -p DefaultDependencies=no {beat}"
+        # lives until the final SIGTERM, after every service and its rules are gone.
+        # systemd then waits for all it signalled before it goes on: _SURVIVE spans that.
+        spared = f" {_SURVIVE}" if survive else ""
+        unit = f"systemd-run --quiet --collect -p DefaultDependencies=no{spared} {beat}"
         self._exec(f"if [ -d /run/systemd/system ]; then {unit}; else {beat}; fi", False, False)
         search = _Search(path, bytes.fromhex(heartbeat_token(seed, 0)))
         deadline = time.monotonic() + 10
@@ -1542,6 +1559,7 @@ def _terminal_event(
     clock_error: float,
     interval: float,
     max_gap: float,
+    survive: bool = False,
 ) -> TerminalEvent:
     """Judge the window *path* holds, which QEMU's SHUTDOWN ended.
 
@@ -1552,14 +1570,17 @@ def _terminal_event(
     blind interval is never understated.
     """
     order = {token: n for n, token in enumerate(tokens)}
-    beats: dict[int, float] = {}
+    heartbeats: list[BeaconSighting] = []
     latest = 0.0
     with pcap.PcapScan(path) as scan:
-        for record in scan:
+        for index, record in enumerate(scan):
             latest = max(latest, record.timestamp)
             frame = beacon_format.decode(record.data)
             if frame is not None and frame.token in order:
-                beats.setdefault(order[frame.token], record.timestamp)
+                record_sighting(heartbeats, frame, record.timestamp, index)
+    beats: dict[int, float] = {}
+    for seen in heartbeats:
+        beats.setdefault(order[seen.token], seen.seen_at)
     times = [beats[n] for n in sorted(beats)]
     at = (times[0] if times else latest) + elapsed
     with pcap.PcapScan(path) as scan:  # again, rather than keep every frame's time
@@ -1571,7 +1592,10 @@ def _terminal_event(
     elif len(beats) != max(beats) + 1:
         problems.append(f"{max(beats) + 1 - len(beats)} heartbeat(s) missing among those read")
     if gaps and max(gaps) > max_gap:
-        problems.append(f"{max(gaps):.3f}s without a heartbeat; at most {max_gap}s allowed")
+        problems.append(
+            f"{max(gaps):.3f}s without a heartbeat; at most {max_gap}s allowed"
+            + ("" if survive else " (the guest's systemd could not be told to spare them)")
+        )
     if after:
         problems.append(f"{after} frame(s) read after the event")
     return TerminalEvent(
@@ -1584,6 +1608,8 @@ def _terminal_event(
         last_heartbeat_at=times[-1] if times else None,
         largest_gap=max(gaps, default=None),
         frames_after=after,
+        heartbeats=tuple(heartbeats),
+        survive_final_kill=survive,
         problems=problems,
     )
 

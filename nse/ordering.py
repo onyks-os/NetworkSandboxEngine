@@ -142,11 +142,18 @@ def ordering(
     ):
         reasons.append("the event was not between the window's beacons")
 
+    # After a power-off's last heartbeat nothing shows that the guest is captured.
+    beaten = report.terminal.last_heartbeat_at if report.terminal is not None else None
+    if beaten is not None and event.time + event.uncertainty > beaten:
+        reasons.append("the event was after the last heartbeat before the power-off")
+
     def inside(boottime: float) -> bool:
-        if phase is None:
+        if phase is None and beaten is None:
             return True
         at = clock.to_capture(mark.boot_id, boottime)
-        return at is not None and phase[0] <= at.time <= phase[1]
+        if at is None or (beaten is not None and at.time + at.uncertainty > beaten):
+            return False
+        return phase is None or phase[0] <= at.time <= phase[1]
 
     attempts, stream_reasons = _tested(streams, mark, side, max_gap_periods, inside)
     reasons += _capture_doubts(report) + stream_reasons

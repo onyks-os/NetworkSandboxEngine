@@ -40,7 +40,7 @@ from nse.models.stimulus import StimulusResult
 #: The last two hold even for an attempt missing from the stream's log (an
 #: *orphan*, such as one sent just before its machine shut down): a packet or
 #: a receipt carrying its probe ID is evidence of its own.
-FateStatus = Literal["not_sent", "refused", "sent_not_seen", "on_wire", "received"]
+FateStatus = Literal["not_sent", "refused", "sent_not_seen", "unknown", "on_wire", "received"]
 
 EndReason = Literal["stopped", "count", "duration"]
 
@@ -525,8 +525,13 @@ class Fate(BaseModel):
         """The attempt exercised the path: it is logged and its socket could be used.
 
         An attempt that ``could_not_run`` produced no packet, so it covers no
-        time: a stream of them is a stream of gaps.
+        time: a stream of them is a stream of gaps. Nor does one that is ``unknown``.
         """
+        return self.ran and self.status != "unknown"
+
+    @property
+    def ran(self) -> bool:
+        """The attempt is logged and its socket could be used: the stream had not stopped."""
         return self.attempt is not None and self.attempt.result.outcome != "could_not_run"
 
 
@@ -587,6 +592,13 @@ class Correlation(BaseModel):
     def orphans(self) -> list[Fate]:
         """Attempts missing from the stream's log that a packet or a receipt shows were sent."""
         return [fate for fate in self.fates if fate.orphan]
+
+    @property
+    def blind(self) -> list[Fate]:
+        """Attempts nobody can judge: not seen, and started after the last heartbeat of a
+        machine that powered off (status ``unknown``). They cover no time, so
+        :attr:`window_end` is before them, and they do not make the rest inconclusive."""
+        return [fate for fate in self.fates if fate.status == "unknown"]
 
     def counts(self) -> dict[str, int]:
         """How many sequence numbers ended in each status."""
@@ -721,6 +733,10 @@ class Correlation(BaseModel):
                 + (", ..." if len(orphans) > 5 else "")
                 + ")"
             )
+        if self.blind:
+            parts.append(
+                f"{len(self.blind)} not judged: after the last heartbeat before the power-off"
+            )
         if self.cut:
             parts.append(f"cut: {self.cut}")
         if self.answered_locally:
@@ -803,7 +819,8 @@ def covered_times(
 
 def capture_spans(fates: Iterable[Fate], *, every: bool = False) -> list[tuple[int, float, float]]:
     """``(seq, earliest, latest)`` on the capture clock of the placed attempts that
-    cover time, in time order: each attempt's capture time widened by its uncertainty."""
+    ran (of all, with *every*), in time order: each attempt's capture time widened by its
+    uncertainty. A gap is a pause of the stream, so those that are unknown are here too."""
     return sorted(
         (
             (
@@ -812,7 +829,7 @@ def capture_spans(fates: Iterable[Fate], *, every: bool = False) -> list[tuple[i
                 fate.capture_time + fate.capture_uncertainty,
             )
             for fate in fates
-            if (fate.covers or (every and fate.attempt is not None))
+            if (fate.ran or (every and fate.attempt is not None))
             and fate.capture_time is not None
             and fate.capture_uncertainty is not None
         ),

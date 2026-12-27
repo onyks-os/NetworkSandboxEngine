@@ -448,7 +448,8 @@ def correlate(  # noqa: C901 - #68: may not grow; refactor only where mutants su
         (times[0][1], times[-1][1]) if times else (None, None)
     )
     if clock is not None:
-        fates, window = _on_capture_clock(stream, fates, clock, problems, seen)
+        last_heartbeat = _last_heartbeat(capture)
+        fates, window = _on_capture_clock(stream, fates, clock, problems, seen, last_heartbeat)
         gaps = _gaps(fates, max_gap_periods * stream.period, capture=True)
     return Correlation(
         period=stream.period,
@@ -876,14 +877,26 @@ def _unlogged(
     return Fate(seq=seq, status=status, attempt=None, on_wire=on_wire, received=received)
 
 
+def _last_heartbeat(capture: CaptureReport | None) -> float:
+    """After it, a guest that powered off no longer showed that its packets are captured."""
+    if capture is None or capture.terminal is None:
+        return float("inf")
+    last = capture.terminal.last_heartbeat_at
+    return float("-inf") if last is None else last
+
+
 def _on_capture_clock(
     stream: StreamLog,
     fates: list[Fate],
     clock: ClockMap,
     problems: list[str],
     seen: dict[int, list[Any]],
+    last_heartbeat: float,
 ) -> tuple[list[Fate], tuple[float | None, float | None]]:
-    """*fates* with their capture times, and the window they span on the capture clock."""
+    """*fates* with their capture times, and the window they span on the capture clock.
+
+    The absence of one that may have started after *last_heartbeat* is not known.
+    """
     if stream.boot_id is None:
         problems.append("the stream's log has no boot_id: it cannot be placed on the capture clock")
     elif clock.boot(stream.boot_id) is None:
@@ -911,11 +924,15 @@ def _on_capture_clock(
             unplaced.append(fate.seq)
             placed.append(fate)
             continue
-        placed.append(
-            fate.model_copy(
-                update={"capture_time": mapped.time, "capture_uncertainty": mapped.uncertainty}
-            )
-        )
+        update: dict[str, Any] = {
+            "capture_time": mapped.time,
+            "capture_uncertainty": mapped.uncertainty,
+        }
+        if fate.on_wire is not True and mapped.time + mapped.uncertainty > last_heartbeat:
+            update["on_wire"] = UNKNOWN
+            if fate.status == "sent_not_seen":
+                update["status"] = "unknown"
+        placed.append(fate.model_copy(update=update))
     if unplaced:
         problems.append(
             f"{len(unplaced)} attempt(s) cannot be placed on the capture clock "

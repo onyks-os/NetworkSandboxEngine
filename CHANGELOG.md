@@ -15,11 +15,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   that lifts it, with SELinux still enforcing. `Machine.agent_context()` is the
   context commands run in, and an error it may explain names it.
 - `Machine.copy_from_host(mode=)`.
+- `ClockMap.from_report()` places a stream that runs until `Machine.power_off()`,
+  so `correlate(clock=)` can judge it. An attempt that started after the last
+  heartbeat and was not seen has the new status `unknown`, is in
+  `Correlation.blind` and covers no time. One that was seen is a leak, as before.
+- `TerminalEvent.heartbeats`, `began_at` and `survive_final_kill`.
 
 ### Changed
 
 - `Machine.wait_until_succeeds()` and `wait_until_fails()` try again when the guest
   agent restarts under the command, while time is left. `execute()` still raises.
+
+- `Machine.power_off()`: the heartbeats survive the final SIGTERM on systemd 255 and
+  later. Without that, a stream with a TCP attempt in flight could leave the last
+  second blind, and fail the default `max_gap` on a healthy guest. The guide shows
+  how to make a stream last as long.
+- `ordering()` is inconclusive when the event is after the last heartbeat, and
+  counts no attempt made after it.
 
 ### Security
 

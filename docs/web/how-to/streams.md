@@ -83,6 +83,7 @@ in `joined` but in neither slice, which is why the slices are taken at
 | `not_sent` | The attempt `could_not_run` (no packet can exist), or its record is missing from the log |
 | `refused` | A socket call failed (`refused`, with its errno) and the capture did not see the packet |
 | `sent_not_seen` | It left the socket, and the capture does not have it |
+| `unknown` | It left the socket after the last heartbeat of a machine that powered off, and the capture does not have it: nothing says whether it left the machine |
 | `on_wire` | The capture has it; the receiver does not (or there is no receiver) |
 | `received` | The receiver logged it |
 

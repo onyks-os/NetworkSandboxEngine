@@ -30,6 +30,7 @@ from nse import (
     Ordering,
     StimulusStream,
     StreamLog,
+    TerminalEvent,
     _agents,
     ordering,
     stimuli,
@@ -416,3 +417,26 @@ def test_a_sound_stream_does_not_vouch_for_another(tmp_path: Path, run: Run) -> 
     sound = ordering(report, packets, run.mark, [run.log, run.log], clock=clock)
     assert sound.status == "pass"
     assert sound.attempts == 2 * len(_seqs(run, after=False))
+
+
+def _ended(report: CaptureReport, last_heartbeat: float) -> CaptureReport:
+    terminal = TerminalEvent(
+        event="SHUTDOWN", at=last_heartbeat + 1e6, clock_error=0.1, heartbeat_interval=0.2,
+        max_gap=1.0, heartbeats_seen=1, last_heartbeat_at=last_heartbeat, frames_after=0,
+    )  # fmt: skip
+    return report.model_copy(update={"terminal": terminal})
+
+
+def test_nothing_is_vouched_for_after_the_last_heartbeat(tmp_path: Path, run: Run) -> None:
+    report, packets, clock = _capture(tmp_path, run, [])
+    event = run.mark.boottime + OFFSET
+    options: dict[str, Any] = {"clock": clock, "side": "after", "require_allowed": False}
+
+    whole = ordering(_ended(report, event + 1e3), packets, run.mark, [run.log], **options)
+    assert whole.status == "pass", whole.describe()
+    late = ordering(_ended(report, event - 0.001), packets, run.mark, [run.log], **options)
+    assert late.status == "inconclusive"
+    assert "after the last heartbeat" in late.describe()
+    last = max(a.started_boottime or 0.0 for a in run.log.attempts) + OFFSET
+    cut = ordering(_ended(report, last - 1e-4), packets, run.mark, [run.log], **options)
+    assert cut.attempts == whole.attempts - 1  # the last one shows nothing
