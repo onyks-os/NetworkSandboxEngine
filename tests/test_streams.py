@@ -1509,3 +1509,101 @@ def test_streams_start_far_from_each_other_unless_told_where() -> None:
     assert min(b - a for a, b in itertools.pairwise(ports)) > 2000
     told = StimulusStream(stimuli.tcp_connect("127.0.0.1", 9, source_port=5000), period=0.2)
     assert told.plan("0" * 16)["source_port"] == 5000
+
+
+# --------------------------------------------------------------------------- a power-off
+
+
+def _powered_off(problems: tuple[str, ...] = ()) -> Any:
+    """Heartbeats from 109.0 to 110.0 on boot "boot", and the event at 110.5."""
+    from nse import TerminalEvent
+    from nse.models.capture_report import BeaconSighting, SenderClock
+
+    def sighting(n: int, label: str, at: float) -> BeaconSighting:
+        clock = SenderClock(
+            boot_id="boot",
+            monotonic_before=at,
+            boottime_before=at,
+            monotonic_after=at + 0.01,
+            boottime_after=at + 0.01,
+        )
+        return BeaconSighting(
+            label=label, token=f"{n:032x}", seen_at=at + 0.005, index=n, clock=clock
+        )
+
+    beats = tuple(sighting(n, "heartbeat", 109.0 + 0.2 * n) for n in range(6))
+    terminal = TerminalEvent(
+        event="SHUTDOWN",
+        at=110.5,
+        clock_error=0.1,
+        heartbeat_interval=0.2,
+        max_gap=1.0,
+        heartbeats_seen=6,
+        last_heartbeat_at=beats[-1].seen_at,
+        largest_gap=0.5,
+        frames_after=0,
+        problems=list(problems),
+        heartbeats=beats,
+        survive_final_kill=True,
+    )
+    return _capture().model_copy(
+        update={"beacons_seen": [sighting(9, "start", 100.0)], "terminal": terminal}
+    )
+
+
+def _until_power_off(last: Any, *seen: int) -> Any:
+    from nse import ClockMap
+
+    log = _on_boot(*(_attempt(s, 109.0 + 0.1 * s) for s in range(1, 10)), *last)
+    report = _powered_off()
+    packets = [_packet(s) for s in seen]
+    return correlate(log, packets, capture=report, clock=ClockMap.from_report(report))
+
+
+def test_the_attempts_after_the_last_heartbeat_are_unknown_and_the_rest_is_judged() -> None:
+    joined = _until_power_off([_attempt(s, 109.0 + 0.1 * s) for s in range(10, 15)])
+    assert joined.conclusive, joined.describe()
+    assert joined.counts() == {"sent_not_seen": 9, "unknown": 5}
+    assert [fate.seq for fate in joined.blind] == [10, 11, 12, 13, 14]  # 10: at the edge
+    assert all(fate.on_wire is UNKNOWN and not fate.covers for fate in joined.blind)
+    assert not any(fate.conclusive for fate in joined.blind)
+    assert joined.window_end == pytest.approx(109.9, abs=0.02)
+    assert "5 not judged" in joined.describe()
+    placed = {fate.seq: fate.capture_uncertainty for fate in joined.fates}
+    assert placed[14] == pytest.approx(2 * placed[1])
+
+
+def test_a_leak_after_the_last_heartbeat_is_a_leak() -> None:
+    joined = _until_power_off([_attempt(s, 109.0 + 0.1 * s) for s in (10, 11, 12)], 11)
+    assert [fate.seq for fate in joined.with_status("on_wire")] == [11]
+    assert [fate.seq for fate in joined.blind] == [10, 12]
+
+
+def test_an_attempt_the_guest_refused_stays_refused_and_covers_its_time() -> None:
+    joined = _until_power_off(
+        [_attempt(s, 109.0 + 0.1 * s, "refused", "send") for s in range(10, 14)]
+    )
+    assert joined.conclusive, joined.describe()
+    assert joined.counts() == {"sent_not_seen": 9, "refused": 4}
+    assert joined.blind == []
+    assert joined.window_end == pytest.approx(110.3, abs=0.02)
+
+
+@pytest.mark.parametrize(
+    "case", ["after the event", "another boot", "the event vouches for nothing"]
+)
+def test_what_the_power_off_does_not_cover_is_not_placed(case: str) -> None:
+    from nse import ClockMap
+
+    report = _powered_off(("1 heartbeat(s) missing",) if "nothing" in case else ())
+    clock = ClockMap.from_report(report)
+    boot, at = ("other" if "boot" in case else "boot"), (110.6 if "after" in case else 110.3)
+    assert clock.to_capture(boot, at) is None
+    assert clock.to_capture("boot", 109.9) is not None  # the heartbeats are used all the same
+
+
+def test_a_clock_map_from_a_report_without_a_power_off_is_that_of_its_beacons() -> None:
+    from nse import ClockMap
+
+    report = _powered_off().model_copy(update={"terminal": None})
+    assert ClockMap.from_report(report) == ClockMap.from_beacons(report.beacons_seen)

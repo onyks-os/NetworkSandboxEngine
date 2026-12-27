@@ -208,6 +208,18 @@ class TerminalEvent(BaseModel):
         description="Longest time between two heartbeats read, or the last one and the event.",
     )
     frames_after: int = Field(ge=0, description="Frames the capture read after the event.")
+    heartbeats: tuple[BeaconSighting, ...] = Field(
+        default=(),
+        repr=False,
+        description="Every heartbeat frame the capture read, in order: a token that is there "
+        "twice was repeated or forged. ClockMap.from_report() places the guest's clock by them.",
+    )
+    survive_final_kill: bool = Field(
+        default=False,
+        description="The guest's systemd was told to leave the heartbeats alive when it kills "
+        "what is left at the end of a shutdown (SurviveFinalKillSignal, systemd 255). If "
+        "False, they may have died well before the machine did.",
+    )
     problems: list[str] = Field(
         default_factory=list, description="Why the event cannot close the window; empty if it can."
     )
@@ -218,6 +230,11 @@ class TerminalEvent(BaseModel):
         """Seconds between the last heartbeat read and the event, at most: the claim is
         "nothing left, apart from at most this long before power-off"."""
         return None if self.last_heartbeat_at is None else self.at - self.last_heartbeat_at
+
+    @property
+    def began_at(self) -> float | None:
+        """When the first heartbeat was captured: NSE asks for the power-off right after it."""
+        return self.heartbeats[0].seen_at if self.heartbeats else None
 
 
 class CaptureReport(BaseModel):

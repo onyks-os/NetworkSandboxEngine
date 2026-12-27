@@ -17,8 +17,9 @@ A reboot starts both clocks again, so a mapping is only valid for the boot
 its beacons came from.
 
 The map never guesses. A time is mapped only when the boot has a mapping and
-the time lies between that boot's first and last beacon; anything else is
-``None``. In particular, a boot with a single beacon maps only the instant
+the time lies between that boot's first and last beacon, or, with
+:meth:`ClockMap.from_report`, between the last one and the machine's power-off;
+anything else is ``None``. In particular, a boot with a single beacon maps only the instant
 of that beacon.
 """
 
@@ -30,7 +31,7 @@ from collections.abc import Iterable
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from nse.models.capture_report import BeaconSighting
+from nse.models.capture_report import BeaconSighting, CaptureReport
 
 
 class MappedTime(BaseModel):
@@ -62,10 +63,25 @@ class BootClock(BaseModel):
         description="Each beacon's CLOCK_BOOTTIME just after it was sent, and the capture "
         "time it was seen at, in sending order.",
     )
+    ended_at: float | None = Field(
+        default=None,
+        description="When the machine powered off, on the capture's clock, if a report "
+        "vouches for it: the map covers the time from the last beacon to it too.",
+    )
 
     def covers(self, boottime: float) -> bool:
         """*boottime* lies between this boot's first and last beacon."""
         return self.first_boottime <= boottime <= self.last_boottime
+
+    def place(self, boottime: float) -> MappedTime | None:
+        """*boottime* on the capture's clock; None where the map does not reach."""
+        time = boottime + self.offset
+        if self.covers(boottime):
+            return MappedTime(time=time, uncertainty=self.uncertainty)
+        if self.ended_at is None or not self.last_boottime < boottime or time > self.ended_at:
+            return None
+        # No later beacon bounds the offset there: allow it to move as much again.
+        return MappedTime(time=time, uncertainty=2 * self.uncertainty)
 
 
 class ClockMap(BaseModel):
@@ -137,6 +153,33 @@ class ClockMap(BaseModel):
             )
         return cls(boots=tuple(boots), problems=tuple(problems))
 
+    @classmethod
+    def from_report(cls, report: CaptureReport) -> ClockMap:
+        """The map *report* supports: its beacons, and the heartbeats of a power-off.
+
+        When the power-off closes the window (``terminal.problems`` is empty), the
+        map of the boot it ended reaches to it, past the last heartbeat. A time
+        there is placed with twice the uncertainty.
+        """
+        terminal = report.terminal
+        beats = () if terminal is None else terminal.heartbeats
+        clock = cls.from_beacons([*report.beacons_seen, *beats])
+        times_seen = Counter(beat.token for beat in beats)
+        once = [beat.clock for beat in beats if beat.clock and times_seen[beat.token] == 1]
+        last = once[-1] if once else None
+        if terminal is None or terminal.problems or last is None:
+            return clock
+        return clock.model_copy(
+            update={
+                "boots": tuple(
+                    boot.model_copy(update={"ended_at": terminal.at})
+                    if boot.boot_id == last.boot_id
+                    else boot
+                    for boot in clock.boots
+                )
+            }
+        )
+
     def boot(self, boot_id: str | None) -> BootClock | None:
         """The mapping for *boot_id*, or None."""
         for boot in self.boots:
@@ -161,9 +204,7 @@ class ClockMap(BaseModel):
     def to_capture(self, boot_id: str | None, boottime: float | None) -> MappedTime | None:
         """*boottime* of boot *boot_id* on the capture's clock; None if it cannot be placed."""
         boot = self.boot(boot_id)
-        if boot is None or boottime is None or not boot.covers(boottime):
-            return None
-        return MappedTime(time=boottime + boot.offset, uncertainty=boot.uncertainty)
+        return None if boot is None or boottime is None else boot.place(boottime)
 
 
 class EventMark(BaseModel):

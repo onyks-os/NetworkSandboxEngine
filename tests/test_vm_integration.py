@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shlex
 import struct
 import time
 from pathlib import Path
@@ -17,7 +18,8 @@ from typing import Any
 
 import pytest
 
-from nse import stimuli, vm
+from nse import StimulusStream, StreamLog, correlate, stimuli, vm
+from nse.agents import write_agents
 from nse.models.clock import ClockMap
 from nse.models.process import ProcessIdentity
 
@@ -65,8 +67,18 @@ def test_a_guest_end_to_end(tmp_path: Path) -> None:
     assert IMAGE
     assert CHECKSUMS
     assert vm.verify_image(IMAGE, checksums=CHECKSUMS).startswith("sha512:")
+    port = []
+    for name in ("udp", "tcp"):
+        port += ["-chardev", f"file,id={name},path={tmp_path / name}.log"]
+        port += ["-device", f"virtserialport,chardev={name},name=nse.{name}"]
     with vm.Machine(
-        "guest", IMAGE, tmp_path, user_data=CLOUD_CONFIG, checksums=CHECKSUMS, disk_size=8 << 30
+        "guest",
+        IMAGE,
+        tmp_path,
+        user_data=CLOUD_CONFIG,
+        checksums=CHECKSUMS,
+        disk_size=8 << 30,
+        qemu_args=port,
     ) as m:
         m.start()
         m.wait_for_agent(900)
@@ -201,6 +213,21 @@ def test_a_guest_end_to_end(tmp_path: Path) -> None:
         m.wait_until_succeeds(f"ip link show {other} | grep -q LOWER_UP", 30)
         m.mark("plugged", second)  # with no beacon the window would vouch for nothing
         m.start_capture(0)
+        # Two streams to the end. The TCP one has attempts in flight when systemd stops
+        # everything, and made the last stretch blind (#172).
+        agent = write_agents(tmp_path / "agents")["stimulus"]
+        m.copy_from_host(agent, "/opt/nse/stimulus-agent.py")
+        udp = StimulusStream(stimuli.udp("10.0.2.77", 9), period=0.2)
+        tcp = StimulusStream(stimuli.tcp_connect("10.0.2.77", 9), period=0.2)
+        plans = {"udp": udp.agent_plan(), "tcp": tcp.agent_plan()}
+        for name, (plan, _stream_id) in plans.items():
+            m.succeed(
+                "systemd-run --uid=nobody -p DefaultDependencies=no "
+                "-p SurviveFinalKillSignal=yes "
+                f"-p StandardOutput=file:/dev/virtio-ports/nse.{name} "
+                f"python3 -I -S /opt/nse/stimulus-agent.py {shlex.quote(plan)}"
+            )
+        time.sleep(3)
         ended = m.power_off_captures(timeout=120)
         assert sorted(ended) == [0, second]
         for report, _packets in ended.values():
@@ -208,6 +235,23 @@ def test_a_guest_end_to_end(tmp_path: Path) -> None:
             assert report.terminal is not None
             assert report.terminal.problems == [], report.terminal
             assert report.window_complete is True, report.errors
+            assert report.terminal.survive_final_kill is True
+        report, packets = ended[0]
+        assert report.terminal is not None
+        assert report.terminal.began_at is not None
+        # Only UDP is judged: a TCP attempt in flight at the end may never be logged, and
+        # its SYN would not say whose it is.
+        output = (tmp_path / "udp.log").read_bytes()
+        attempts = StreamLog.parse(
+            output, plans["udp"][1], final=True, stream=udp, machine_gone=True
+        )
+        joined = correlate(attempts, packets, capture=report, clock=ClockMap.from_report(report))
+        print(joined.describe())
+        assert joined.conclusive, joined.describe()
+        assert joined.window_end is not None
+        assert joined.window_end > report.terminal.began_at
+        late = [f.capture_time for f in joined.with_status("on_wire") if f.capture_time]
+        assert max(late) > report.terminal.began_at  # they left during the shutdown
         assert m.process is not None
         assert m.process.returncode == 0
     assert not (tmp_path / "guest" / "disk.qcow2").exists()

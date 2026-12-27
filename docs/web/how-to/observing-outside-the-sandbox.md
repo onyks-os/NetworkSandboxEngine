@@ -286,6 +286,63 @@ the event), or a frame follows the event. Even a complete window claims only
 With several captures, `power_off_captures()` ends them all and returns the
 results by NIC.
 
+At the end of a shutdown systemd sends SIGTERM to every process left and waits
+for them before it goes on. NSE asks it to spare the heartbeats
+(`SurviveFinalKillSignal=yes`, systemd 255 and later), and
+`report.terminal.survive_final_kill` says whether it could. On an older guest
+the heartbeats die at that SIGTERM. If something is slow to end, such as a
+stream with a TCP attempt in flight, the default `max_gap` of 1 s can then be
+exceeded on a healthy guest: raise it, and accept the longer blind interval.
+
+**A stream that runs until the machine is off.** Give it the same setting as the
+heartbeats. With the heartbeats alone, the window looks covered while nothing
+is tried any more. Its log must leave the guest as it is written, and not go to
+the guest's disk, which is being unmounted: use a virtio serial port that QEMU
+writes to a file of the host.
+
+```python
+machine = vm.Machine(
+    "client", image, workdir, digest=digest, user_data=user_data,
+    qemu_args=["-chardev", f"file,id=stream,path={log_path}",
+               "-device", "virtserialport,chardev=stream,name=nse.stream"],
+)
+machine.start()
+machine.copy_from_host(write_agents(directory)["stimulus"], "/opt/nse/stimulus-agent.py")
+stream = StimulusStream(stimuli.udp("192.0.2.1", 9999), period=0.2)
+plan, stream_id = stream.agent_plan()
+
+machine.start_capture()
+machine.succeed(
+    "systemd-run --uid=nobody -p DefaultDependencies=no -p SurviveFinalKillSignal=yes "
+    "-p StandardOutput=file:/dev/virtio-ports/nse.stream "
+    f"python3 -I -S /opt/nse/stimulus-agent.py {shlex.quote(plan)}"
+)
+report, packets = machine.power_off()
+
+log = StreamLog.parse(log_path.read_bytes(), stream_id, final=True, stream=stream,
+                      machine_gone=True)
+joined = correlate(log, packets, capture=report, clock=ClockMap.from_report(report))
+assert joined.conclusive, joined.describe()
+assert not joined.with_status("on_wire", "received")
+assert report.terminal.at - joined.window_end < 1.0   # your own limit
+```
+
+`ClockMap.from_report()` also uses the heartbeats, and reaches to the power-off
+when `terminal.problems` is empty. **What started after the last heartbeat, or
+may have, is `unknown` unless the capture has it.** Such attempts are in
+`joined.blind`. They cover no time, so `window_end` is before them, and they do
+not make the rest inconclusive. One that was seen is `on_wire`: a leak. One that
+the guest refused stays `refused`. `report.terminal.began_at` is when the
+shutdown began; a control without the protection needs attempts on the wire after
+it, to show that this phase could see a leak.
+
+**A TCP attempt in flight at the end may be missing from the log.** It is logged
+when it ends, and the machine may be off first. A SYN carries no probe ID, so if a
+later attempt was logged, `correlate()` is inconclusive: the capture cannot say
+whether the missing one left. This happens where connections are dropped and wait
+for their timeout, not where they are refused or answered at once. UDP attempts are
+logged as they are sent, and carry their ID.
+
 **A guest with SELinux enforcing.** `nse.vm` sends its commands through the QEMU
 guest agent. On Fedora the policy confines the agent, and every command with it,
 in the domain `virt_qemu_ga_t`. Commands do run as root there, but no beacon can
@@ -421,7 +478,9 @@ The map never guesses:
   one boot never map another.
 - **Only between its beacons.** A time before the first or after the last
   beacon of its boot is not extrapolated. With a single beacon, the map covers
-  only that beacon's instant.
+  only that beacon's instant. The one exception is a power-off that closes the
+  window: `ClockMap.from_report()` then reaches from the last heartbeat to it,
+  with twice the uncertainty.
 - **Not mappable is `None`.** `clock.to_capture(boot_id, boottime)` returns a
   `MappedTime` (time and uncertainty), or `None`, never an estimate.
 - **Unusable beacons are listed.** Beacons without a clock, without a

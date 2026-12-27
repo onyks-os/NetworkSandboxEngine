@@ -33,7 +33,7 @@ from unittest.mock import MagicMock
 import pytest
 import yaml
 
-from nse import TerminalEvent, _agents, stimuli, vm
+from nse import CaptureReport, ClockMap, TerminalEvent, _agents, stimuli, vm
 from nse._agents.beacon import heartbeat_token
 from nse.core import beacons
 from nse.core.process import ProcessStartError
@@ -111,6 +111,7 @@ class FakeGuest:
         self.refuse_dump = False
         self.boot = BOOT
         self.beats: list[tuple[int, float]] = [(0, -0.4), (1, -0.2), (2, -0.1)]
+        self.systemd, self.beating = 257, ""
         self.seeds: dict[int, str] = {}  # of the heartbeats, by NIC
         self.last_words: list[tuple[bytes, float]] = []  # frames around the power-off
         self.process = subprocess.Popen(["sleep", "60"])
@@ -196,7 +197,10 @@ class FakeGuest:
             return {}
         if name == "guest-exec":
             argv = [args["path"], *args.get("arg", [])]
-            if argv[:2] == ["/bin/sh", "-c"] and "systemd-run" in argv[2]:
+            if argv[:2] == ["/bin/sh", "-c"] and "systemd-run" in argv[2] and "{" not in argv[2]:
+                argv = ["/bin/true" if self.systemd >= 255 else "/bin/false"]
+            elif argv[:2] == ["/bin/sh", "-c"] and "systemd-run" in argv[2]:
+                self.beating = argv[2]
                 plan = argv[2][argv[2].rindex('{"iface"') : argv[2].rindex("}") + 1]
                 self.seeds[_nic(json.loads(plan)["iface"])] = json.loads(plan)["seed"]
                 self._beat(_nic(json.loads(plan)["iface"]), 0, time.time())
@@ -260,7 +264,10 @@ class FakeGuest:
 
     def _beat(self, nic: int, n: int, at: float) -> None:
         self.pcap = self.pcaps[nic]
-        self._write(clocked_frame("heartbeat", heartbeat_token(self.seeds[nic], n), BOOT, 1, 1), at)
+        clock, token = int(at * 1e9), heartbeat_token(self.seeds[nic], n)
+        for follow_up in (False, True):
+            frame = clocked_frame("heartbeat", token, BOOT, clock, clock, follow_up=follow_up)
+            self._write(frame, at)
 
     def _die(self) -> None:
         """Beat until the power-off, which comes 0.4 s after the first heartbeat."""
@@ -886,7 +893,7 @@ def test_power_off_needs_a_capture_a_sane_interval_and_heartbeats(
     with monkeypatch.context() as patch:
         patch.setattr(vm.time, "monotonic", lambda: float(next(clock)))
         with pytest.raises(vm.MachineError, match="no heartbeat reached the capture"):
-            m._start_heartbeats("eth0", "0" * 32, 0.1, m._running[0].path)
+            m._start_heartbeats("eth0", "0" * 32, 0.1, m._running[0].path, survive=True)
     assert guest.process.poll() is None  # not powered off: nothing would have watched it
 
 
@@ -1626,3 +1633,60 @@ def test_the_selinux_recipe_is_cloud_config_that_restarts_the_agent_once() -> No
     assert script.splitlines()[0].endswith("&& exit 0")
     assert "setenforce" not in script
     assert subprocess.run(["sh", "-n", "-c", script], check=False).returncode == 0
+
+
+def test_the_heartbeats_survive_the_final_kill_where_systemd_allows_it(
+    machine: tuple[vm.Machine, FakeGuest],
+) -> None:
+    m, guest = machine
+    m.start_capture()
+    report, _packets = m.power_off()
+    terminal = report.terminal
+    assert terminal is not None
+    assert "SurviveFinalKillSignal=yes" in guest.beating
+    assert terminal.survive_final_kill is True
+    assert [seen.label for seen in terminal.heartbeats] == ["heartbeat"] * 3
+    assert terminal.began_at == terminal.heartbeats[0].seen_at
+    assert all(seen.clock and seen.clock.bracketed for seen in terminal.heartbeats)
+    assert "heartbeat" not in {seen.label for seen in report.beacons_seen}
+
+
+def test_a_guest_with_an_older_systemd_powers_off_and_the_report_says_so(
+    machine: tuple[vm.Machine, FakeGuest],
+) -> None:
+    m, guest = machine
+    guest.systemd, guest.beats = 252, [(0, -0.4)]
+    m.start_capture()
+    report, _packets = m.power_off(heartbeat=0.1, max_gap=0.35)
+    assert report.terminal is not None
+    assert "SurviveFinalKillSignal" not in guest.beating
+    assert report.terminal.survive_final_kill is False
+    assert "could not be told to spare them" in " ".join(report.terminal.problems)
+
+
+def test_a_repeated_heartbeat_is_kept_twice_and_the_clock_map_uses_neither(tmp_path: Path) -> None:
+    tokens, path = [f"{n:032x}" for n in range(3)], tmp_path / "x.pcap"
+    frames = [
+        (clocked_frame("heartbeat", tokens[n], boot, int(at * 1e9), int(at * 1e9), follow_up=f), at)
+        for n, boot, at in (
+            (0, BOOT, 10.0),
+            (1, BOOT, 10.2),
+            (2, BOOT, 10.4),
+            (2, BOOT[::-1], 10.5),
+        )
+        for f in (False, True)
+    ]
+    header = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+    path.write_bytes(header + b"".join(_pcap_record(frame, 5000 + at) for frame, at in frames))
+    terminal = vm._terminal_event(
+        path, tokens, elapsed=0.6, clock_error=0.0, interval=0.2, max_gap=1.0, survive=True
+    )
+    assert [seen.token for seen in terminal.heartbeats] == [*tokens, tokens[2]]
+    report, _packets = CaptureReport.from_pcap(path)
+    clock = ClockMap.from_report(
+        report.model_copy(update={"terminal": terminal, "beacons_seen": []})
+    )
+    [boot] = clock.boots
+    assert (boot.boot_id, boot.beacons, boot.last_boottime) == (BOOT, 2, 10.2)
+    assert boot.ended_at == terminal.at
+    assert any("seen 2 times" in problem for problem in clock.problems)
