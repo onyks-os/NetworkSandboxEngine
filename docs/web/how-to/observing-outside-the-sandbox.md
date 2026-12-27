@@ -308,7 +308,9 @@ login. The recipe acts at the first boot only, where it restarts the agent. A
 command that is running then loses its reply: `execute()` and `succeed()` raise,
 because it may have run. `wait_until_succeeds()` tries again. If your
 configuration has a `bootcmd` of its own, add the recipe's entry to it: YAML
-keeps only one. Do not make SELinux permissive instead: the result would not
+keeps only one. `cloud-init status --wait` exits 2, not 0, after an error that
+cloud-init recovered from, so the example would then wait until its timeout: run
+`cloud-init status --long` to read the error. Do not make SELinux permissive instead: the result would not
 describe the system people use.
 
 **Which packets lie between two beacons.** Every packet `from_pcap` or a live

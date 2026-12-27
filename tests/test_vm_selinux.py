@@ -58,7 +58,11 @@ def test_the_recipe_makes_everything_work_with_selinux_enforcing(tmp_path: Path)
     (tmp_path / "in").write_text("x")
     with _machine("recipe", tmp_path, vm.UNCONFINED_AGENT) as m:
         m.start()
-        m.wait_until_succeeds("cloud-init status --wait", 300)
+        # `cloud-init status --wait` exits 2 for good after an error it recovered from.
+        m.wait_until_succeeds("test -e /var/lib/cloud/instance/boot-finished", 300)
+        status, output = m.execute("cloud-init status --long")
+        print(output)
+        assert status in (0, 2), output
         assert m.succeed("getenforce") == "Enforcing\n"
         context = m.agent_context()
         assert context is not None
