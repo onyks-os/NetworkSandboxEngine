@@ -536,16 +536,20 @@ def _recognisable(result: StimulusResult) -> bool:
     return result.outcome == "could_not_run"  # it sent none
 
 
+def _holes(stream: StreamLog) -> int:
+    """How many attempts before the last logged one are not in the log."""
+    return max(attempt.seq for attempt in stream.attempts) - len(stream.attempts)
+
+
 def _unrecognisable(stream: StreamLog, packets: Iterable[Any] | None) -> list[str]:
     """Problems when attempts of a TCP stream could not be told in the capture."""
     if packets is None or not stream.attempts or stream.attempts[0].result.transport != "tcp":
         return []
     problems = []
-    missing = max(attempt.seq for attempt in stream.attempts) - len(stream.attempts)
-    if missing > 0:
+    if stream.cut is None and _holes(stream):  # of a cut log, _unnamed_syns() judges the SYNs
         problems.append(
-            f"{missing} attempt(s) are not in the stream's log, and a bare SYN carries no probe "
-            "ID: the capture cannot say whether they left"
+            f"{_holes(stream)} attempt(s) are not in the stream's log, and a bare SYN carries no "
+            "probe ID: the capture cannot say whether they left"
         )
     results = [attempt.result for attempt in stream.attempts]
     unknown = sum(not _recognisable(result) for result in results)
@@ -598,7 +602,7 @@ def _hidden(
         if attempt.result.outcome != "could_not_run" and not _found(index, attempt, floors)
     ]
     doubts = _unnamed_syns(stream, packets, floors, nat, bool(missing))
-    if not missing:
+    if not missing and not _holes(stream):
         return doubts
     template = stream.attempts[0].result
     unread = probe_packets.unreadable(packets)  # counted by _capture_doubts()
@@ -644,26 +648,42 @@ def _unnamed_syns(
     nat: bool,
     missing: bool,
 ) -> list[str]:
-    """Doubts about SYNs from a source port the log does not name: whose are they?
+    """Doubts about SYNs the log does not account for: whose are they?
 
     A bare SYN is known only by the port the log gives, and a NAT or a false log
     makes that wrong. When no attempt is *missing* they are somebody else's,
-    unless the log was cut and the stream went on.
+    unless the log was cut and the stream went on. An attempt a cut log lacks
+    left no such SYN if none is here, whether it is a hole or after the end.
     """
     if stream.attempts[0].result.transport != "tcp":
         return []
     results = [attempt.result for attempt in stream.attempts]
     if stream.cut is None and not missing:
         return []
-    syns = _after(
-        probe_packets.unclaimed_syns(results, packets, nat=nat), min(floors.values(), default=None)
-    )
-    if not syns:
-        return []
-    return [
-        f"{len(syns)} SYN(s) in the capture match no logged attempt: a source NAT may hide whose "
-        "they are, the log may be wrong, or the stream may have gone on after its last logged one"
-    ]
+    packets = _after(packets, min(floors.values(), default=None))
+    doubts = []
+    syns = probe_packets.unclaimed_syns(results, packets, nat=nat)
+    if syns:
+        doubts.append(
+            f"{len(syns)} SYN(s) in the capture match no logged attempt: a source NAT may hide "
+            "whose they are, the log may be wrong, or the stream may have gone on after its last "
+            "logged one"
+        )
+    if stream.cut is None:
+        return doubts
+    more = probe_packets.unlogged_connections(results, packets, nat=nat)
+    if more:
+        doubts.append(
+            f"the capture has {more} connection(s) more than were logged from the same source "
+            "ports: they may be of attempts the log lacks"
+        )
+    ports = [result.source.port for result in results if result.source is not None]
+    if _holes(stream) and len(set(ports)) < len(ports):
+        doubts.append(
+            f"{_holes(stream)} attempt(s) are not in the stream's log, and a source port was used "
+            "more than once: a SYN from it may be theirs"
+        )
+    return doubts
 
 
 @functools.cache
@@ -885,6 +905,14 @@ def _last_heartbeat(capture: CaptureReport | None) -> float:
     return float("-inf") if last is None else last
 
 
+def _may_start_after(moment: float, seq: int, stream: StreamLog, clock: ClockMap) -> bool:
+    """The attempt *seq*, which the log lacks, may have started after *moment*. It started no
+    later than the next logged one."""
+    after = min((a for a in stream.attempts if a.seq > seq), key=lambda a: a.seq)
+    mapped = clock.to_capture(stream.boot_id, after.started_boottime)
+    return mapped is None or mapped.time + mapped.uncertainty > moment
+
+
 def _on_capture_clock(
     stream: StreamLog,
     fates: list[Fate],
@@ -895,7 +923,7 @@ def _on_capture_clock(
 ) -> tuple[list[Fate], tuple[float | None, float | None]]:
     """*fates* with their capture times, and the window they span on the capture clock.
 
-    The absence of one that may have started after *last_heartbeat* is not known.
+    The absence of one that may have started after *last_heartbeat* is not known, logged or not.
     """
     if stream.boot_id is None:
         problems.append("the stream's log has no boot_id: it cannot be placed on the capture clock")
@@ -917,6 +945,8 @@ def _on_capture_clock(
                 )
             elif fate.orphan:
                 unplaced.append(fate.seq)
+            elif _may_start_after(last_heartbeat, fate.seq, stream, clock):
+                fate = fate.model_copy(update={"status": "unknown"})
             placed.append(fate)
             continue
         mapped = clock.to_capture(stream.boot_id, fate.attempt.started_boottime)

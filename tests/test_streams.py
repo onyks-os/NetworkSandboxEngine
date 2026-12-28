@@ -958,10 +958,83 @@ def test_a_cut_tcp_stream_answers_for_the_syns_it_does_not_name(kind: str) -> No
     later = correlate(cut, [_syn(41001), _syn(41004)], capture=_capture())
     assert not later.conclusive
     assert "1 SYN(s) in the capture match no logged attempt" in " ".join(later.problems)
-    excused = cut.model_copy(update={"attempts": (attempts[0], attempts[2])})
-    assert "not in the stream's log" in " ".join(
-        correlate(excused, [], capture=_capture()).problems
-    )
+
+
+def _with_a_hole(*ports: int) -> StreamLog:
+    """Attempts 1, 3, 4... from *ports*, cut by the machine's end; 2 was in flight."""
+    seqs = [1, *range(3, len(ports) + 2)]
+    attempts = [_tcp(s, 100.0 + 0.1 * s, port) for s, port in zip(seqs, ports, strict=True)]
+    return _log(*attempts).model_copy(update={"cut": "the machine is gone", "ended": None})
+
+
+def test_a_hole_in_a_cut_tcp_log_is_no_doubt_when_no_syn_can_be_its() -> None:
+    log = _with_a_hole(41001, 41003)
+    joined = correlate(log, [], capture=_capture())
+    assert joined.conclusive, joined.describe()
+    assert joined.counts() == {"sent_not_seen": 2, "not_sent": 1}
+    assert not joined.with_status("on_wire", "received")
+    other = _syn(41002)
+    other[IP].dst = "192.0.2.99"  # to somewhere else
+    assert correlate(log, [other], capture=_capture()).conclusive
+
+
+def test_holes_in_a_row_are_a_gap_unless_the_limit_allows_for_them() -> None:
+    log = _with_a_hole(41001, 41003)
+    late = log.attempts[1].model_copy(update={"seq": 6, "started_monotonic": 101.0})
+    log = log.model_copy(update={"attempts": (log.attempts[0], late)})
+    assert correlate(log, [], capture=_capture()).gaps
+    assert correlate(log, [], capture=_capture(), max_gap_periods=10).conclusive
+
+
+@pytest.mark.parametrize("ports", [(41001, 41003), (41001, 41003, 41004)])
+def test_a_hole_with_a_syn_nobody_logged_never_passes(ports: tuple[int, ...]) -> None:
+    joined = correlate(_with_a_hole(*ports), [_syn(41002)], capture=_capture())
+    assert not joined.conclusive
+    assert "1 SYN(s) in the capture match no logged attempt" in " ".join(joined.problems)
+    assert UNKNOWN in [fate.on_wire for fate in joined.fates]
+
+
+def test_a_hole_stays_a_doubt_when_the_capture_cannot_vouch() -> None:
+    log = _with_a_hole(41001, 41003)
+    assert not correlate(log, [], capture=_capture(errors=["backend crashed"])).conclusive
+    assert not correlate(log, [], capture=None).conclusive
+    seen = [_syn(41001), _syn(41003)]  # every logged attempt is found: the hole alone is open
+    assert correlate(log, seen, capture=_capture()).conclusive
+    cut_short = bytes(Ether() / _syn(41002))[:36]
+    assert not correlate(log, [*seen, cut_short], capture=_capture()).conclusive
+    later = bytes(Ether() / IP(src="10.9.9.1", dst=DEST, frag=9, proto=6) / Raw(b"x" * 64))
+    assert not correlate(log, [*seen, later], capture=_capture()).conclusive
+
+
+def test_a_hole_stays_a_doubt_when_a_source_port_was_used_twice() -> None:
+    joined = correlate(_with_a_hole(41001, 41003, 41001), [], capture=_capture())
+    assert not joined.conclusive
+    assert "a source port was used more than once" in " ".join(joined.problems)
+
+
+@pytest.mark.parametrize("hole", [True, False])
+def test_a_second_connection_from_a_logged_port_is_not_explained(hole: bool) -> None:
+    """The missing attempt, or one after the last logged, may have had that port again."""
+    log = _with_a_hole(41001, 41003)
+    if not hole:
+        attempts = [_tcp(s, 100.0 + 0.1 * s, 41000 + s) for s in (1, 2)]
+        log = log.model_copy(update={"attempts": tuple(attempts)})
+    first, again, second = _syn(41001), _syn(41001), _syn(41001)
+    first[TCP].seq = again[TCP].seq = 1000  # a retransmission
+    second[TCP].seq = 2000
+    assert correlate(log, [first, again], capture=_capture()).conclusive
+    joined = correlate(log, [first, again, second], capture=_capture())
+    assert not joined.conclusive
+    assert "1 connection(s) more than were logged" in " ".join(joined.problems)
+
+
+def test_a_second_connection_to_another_destination_counts_only_behind_a_nat() -> None:
+    log = _with_a_hole(41001, 41003)
+    here, elsewhere = _syn(41001), _syn(41001)
+    here[TCP].seq, elsewhere[TCP].seq, elsewhere[IP].dst = 1000, 2000, "192.0.2.99"
+    assert correlate(log, [here, elsewhere], capture=_capture()).conclusive
+    joined = correlate(log, [here, elsewhere], capture=_capture(), nat=True)
+    assert "1 connection(s) more than were logged" in " ".join(joined.problems)
 
 
 def test_a_connection_that_matches_no_attempt_leaves_receipts_unknown(
@@ -1583,6 +1656,25 @@ def test_without_any_heartbeat_no_absence_is_known() -> None:
     silent = report.model_copy(update={"terminal": terminal})
     joined = correlate(log, [], capture=silent, clock=clock)
     assert joined.counts() == {"unknown": 9}
+
+
+@pytest.mark.parametrize("kind", ["udp", "tcp"])
+def test_a_hole_that_may_be_after_the_last_heartbeat_is_unknown(kind: str) -> None:
+    from nse import ClockMap
+
+    def attempt(seq: int) -> StreamAttempt:
+        at = 109.0 + 0.1 * seq
+        return _tcp(seq, at, 41000 + seq) if kind == "tcp" else _attempt(seq, at)
+
+    report = _powered_off()
+    clock = ClockMap.from_report(report)
+    for missing, last, blind in ((5, 9, []), (9, 10, [9, 10]), (11, 12, [10, 11, 12])):
+        log = _on_boot(*(attempt(s) for s in range(1, last + 1) if s != missing))
+        log = log.model_copy(update={"cut": "the machine is gone", "ended": None})
+        joined = correlate(log, [], capture=report, clock=clock)
+        assert joined.conclusive, joined.describe()
+        assert [fate.seq for fate in joined.blind] == blind
+        assert all(fate.on_wire is UNKNOWN and not fate.covers for fate in joined.blind)
 
 
 def test_a_leak_after_the_last_heartbeat_is_a_leak() -> None:

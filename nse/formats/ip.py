@@ -82,6 +82,8 @@ class PacketClass:
     destination_port: int | None = None
     #: TCP flags as letters, in the order ``FSRPAUEC`` (``""`` for none set).
     tcp_flags: str | None = None
+    #: The TCP sequence number: a retransmitted SYN repeats it, a new connection does not.
+    tcp_seq: int | None = field(default=None, repr=False, compare=False)
     icmp_type: int | None = None
     #: The protocol a GRE header says it carries.
     gre_protocol: int | None = None
@@ -448,6 +450,7 @@ def _upper(protocol: int, payload: bytes, base: dict[str, Any]) -> PacketClass:
         base["source_port"], base["destination_port"] = struct.unpack("!HH", payload[:4])
     if protocol == 6:
         bits = payload[13]
+        base["tcp_seq"] = int.from_bytes(payload[4:8], "big")
         base["tcp_flags"] = "".join(c for i, c in enumerate(FLAG_LETTERS) if bits & (1 << i))
         base["tcp_options"] = _options(payload[20 : (payload[12] >> 4) * 4], _TCP_SIZES)
     elif protocol in (1, 58):

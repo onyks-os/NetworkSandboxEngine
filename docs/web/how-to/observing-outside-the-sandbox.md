@@ -337,11 +337,27 @@ shutdown began; a control without the protection needs attempts on the wire afte
 it, to show that this phase could see a leak.
 
 **A TCP attempt in flight at the end may be missing from the log.** It is logged
-when it ends, and the machine may be off first. A SYN carries no probe ID, so if a
-later attempt was logged, `correlate()` is inconclusive: the capture cannot say
-whether the missing one left. This happens where connections are dropped and wait
-for their timeout, not where they are refused or answered at once. UDP attempts are
-logged as they are sent, and carry their ID.
+when it ends, and the machine may be off first. This happens where connections are
+dropped and wait for their timeout. A SYN carries no probe ID, so a missing attempt
+is judged by the SYNs to the stream's destination that the log does not explain. If
+a complete capture has none, it did not leave, and the result can be conclusive. It
+is inconclusive when:
+
+- a SYN comes from a source port that no logged attempt had;
+- a port opened more connections than the log has attempts from it;
+- an attempt is missing before the last logged one, and the log has a source port
+  twice;
+- a frame could not be read, or the capture is not complete.
+
+A missing attempt covers no time, so several in a row can be a gap. Set
+`max_gap_periods` to cover the attempts' timeout (1 s by default for
+`tcp_connect()`), one period, and the uncertainty of `capture_time` at both ends:
+about 2 s in all, or 10 periods of 0.2 s. A shorter timeout needs less.
+
+If the attempt may have started after the last heartbeat, it is `unknown` and in
+`joined.blind`. With a NAT that rewrites the destination, pass `nat=True`: a SYN to
+any destination then counts. UDP attempts are logged as they are sent, and carry
+their ID.
 
 **A guest with SELinux enforcing.** `nse.vm` sends its commands through the QEMU
 guest agent. On Fedora the policy confines the agent, and every command with it,

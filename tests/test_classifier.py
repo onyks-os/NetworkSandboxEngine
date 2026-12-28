@@ -142,7 +142,9 @@ def test_sctp_gre_and_an_arbitrary_protocol(family: int) -> None:
 
 def test_ordinary_traffic() -> None:
     cases = {
-        "tcp": Ether() / IP(src=V4[0], dst=V4[1]) / TCP(sport=1, dport=443, flags="S"),
+        "tcp": Ether()
+        / IP(src=V4[0], dst=V4[1])
+        / TCP(sport=1, dport=443, flags="S", seq=0x01020304),
         "udp": Ether() / IP(src=V4[0], dst=V4[1]) / UDP(sport=1, dport=53),
         "icmp": Ether() / IP(src=V4[0], dst=V4[1]) / ICMP(),
         "icmpv6": Ether() / IPv6(src=V6[0], dst=V6[1]) / ICMPv6EchoRequest(),
@@ -151,6 +153,7 @@ def test_ordinary_traffic() -> None:
         shape = classify(Ether(bytes(packet)))
         assert shape.kind == kind, shape
     assert classify(Ether(bytes(cases["tcp"]))).tcp_flags == "S"
+    assert classify(Ether(bytes(cases["tcp"]))).tcp_seq == 0x01020304
     assert classify(Ether(bytes(cases["icmp"]))).icmp_type == 8
     assert classify(Ether(bytes(cases["icmpv6"]))).icmp_type == 128
     assert classify(Ether(bytes(cases["udp"]))).describe() == (
