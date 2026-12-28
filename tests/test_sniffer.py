@@ -13,6 +13,7 @@ import errno
 import gc
 import json
 import os
+import select
 import socket
 import threading
 import time
@@ -170,6 +171,20 @@ async def test_packets_sent_right_after_start_and_right_before_stop_are_kept(
     assert report.start_requested_at <= report.started_at <= report.stop_requested_at  # type: ignore[operator]
     assert report.stop_requested_at <= report.stopped_at  # type: ignore[operator]
     assert backend.socket.closed
+
+
+async def test_a_capture_works_when_the_caller_has_many_files_open(
+    many_open_files: None, backend: Backend
+) -> None:
+    assert backend.socket.ins.fileno() > 1023
+    asserter = PCAPAsserter("veth0")
+    await asserter.start()
+    _send_all(backend, _payloads(3))
+    backend.stats = (3, 0)
+    report = await asserter.stop_report()
+    assert not report.errors
+    assert report.window_complete is True
+    assert report.packets_observed == 3
 
 
 async def test_stop_without_traffic_is_prompt_and_an_honest_empty_result(
@@ -543,14 +558,19 @@ async def test_read_stats_decodes_tpacket_stats() -> None:
 
 
 async def test_exceptional_socket_condition_terminates_the_backend(backend: Backend) -> None:
-    real_select = sniffer.select.select
+    class Broken:
+        """The blocking wait of the capture loop reports the condition; a drain does not."""
 
-    def broken(read: list[Any], write: list[Any], exc: list[Any], *timeout: float) -> Any:
-        if not timeout or timeout[0] is None:  # the blocking wait of the capture loop
-            return [], [], [backend.socket.ins]
-        return real_select(read, write, exc, *timeout)
+        def __init__(self) -> None:
+            self.fds: list[int] = []
 
-    with patch.object(sniffer.select, "select", broken):
+        def register(self, fd: Any, events: int) -> None:
+            self.fds.append(fd if isinstance(fd, int) else fd.fileno())
+
+        def poll(self, timeout: float | None = None) -> list[tuple[int, int]]:
+            return [(self.fds[0], select.POLLPRI)] if timeout is None else []
+
+    with patch.object(sniffer.select, "poll", Broken):
         asserter = PCAPAsserter("veth0")
         await asserter.start()
         assert _wait_for(lambda: not _capture_threads(), 5)

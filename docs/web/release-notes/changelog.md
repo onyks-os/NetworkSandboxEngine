@@ -25,13 +25,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 - `Machine.wait_until_succeeds()` and `wait_until_fails()` try again when the guest
   agent restarts under the command, while time is left. `execute()` still raises.
-
 - `Machine.power_off()`: the heartbeats survive the final SIGTERM on systemd 255 and
   later. Without that, a stream with a TCP attempt in flight could leave the last
   second blind, and fail the default `max_gap` on a healthy guest. The guide shows
   how to make a stream last as long.
 - `ordering()` is inconclusive when the event is after the last heartbeat, and
   counts no attempt made after it.
+
+### Fixed
+
+- Stopping a process, and a live capture, work when the calling program has more
+  than about 1000 files open. They used `select()`, which refuses a descriptor
+  above 1023: the stop raised `ValueError`, and the capture ended with an error.
 
 ### Security
 

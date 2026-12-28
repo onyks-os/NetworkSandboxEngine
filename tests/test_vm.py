@@ -1540,7 +1540,8 @@ def test_waiting_survives_an_agent_that_restarts_but_execute_does_not(
     lost: Exception,
 ) -> None:
     m, _guest = machine
-    monkeypatch.setattr(vm.time, "sleep", lambda _s: None)
+    pause = time.sleep  # shorter, not none: every try leaves the fake guest a process
+    monkeypatch.setattr(vm.time, "sleep", lambda _s: pause(0.05))
     real, losses = m._agent, [0]
 
     def agent(name: str, *args: Any, **options: Any) -> Any:

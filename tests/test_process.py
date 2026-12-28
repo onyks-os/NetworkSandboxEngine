@@ -439,6 +439,17 @@ async def test_a_stopped_process_returns_only_once_its_group_is_gone(
     assert not [pid for pid in members if _alive(pid)]
 
 
+async def test_a_group_is_stopped_when_the_caller_has_many_files_open(
+    sandbox_env: dict[str, str], many_open_files: None
+) -> None:
+    process = await _spawn(["/bin/sh", "-c", LINGERING], sandbox_env)
+    assert _wait_for(lambda: len(namespace_processes(FAKE, pgid=process.pid)) >= 2)
+    members = namespace_processes(FAKE, pgid=process.pid)
+    result = await process.wait(0.1, grace=1.0)
+    assert result.termination == "timeout"
+    assert not [pid for pid in members if _alive(pid)]
+
+
 async def test_sigterm_is_escalated_to_sigkill(sandbox_env: dict[str, str]) -> None:
     process = await _spawn(["/bin/sh", "-c", TREE], sandbox_env)
 

@@ -170,11 +170,16 @@ def test_the_log_parser_reports_gaps_unreadable_lines_and_cut_lines() -> None:
     )
     assert clean.complete
     assert [r.seq for r in clean.receipts] == [1, 2]
-    for unconfirmed in (b"", _END.replace(b"false", b"true"), b'{"event": "end"}\n'):
+    unread = _END.replace(b"false", b"true"), _END.replace(b"false", b"null")
+    other = _END.replace(b'"end"', b'"sync"')
+    for unconfirmed in (b"", *unread, other, b'{"event": "end"}\n'):
         log = _parse(_line(1) + unconfirmed, [], final=True)
         assert log.problems == ("the receiver did not confirm that every arrival is in the log",)
     deep = _parse(_line(1) + b"[" * 100_000 + b"\n", [], final=True)
     assert not deep.complete
+    one_dropped = b'{"event": "drops", "dropped": 1}\n'
+    dropped = _parse(_line(1) + one_dropped + _line(2) + _END, [], final=True)
+    assert dropped.problems == ("the receiver's socket had dropped 1 datagram(s)",)
     gap = _parse(_line(1) + _line(3) + _END, [], final=True)
     assert not gap.complete
     assert "receipt 2 is missing" in gap.problems[0]

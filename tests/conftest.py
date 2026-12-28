@@ -2,6 +2,8 @@
 
 import asyncio
 import os
+import resource
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -105,3 +107,21 @@ class LocalSandbox:
 @pytest.fixture
 def local_sandbox() -> LocalSandbox:
     return LocalSandbox()
+
+
+@pytest.fixture
+def many_open_files() -> Iterator[None]:
+    """Every descriptor opened from here on is above 1023, where select() refuses it."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard != resource.RLIM_INFINITY and hard < 2048:
+        pytest.skip("needs 2048 open files")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 2048), hard))
+    held = [os.open(os.devnull, os.O_RDONLY)]
+    try:
+        while held[-1] < 1023:
+            held.append(os.dup(held[0]))
+        yield
+    finally:
+        for fd in held:
+            os.close(fd)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))

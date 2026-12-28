@@ -77,16 +77,21 @@ def test_dns_query_and_response_parsing() -> None:
     # A response with a compressed answer of each family and an unknown rcode.
     answer = (
         query[:2]
-        + b"\x81\x8b\x00\x01\x00\x03\x00\x00\x00\x00"
+        + b"\x81\x8b\x00\x01\x00\x06\x00\x00\x00\x00"
         + query[12:]
         + b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\xc0\x00\x02\x01"
         + b"\xc0\x0c\x00\x1c\x00\x01\x00\x00\x00\x3c\x00\x10"
         + bytes(15)
         + b"\x01"
         + b"\xc0\x0c\x00\x10\x00\x01\x00\x00\x00\x3c\x00\x02hi"
+        # Text as long as an address is not one, and a length takes both its bytes.
+        + b"\xc0\x0c\x00\x10\x00\x01\x00\x00\x00\x3c\x00\x04\x03abc"
+        + b"\xc0\x0c\x00\x10\x00\x01\x00\x00\x00\x3c\x01\x04"
+        + bytes(0x104)
+        + b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\xc0\x00\x02\x02"
     )
     parsed = probe_packets.parse_dns(answer)
-    assert parsed.addresses == ("192.0.2.1", "::1")
+    assert parsed.addresses == ("192.0.2.1", "::1", "192.0.2.2")
     assert parsed.rcode == 11
     assert parsed.rcode_name == "RCODE11"
 
@@ -103,6 +108,12 @@ def test_dns_query_and_response_parsing() -> None:
 def test_malformed_dns_is_a_value_error(message: bytes) -> None:
     with pytest.raises(ValueError):
         probe_packets.parse_dns(message)
+
+
+def test_a_source_whose_address_is_not_known_matches_by_its_port() -> None:
+    unknown = Endpoint(address="", port=41000)
+    assert probe_packets._from_endpoint("192.0.2.7", 41000, unknown)
+    assert not probe_packets._from_endpoint("192.0.2.7", 41001, unknown)
 
 
 def test_a_header_alone_is_a_dns_message() -> None:

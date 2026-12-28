@@ -549,6 +549,10 @@ class _CaptureLoop(threading.Thread):
     def _loop(self, sock: Any) -> None:
         duration = self.limits.max_duration
         deadline = None if duration is None else time.monotonic() + duration
+        poller = select.poll()  # select() refuses a descriptor above 1023
+        poller.register(sock.ins, select.POLLIN | select.POLLPRI)
+        poller.register(self._wake_r, select.POLLIN)
+        packets = sock.ins.fileno()
         while not self.stop_requested.is_set():
             timeout = None if self.writer is None else _FLUSH_IDLE
             if deadline is not None:
@@ -558,14 +562,14 @@ class _CaptureLoop(threading.Thread):
                     self.ended_by_limit = True
                     return
                 timeout = remaining if timeout is None else min(timeout, remaining)
-            readable, _, broken = select.select([sock.ins, self._wake_r], [], [sock.ins], timeout)
-            if broken:
+            ready = dict(poller.poll(None if timeout is None else timeout * 1000))
+            if ready.get(packets, 0) & (select.POLLPRI | select.POLLNVAL):
                 raise OSError("socket reported an exceptional condition")
-            if sock.ins in readable:
+            if packets in ready:  # an error too: reading it raises
                 if not self._read_one(sock):
                     self.ended_by_limit = True
                     return
-            elif not readable:
+            elif not ready:
                 self._flush()  # idle: make the file current
 
     def _finish(self, sock: Any, drain_budget: float = 1.0) -> None:
@@ -583,7 +587,9 @@ class _CaptureLoop(threading.Thread):
         if not self.socket_failed and "max_packets" not in self.limits_reached:
             deadline = time.monotonic() + drain_budget
             try:
-                while select.select([sock.ins], [], [], 0)[0]:
+                poller = select.poll()
+                poller.register(sock.ins, select.POLLIN)
+                while poller.poll(0):
                     if time.monotonic() >= deadline:
                         self.errors.append("stop drain budget exhausted with packets still queued")
                         break

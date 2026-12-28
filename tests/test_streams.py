@@ -1573,6 +1573,18 @@ def test_the_attempts_after_the_last_heartbeat_are_unknown_and_the_rest_is_judge
     assert placed[14] == pytest.approx(2 * placed[1])
 
 
+def test_without_any_heartbeat_no_absence_is_known() -> None:
+    from nse import ClockMap
+
+    report = _powered_off()
+    clock = ClockMap.from_report(report)
+    terminal = report.terminal.model_copy(update={"last_heartbeat_at": None})
+    log = _on_boot(*(_attempt(s, 109.0 + 0.1 * s) for s in range(1, 10)))
+    silent = report.model_copy(update={"terminal": terminal})
+    joined = correlate(log, [], capture=silent, clock=clock)
+    assert joined.counts() == {"unknown": 9}
+
+
 def test_a_leak_after_the_last_heartbeat_is_a_leak() -> None:
     joined = _until_power_off([_attempt(s, 109.0 + 0.1 * s) for s in (10, 11, 12)], 11)
     assert [fate.seq for fate in joined.with_status("on_wire")] == [11]

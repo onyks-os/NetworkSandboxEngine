@@ -320,10 +320,13 @@ def _kill_group(netns: NetnsIdentity, pgid: int, timeout: float = 3.0) -> None:
                 pidfds.append(pidfd_open(pid))
         try:
             signal_namespace(netns, signal.SIGKILL, pgid=pgid)
+            poller = select.poll()  # select() refuses a descriptor above 1023
+            for fd in pidfds:
+                poller.register(fd, select.POLLIN)
             while pidfds and (remaining := deadline - time.monotonic()) > 0:
-                exited, _, _ = select.select(pidfds, [], [], remaining)
-                pidfds = [fd for fd in pidfds if fd not in exited]
-                for fd in exited:
+                for fd, _ in poller.poll(remaining * 1000):
+                    poller.unregister(fd)
+                    pidfds.remove(fd)
                     os.close(fd)
         finally:
             for fd in pidfds:
