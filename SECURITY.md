@@ -112,8 +112,8 @@ make NSE safer. For valid, in-scope reports that are confirmed and resolved:
 
 | Version   | Support status      | End of life                    |
 | --------- | ------------------- | ------------------------------ |
-| 3.4.x   | ✅ Security fixes   | When the next minor is released |
-| < 3.4   | ❌ Unsupported      |                                |
+| 3.5.x   | ✅ Security fixes   | When the next minor is released |
+| < 3.5   | ❌ Unsupported      |                                |
 
 - Security fixes are provided only for the latest minor version.
 - If you need long-term support, contact the maintainers.

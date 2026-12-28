@@ -6,7 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
 
 ---
 
-## [Unreleased]
+## [3.5.0] - 2026-12-28
+
+For tests that follow a machine to its shutdown or restart, and for guests with
+SELinux enforcing.
 
 ### Added
 
