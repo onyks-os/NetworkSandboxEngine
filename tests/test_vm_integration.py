@@ -218,7 +218,9 @@ def test_a_guest_end_to_end(tmp_path: Path) -> None:
         agent = write_agents(tmp_path / "agents")["stimulus"]
         m.copy_from_host(agent, "/opt/nse/stimulus-agent.py")
         udp = StimulusStream(stimuli.udp("10.0.2.77", 9), period=0.2)
-        tcp = StimulusStream(stimuli.tcp_connect("10.0.2.77", 9), period=0.2)
+        # Nobody answers ARP for it: its SYNs wait in the guest, as behind a firewall that drops.
+        m.succeed(f"ip route add 10.0.9.9/32 dev {m.guest_interface(0)}")
+        tcp = StimulusStream(stimuli.tcp_connect("10.0.9.9", 9), period=0.2)
         plans = {"udp": udp.agent_plan(), "tcp": tcp.agent_plan()}
         for name, (plan, _stream_id) in plans.items():
             m.succeed(
@@ -239,15 +241,22 @@ def test_a_guest_end_to_end(tmp_path: Path) -> None:
         report, packets = ended[0]
         assert report.terminal is not None
         assert report.terminal.began_at is not None
-        # Only UDP is judged: a TCP attempt in flight at the end may never be logged, and
-        # its SYN would not say whose it is.
-        output = (tmp_path / "udp.log").read_bytes()
-        attempts = StreamLog.parse(
-            output, plans["udp"][1], final=True, stream=udp, machine_gone=True
-        )
-        joined = correlate(attempts, packets, capture=report, clock=ClockMap.from_report(report))
-        print(joined.describe())
-        assert joined.conclusive, joined.describe()
+        # The TCP attempts wait, and those in flight at the end are never logged:
+        # with no SYN in the capture, none of them left (#179).
+        clock, judged = ClockMap.from_report(report), {}
+        for name, stream in (("tcp", tcp), ("udp", udp)):
+            output = (tmp_path / f"{name}.log").read_bytes()
+            attempts = StreamLog.parse(
+                output, plans[name][1], final=True, stream=stream, machine_gone=True
+            )
+            # Those in flight cover no time: up to the 1 s of a connect may be a gap.
+            judged[name] = correlate(
+                attempts, packets, capture=report, clock=clock, max_gap_periods=8
+            )
+            print(name, judged[name].describe())
+            assert judged[name].conclusive, judged[name].describe()
+        assert not judged["tcp"].with_status("on_wire", "received")
+        joined = judged["udp"]
         assert joined.window_end is not None
         assert joined.window_end > report.terminal.began_at
         late = [f.capture_time for f in joined.with_status("on_wire") if f.capture_time]

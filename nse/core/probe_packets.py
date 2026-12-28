@@ -22,7 +22,8 @@ from __future__ import annotations
 import ipaddress
 import re
 import secrets
-from collections.abc import Iterable, Sequence
+from collections import Counter
+from collections.abc import Iterable, Iterator, Sequence
 from typing import Any
 
 from nse.formats import ip as ip_format
@@ -458,14 +459,34 @@ def unclaimed_syns(
     ports = {result.source.port for result in results if result.source is not None}
     return [
         packet
-        for packet in packets
-        if (shape := _shape(packet)) is not None
-        and shape.kind == "tcp"
-        and "S" in (shape.tcp_flags or "")
-        and "A" not in (shape.tcp_flags or "")
-        and shape.source_port not in ports
-        and may_be_request(results[0], packet, nat=nat)
+        for packet, shape in _syns(results[0], packets, nat=nat)
+        if shape.source_port not in ports
     ]
+
+
+def unlogged_connections(
+    results: Sequence[StimulusResult], packets: Iterable[Any], *, nat: bool = False
+) -> int:
+    """How many connections the SYNs of *packets* open from the ports of *results*, beyond
+    one for each result: a port may have been used again by an attempt nobody logged."""
+    logged = Counter(result.source.port for result in results if result.source is not None)
+    opened = {
+        (shape.source_port, shape.tcp_seq) for _, shape in _syns(results[0], packets, nat=nat)
+    }
+    seen = Counter(port for port, _ in opened if port is not None and port in logged)
+    return (seen - logged).total()
+
+
+def _syns(
+    result: StimulusResult, packets: Iterable[Any], *, nat: bool
+) -> Iterator[tuple[Any, ip_format.PacketClass]]:
+    for packet in packets:
+        shape = _shape(packet)
+        if shape is None or shape.kind != "tcp":
+            continue
+        flags = shape.tcp_flags or ""
+        if "S" in flags and "A" not in flags and may_be_request(result, packet, nat=nat):
+            yield packet, shape
 
 
 def _toward_source(result: StimulusResult, packet: Any) -> bool:

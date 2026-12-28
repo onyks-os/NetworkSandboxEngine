@@ -595,8 +595,8 @@ class Correlation(BaseModel):
 
     @property
     def blind(self) -> list[Fate]:
-        """Attempts nobody can judge: not seen, and started after the last heartbeat of a
-        machine that powered off (status ``unknown``). They cover no time, so
+        """Attempts nobody can judge: not seen, and started, or may have, after the last
+        heartbeat of a machine that powered off (status ``unknown``). They cover no time, so
         :attr:`window_end` is before them, and they do not make the rest inconclusive."""
         return [fate for fate in self.fates if fate.status == "unknown"]
 
