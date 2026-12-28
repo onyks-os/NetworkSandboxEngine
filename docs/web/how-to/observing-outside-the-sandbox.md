@@ -349,9 +349,10 @@ is inconclusive when:
   twice;
 - a frame could not be read, or the capture is not complete.
 
-A missing attempt covers no time. Several in a row leave a gap, so set
+A missing attempt covers no time, so several in a row can be a gap. Set
 `max_gap_periods` to cover the attempts' timeout (1 s by default for
-`tcp_connect()`).
+`tcp_connect()`), one period, and the uncertainty of `capture_time` at both ends:
+about 2 s in all, or 10 periods of 0.2 s. A shorter timeout needs less.
 
 If the attempt may have started after the last heartbeat, it is `unknown` and in
 `joined.blind`. With a NAT that rewrites the destination, pass `nat=True`: a SYN to

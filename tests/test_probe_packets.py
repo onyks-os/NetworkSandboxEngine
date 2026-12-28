@@ -625,6 +625,23 @@ def test_unclaimed_syns_go_to_the_destination_or_with_nat_anywhere() -> None:
     assert probe_packets.unclaimed_syns([result], packets, nat=True) == [there, elsewhere]
 
 
+def test_unlogged_connections_are_told_from_retransmissions_by_their_sequence_number() -> None:
+    result = _nat_result("tcp", ("10.0.1.2", 41000), payload=b"")
+
+    def syn(seq: int, to: str = "10.0.1.1", port: int = 41000) -> Any:
+        return IP(src="10.0.1.2", dst=to) / TCP(sport=port, dport=53, flags="S", seq=seq)
+
+    count = probe_packets.unlogged_connections
+    other = IP(src="10.0.1.2", dst="10.0.1.1") / UDP(sport=41000, dport=53)
+    assert count([result], [other, syn(1), syn(1), syn(9, port=50000)]) == 0
+    for seq in (2, 0x01000001):  # apart in the last byte, or only in the first
+        assert count([result], [other, syn(1), syn(seq)]) == 1
+        assert count([result, result], [syn(1), syn(seq)]) == 0
+    elsewhere = [syn(1), syn(2, to="192.0.2.9")]
+    assert count([result], elsewhere) == 0
+    assert count([result], elsewhere, nat=True) == 1
+
+
 @pytest.mark.parametrize(
     ("wildcard", "packet", "same"),
     [

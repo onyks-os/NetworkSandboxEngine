@@ -249,9 +249,10 @@ def test_a_guest_end_to_end(tmp_path: Path) -> None:
             attempts = StreamLog.parse(
                 output, plans[name][1], final=True, stream=stream, machine_gone=True
             )
-            # Those in flight cover no time: up to the 1 s of a connect may be a gap.
+            # Those in flight cover no time: the 1 s of a connect, a period, and the
+            # uncertainty of the clock at both ends; the rest is for a slow machine.
             judged[name] = correlate(
-                attempts, packets, capture=report, clock=clock, max_gap_periods=8
+                attempts, packets, capture=report, clock=clock, max_gap_periods=15
             )
             print(name, judged[name].describe())
             assert judged[name].conclusive, judged[name].describe()

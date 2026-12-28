@@ -1028,6 +1028,15 @@ def test_a_second_connection_from_a_logged_port_is_not_explained(hole: bool) -> 
     assert "1 connection(s) more than were logged" in " ".join(joined.problems)
 
 
+def test_a_second_connection_to_another_destination_counts_only_behind_a_nat() -> None:
+    log = _with_a_hole(41001, 41003)
+    here, elsewhere = _syn(41001), _syn(41001)
+    here[TCP].seq, elsewhere[TCP].seq, elsewhere[IP].dst = 1000, 2000, "192.0.2.99"
+    assert correlate(log, [here, elsewhere], capture=_capture()).conclusive
+    joined = correlate(log, [here, elsewhere], capture=_capture(), nat=True)
+    assert "1 connection(s) more than were logged" in " ".join(joined.problems)
+
+
 def test_a_connection_that_matches_no_attempt_leaves_receipts_unknown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
