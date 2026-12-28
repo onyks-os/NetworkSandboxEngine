@@ -180,7 +180,7 @@ class BeaconSighting(BaseModel):
 
 
 class TerminalEvent(BaseModel):
-    """The end of a window that no closing beacon can mark: the machine powered off.
+    """The end of a window that no closing beacon can mark: the machine powered off, or reset.
 
     The guest sent heartbeats, beacons every ``heartbeat_interval`` seconds,
     until it died, and the window ends at an event seen from outside it, on
@@ -233,7 +233,7 @@ class TerminalEvent(BaseModel):
 
     @property
     def began_at(self) -> float | None:
-        """When the first heartbeat was captured: NSE asks for the power-off right after it."""
+        """When the first heartbeat was captured: NSE asks for the shutdown right after it."""
         return self.heartbeats[0].seen_at if self.heartbeats else None
 
 

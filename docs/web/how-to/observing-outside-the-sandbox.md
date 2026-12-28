@@ -294,6 +294,24 @@ the heartbeats die at that SIGTERM. If something is slow to end, such as a
 stream with a TCP attempt in flight, the default `max_gap` of 1 s can then be
 exceeded on a healthy guest: raise it, and accept the longer blind interval.
 
+**When the machine reboots.** `reboot_capture()` takes the same arguments and gives
+the same kind of report, and the machine starts again. QEMU pauses the guest at the
+moment it asks for the reset, at the end of its shutdown. That ends the window, and
+only then is the machine reset:
+
+```python
+machine.start_capture()
+report, packets = machine.reboot_capture()
+assert report.window_complete, report.terminal
+machine.wait_for_agent()      # it returned before the guest was up
+machine.start_capture()       # another window, for the new boot
+```
+
+What the guest sends between the reset and the next `start_capture()` is in neither
+window. A stream does not outlive the reboot: parse its log with `machine_gone=True`,
+or with the new boot ID as `boot_id_after`. With several captures use
+`reboot_captures()`.
+
 **A stream that runs until the machine is off.** Give it the same setting as the
 heartbeats. With the heartbeats alone, the window looks covered while nothing
 is tried any more. Its log must leave the guest as it is written, and not go to

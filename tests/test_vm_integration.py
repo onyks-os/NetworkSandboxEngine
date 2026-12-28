@@ -177,7 +177,12 @@ def test_a_guest_end_to_end(tmp_path: Path) -> None:
         assert any(bytes(p)[34:38] == b"\x00\x44\x00\x43" for p in packets)  # DHCP request
 
         boot = m.succeed("cat /proc/sys/kernel/random/boot_id")
-        m.reboot()
+        m.start_capture()
+        report, _packets = m.reboot_capture(timeout=120)
+        print("reboot", report.terminal)
+        assert report.terminal is not None
+        assert report.terminal.event == "SHUTDOWN (guest-reset)"
+        assert report.window_complete is True, (report.errors, report.terminal)
         m.wait_for_agent(300)
         assert m.succeed("cat /proc/sys/kernel/random/boot_id") != boot
 
