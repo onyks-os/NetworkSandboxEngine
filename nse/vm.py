@@ -337,8 +337,13 @@ def _agent(path: Path, command: str, arguments: dict[str, Any] | None, *, reply:
                     pass
             except (TimeoutError, MachineError):
                 return None
-            if "error" in answer:
-                raise MachineError(f"guest agent {command}: {answer['error'].get('desc', answer)}")
+            problem = str(answer["error"].get("desc", answer)) if "error" in answer else None
+            if command == "guest-shutdown" and "terminated abnormally" in (problem or ""):
+                # Killed with the agent by the shutdown it began. If it was not, the event the
+                # caller waits for does not come.
+                return None
+            if problem is not None:
+                raise MachineError(f"guest agent {command}: {problem}")
             return None
         answered_by = time.monotonic() + 60
         while True:
@@ -1375,35 +1380,85 @@ class Machine:
         The guest sends heartbeats on each captured NIC, and the one
         ``SHUTDOWN`` event ends every window. Each report judges its own.
         """
-        if not self._running:
-            raise MachineError(f"{self.name}: no capture is running")
-        if not 0 < heartbeat < max_gap:
-            raise ValueError("a heartbeat is shorter than max_gap, and longer than 0")
-        beating, survive = [], self._can_survive_final_kill()
-        for nic, capture in sorted(self._running.items()):
-            seed, iface = secrets.token_hex(16), self.guest_interface(nic)
-            began, launched = time.monotonic(), time.time()
-            self._start_heartbeats(iface, seed, heartbeat, capture.path, survive=survive)
-            beating.append((capture, seed, began, launched, time.time() - launched))
+        window = self._start_ending(heartbeat, max_gap)
         self._agent("guest-shutdown", {"mode": "powerdown"}, reply=False)
         event = self.wait_for_qmp_event("SHUTDOWN", timeout)
         self.wait_for_shutdown(timeout)  # QEMU closes the capture files as it exits
         self._running.clear()
-        ended, stamp = time.monotonic(), event["timestamp"]
-        results = {}
-        for capture, seed, began, launched, clock_error in beating:
-            report, packets = _read_capture(capture, required_bytes=required_bytes, keep=keep)
-            terminal = _terminal_event(
-                Path(report.iface),
-                [heartbeat_token(seed, n) for n in range(int((ended - began) / heartbeat) + 2)],
-                elapsed=stamp["seconds"] + stamp["microseconds"] / 1e6 - launched,
-                clock_error=clock_error,
-                interval=heartbeat,
-                max_gap=max_gap,
-                survive=survive,
-            )
-            results[capture.nic] = report.model_copy(update={"terminal": terminal}), packets
-        return results
+        return window.read(event, "SHUTDOWN", required_bytes=required_bytes, keep=keep)
+
+    def reboot_capture(
+        self,
+        *,
+        heartbeat: float = 0.2,
+        max_gap: float = 1.0,
+        timeout: float = 900,
+        required_bytes: int | None = None,
+        keep: Callable[[Any], bool] | None = None,
+    ) -> tuple[CaptureReport, list[Any]]:
+        """Reboot the guest under the one running capture, and read it up to the reset.
+
+        As :meth:`power_off`, but the machine starts again. QEMU pauses it when the
+        guest asks for the reset, at the end of its shutdown: that ends the window.
+        NSE then closes the capture and resets the machine. Like :meth:`reboot`,
+        this returns before the guest is up. **The new boot is not in the
+        window**: to see it, start another capture once the agent answers, and
+        what leaves before that is not seen.
+
+        ``terminal.event`` is ``SHUTDOWN (guest-reset)``, or gives another reason
+        if the guest did something else, such as powering off: it starts again
+        all the same. If the guest does not ask for the reset within *timeout*,
+        ``TimeoutError``: the captures are still running.
+        """
+        nic = self._captured(None).nic
+        return self.reboot_captures(
+            heartbeat=heartbeat,
+            max_gap=max_gap,
+            timeout=timeout,
+            required_bytes=required_bytes,
+            keep=keep,
+        )[nic]
+
+    def reboot_captures(
+        self,
+        *,
+        heartbeat: float = 0.2,
+        max_gap: float = 1.0,
+        timeout: float = 900,
+        required_bytes: int | None = None,
+        keep: Callable[[Any], bool] | None = None,
+    ) -> dict[int, tuple[CaptureReport, list[Any]]]:
+        """:meth:`reboot_capture` under every running capture; each result, by NIC."""
+        window = self._start_ending(heartbeat, max_gap)
+        self.qmp("set-action", {"reboot": "shutdown", "shutdown": "pause"})
+        try:
+            self._agent("guest-shutdown", {"mode": "reboot"}, reply=False)
+            event = self.wait_for_qmp_event("SHUTDOWN", timeout)
+            self._disarm(self._running)  # at once: a peer may still send to the paused guest
+            self._running.clear()
+        finally:
+            self.qmp("set-action", {"reboot": "reset", "shutdown": "poweroff"})
+        self._answered = False
+        self.qmp("system_reset")
+        # Taken here, or the next reboot() would take it for its own.
+        self.wait_for_qmp_event("RESET", 60)
+        self.qmp("cont")
+        name = f"SHUTDOWN ({event.get('data', {}).get('reason')})"
+        return window.read(event, name, required_bytes=required_bytes, keep=keep)
+
+    def _start_ending(self, heartbeat: float, max_gap: float) -> _Ending:
+        """Heartbeats on every captured NIC, for a window that the machine's end closes."""
+        if not self._running:
+            raise MachineError(f"{self.name}: no capture is running")
+        if not 0 < heartbeat < max_gap:
+            raise ValueError("a heartbeat is shorter than max_gap, and longer than 0")
+        ending = _Ending(heartbeat, max_gap, self._can_survive_final_kill())
+        for nic, capture in sorted(self._running.items()):
+            seed, iface = secrets.token_hex(16), self.guest_interface(nic)
+            began, launched = time.monotonic(), time.time()
+            self._start_heartbeats(iface, seed, heartbeat, capture.path, survive=ending.survive)
+            ending.beating.append((capture, seed, began, launched, time.time() - launched))
+        return ending
 
     def _can_survive_final_kill(self) -> bool:
         """The guest's systemd has ``SurviveFinalKillSignal`` (255 and later)."""
@@ -1460,6 +1515,45 @@ class _Search:
                 # Too short to hold the token again, long enough for one cut in two.
                 self.tail = data[-(len(self.token) - 1) :]
         return self.found
+
+
+@dataclass
+class _Ending:
+    """Captures whose window the end of the machine closes, and the heartbeats under them."""
+
+    heartbeat: float
+    max_gap: float
+    survive: bool
+    #: The capture, its seed, when its heartbeats were launched (monotonic, wall), and how
+    #: long until the first was in the capture.
+    beating: list[tuple[_Capture, str, float, float, float]] = field(default_factory=list)
+
+    def read(
+        self,
+        event: dict[str, Any],
+        name: str,
+        *,
+        required_bytes: int | None,
+        keep: Callable[[Any], bool] | None,
+    ) -> dict[int, tuple[CaptureReport, list[Any]]]:
+        """Each report, by NIC, with QEMU's *event* as its end."""
+        ended, stamp = time.monotonic(), event["timestamp"]
+        results = {}
+        for capture, seed, began, launched, clock_error in self.beating:
+            report, packets = _read_capture(capture, required_bytes=required_bytes, keep=keep)
+            beats = int((ended - began) / self.heartbeat) + 2
+            terminal = _terminal_event(
+                Path(report.iface),
+                [heartbeat_token(seed, n) for n in range(beats)],
+                elapsed=stamp["seconds"] + stamp["microseconds"] / 1e6 - launched,
+                clock_error=clock_error,
+                interval=self.heartbeat,
+                max_gap=self.max_gap,
+                survive=self.survive,
+                event=name,
+            )
+            results[capture.nic] = report.model_copy(update={"terminal": terminal}), packets
+        return results
 
 
 def _read_capture(
@@ -1560,6 +1654,7 @@ def _terminal_event(
     interval: float,
     max_gap: float,
     survive: bool = False,
+    event: str = "SHUTDOWN",
 ) -> TerminalEvent:
     """Judge the window *path* holds, which QEMU's SHUTDOWN ended.
 
@@ -1599,7 +1694,7 @@ def _terminal_event(
     if after:
         problems.append(f"{after} frame(s) read after the event")
     return TerminalEvent(
-        event="SHUTDOWN",
+        event=event,
         at=at,
         clock_error=clock_error,
         heartbeat_interval=interval,

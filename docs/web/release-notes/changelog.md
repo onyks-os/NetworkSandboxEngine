@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   `Correlation.blind` and covers no time. One that was seen is a leak, as before.
 - `TerminalEvent.heartbeats`, `began_at` and `survive_final_kill`.
 - `PacketClass.tcp_seq`.
+- `Machine.reboot_capture()` and `reboot_captures()`: as `power_off()`, but the
+  machine starts again. The window ends when the guest asks for the reset.
 
 ### Changed
 
@@ -39,6 +41,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Thi
   lacks an attempt that was in flight. It is when the capture has a SYN to the
   stream's destination that the log does not explain. A connection more than were
   logged from the same source port now counts as one.
+- `Machine.reboot()`, `shutdown()` and `power_off()` no longer fail when the guest
+  kills its own shutdown command as it goes down.
 - Stopping a process, and a live capture, work when the calling program has more
   than about 1000 files open. They used `select()`, which refuses a descriptor
   above 1023: the stop raised `ValueError`, and the capture ended with an error.

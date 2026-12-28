@@ -114,6 +114,9 @@ class FakeGuest:
         self.systemd, self.beating = 257, ""
         self.seeds: dict[int, str] = {}  # of the heartbeats, by NIC
         self.last_words: list[tuple[bytes, float]] = []  # frames around the power-off
+        self.actions = {"reboot": "reset", "shutdown": "poweroff"}
+        self.powers_off_instead = False
+        self.ran: list[str] = []  # the QMP commands that move the machine
         self.process = subprocess.Popen(["sleep", "60"])
         self.qmp = Server(control / "qmp", self._qmp, b'{"QMP": {"version": {}}}\n')
         self.qga = Server(control / "qga", self._qga)
@@ -152,6 +155,13 @@ class FakeGuest:
         elif name == "human-monitor-command":
             self.hmp.append(args["command-line"])
             reply["return"] = "Error: refused\r\n" if "bad thing" in args["command-line"] else ""
+        elif name == "set-action":
+            self.actions.update(args)
+            self.ran.append(name)
+        elif name in ("system_reset", "cont"):
+            self.ran.append(name)
+            if name == "system_reset":
+                self.qmp.emit({"event": "RESET", "data": {"guest": False}})
         elif name == "system_wakeup":
             conn.sendall(json.dumps(reply).encode() + b"\n")
             self.qmp.emit({"event": "WAKEUP"})
@@ -249,8 +259,11 @@ class FakeGuest:
             self.qmp.emit({"event": "SUSPEND"})
             return _NO_REPLY
         if name == "guest-shutdown":
-            if args["mode"] == "reboot":
-                self.qmp.emit({"event": "RESET"})
+            if args["mode"] == "reboot" and self.actions["reboot"] == "shutdown":
+                assert self.actions["shutdown"] == "pause"
+                self._die("guest-shutdown" if self.powers_off_instead else "guest-reset")
+            elif args["mode"] == "reboot":
+                self.qmp.emit({"event": "RESET", "data": {"guest": True}})
             else:
                 self._die()
                 self.process.terminate()
@@ -269,7 +282,7 @@ class FakeGuest:
             frame = clocked_frame("heartbeat", token, BOOT, clock, clock, follow_up=follow_up)
             self._write(frame, at)
 
-    def _die(self) -> None:
+    def _die(self, reason: str = "guest-shutdown") -> None:
         """Beat until the power-off, which comes 0.4 s after the first heartbeat."""
         at = time.time() + 0.4
         for nic in self.seeds:
@@ -278,7 +291,8 @@ class FakeGuest:
         for frame, offset in self.last_words:
             self._write(frame, at + offset)
         stamp = {"seconds": int(at), "microseconds": int(at % 1 * 1e6)}
-        self.qmp.emit({"event": "SHUTDOWN", "timestamp": stamp})
+        data = {"guest": True, "reason": reason}
+        self.qmp.emit({"event": "SHUTDOWN", "timestamp": stamp, "data": data})
 
     def _beacon(self, command: str) -> dict[str, Any]:
         plan = json.loads(shlex.split(command)[-1])
@@ -645,6 +659,33 @@ def test_suspend_wakeup_reboot_shutdown(machine: tuple[vm.Machine, FakeGuest]) -
         m.suspend(5)
     m.shutdown(5)
     assert not m.booted
+
+
+def test_a_shutdown_command_killed_by_the_shutdown_is_no_refusal(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """systemd stops the agent, and the command under it, before that has ended."""
+    m, guest = machine
+    accept = guest._agent
+    killed, starts = "child process has terminated abnormally", True
+
+    def answer(name: str, args: dict[str, Any]) -> Any:
+        if name != "guest-shutdown":
+            return accept(name, args)
+        if starts:
+            accept(name, args)
+        raise OSError(killed)
+
+    monkeypatch.setattr(guest, "_agent", answer)
+    m.reboot(5)
+    m.start_capture()
+    assert m.reboot_capture()[0].window_complete is True
+    starts = False
+    with pytest.raises(TimeoutError):  # killed by something else: the event never comes
+        m.reboot(0.2)
+    killed = "child process has failed to shutdown"
+    with pytest.raises(vm.MachineError, match="failed to shutdown"):
+        m.reboot(5)
 
 
 def test_wait_for_shutdown_times_out(machine: tuple[vm.Machine, FakeGuest]) -> None:
@@ -1691,3 +1732,58 @@ def test_a_repeated_heartbeat_is_kept_twice_and_the_clock_map_uses_neither(tmp_p
     assert (boot.boot_id, boot.beacons, boot.last_boottime) == (BOOT, 2, 10.2)
     assert boot.ended_at == terminal.at
     assert any("seen 2 times" in problem for problem in clock.problems)
+
+
+def test_a_reboot_ends_the_window_and_the_machine_starts_again(
+    machine: tuple[vm.Machine, FakeGuest],
+) -> None:
+    m, guest = machine
+    m.start_captures()
+    results = m.reboot_captures()
+    assert sorted(results) == [0, 1]
+    for report, _packets in results.values():
+        assert report.terminal is not None
+        assert report.terminal.event == "SHUTDOWN (guest-reset)"
+        assert report.window_complete is True, report.terminal
+        assert report.uncaptured == []
+    assert guest.ran == ["set-action", "set-action", "system_reset", "cont"]
+    assert guest.actions == {"reboot": "reset", "shutdown": "poweroff"}
+    assert guest.process.poll() is None
+    m.reboot()  # the RESET that NSE asked for is not taken for this one's
+    m.start_capture()
+    report, _packets = m.stop_capture()
+    assert report.terminal is None
+
+
+def test_a_guest_that_powers_off_instead_says_so(machine: tuple[vm.Machine, FakeGuest]) -> None:
+    m, guest = machine
+    guest.powers_off_instead = True
+    m.start_capture()
+    report, _packets = m.reboot_capture()
+    assert report.terminal is not None
+    assert report.terminal.event == "SHUTDOWN (guest-shutdown)"
+    assert report.window_complete is True
+
+
+def test_a_reboot_that_never_comes_leaves_the_machine_as_it_was(
+    machine: tuple[vm.Machine, FakeGuest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m, guest = machine
+    monkeypatch.setattr(guest, "_die", lambda reason: None)
+    m.start_capture()
+    with pytest.raises(TimeoutError, match="SHUTDOWN"):
+        m.reboot_capture(timeout=0.3)
+    assert guest.ran == ["set-action", "set-action"]
+    assert guest.actions == {"reboot": "reset", "shutdown": "poweroff"}
+
+
+def test_a_reboot_capture_needs_a_capture_and_a_sane_interval(
+    machine: tuple[vm.Machine, FakeGuest],
+) -> None:
+    m, guest = machine
+    with pytest.raises(vm.MachineError, match="no capture is running"):
+        m.reboot_captures()
+    m.start_capture()
+    with pytest.raises(ValueError, match="shorter than max_gap"):
+        m.reboot_capture(heartbeat=1.0, max_gap=0.5)
+    assert guest.ran == []
