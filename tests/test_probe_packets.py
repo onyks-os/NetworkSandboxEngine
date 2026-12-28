@@ -77,7 +77,7 @@ def test_dns_query_and_response_parsing() -> None:
     # A response with a compressed answer of each family and an unknown rcode.
     answer = (
         query[:2]
-        + b"\x81\x8b\x00\x01\x00\x05\x00\x00\x00\x00"
+        + b"\x81\x8b\x00\x01\x00\x06\x00\x00\x00\x00"
         + query[12:]
         + b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\xc0\x00\x02\x01"
         + b"\xc0\x0c\x00\x1c\x00\x01\x00\x00\x00\x3c\x00\x10"
@@ -88,9 +88,10 @@ def test_dns_query_and_response_parsing() -> None:
         + b"\xc0\x0c\x00\x10\x00\x01\x00\x00\x00\x3c\x00\x04\x03abc"
         + b"\xc0\x0c\x00\x10\x00\x01\x00\x00\x00\x3c\x01\x04"
         + bytes(0x104)
+        + b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\xc0\x00\x02\x02"
     )
     parsed = probe_packets.parse_dns(answer)
-    assert parsed.addresses == ("192.0.2.1", "::1")
+    assert parsed.addresses == ("192.0.2.1", "::1", "192.0.2.2")
     assert parsed.rcode == 11
     assert parsed.rcode_name == "RCODE11"
 
