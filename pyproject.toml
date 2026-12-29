@@ -58,7 +58,7 @@ dev = [
     "import-linter",
     "mypy",
     # Markdown linter. Exact: its rules change between releases.
-    "rumdl==0.4.2",
+    "rumdl==0.4.3",
     "mkdocs>=1.5.0",
     "mkdocs-material>=9.5.0",
     "mkdocstrings[python]>=0.24.0",
