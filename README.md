@@ -10,10 +10,10 @@ SPDX-License-Identifier: MIT
 <p align="center"><b>Test nftables firewalls on a real Linux kernel, without touching your own.</b></p>
 
 <p align="center">
-  <a href="https://github.com/onyks-os/NetworkSandboxEngine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/onyks-os/NetworkSandboxEngine/ci.yml?branch=main&label=CI" alt="CI status"></a>
-  <a href="https://pypi.org/project/network-sandbox-engine/"><img src="https://img.shields.io/pypi/v/network-sandbox-engine" alt="PyPI version"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/onyks-os/NetworkSandboxEngine"><img src="https://img.shields.io/ossf-scorecard/github.com/onyks-os/NetworkSandboxEngine?label=OpenSSF%20Scorecard" alt="OpenSSF Scorecard"></a>
-  <a href="https://github.com/onyks-os/NetworkSandboxEngine/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
+  <a href="https://github.com/onyks-os/NetworkSandboxEngine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/onyks-os/NetworkSandboxEngine/ci.yml?branch=main&style=for-the-badge&label=CI&logo=github" alt="CI status"></a>
+  <a href="https://pypi.org/project/network-sandbox-engine/"><img src="https://img.shields.io/pypi/v/network-sandbox-engine?style=for-the-badge&logo=pypi&logoColor=white" alt="PyPI version"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/onyks-os/NetworkSandboxEngine"><img src="https://img.shields.io/ossf-scorecard/github.com/onyks-os/NetworkSandboxEngine?style=for-the-badge&label=Scorecard" alt="OpenSSF Scorecard"></a>
+  <a href="https://github.com/onyks-os/NetworkSandboxEngine/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=for-the-badge" alt="MIT license"></a>
 </p>
 
 <p align="center">
